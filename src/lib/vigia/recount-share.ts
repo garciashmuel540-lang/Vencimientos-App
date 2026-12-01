@@ -1,29 +1,131 @@
-import { makeInventoryImages, type InventoryImageRow } from "./inventory-share";
-import { compareRecount, quantity, type Recount } from "./recounts";
+import temml from "temml";
+import { recountFontCss } from "./recount-font";
+import { quantity, type Recount } from "./recounts";
 
-export function makeRecountImages(doc: Recount): Promise<File[]> {
-  const groups = new Map<string, InventoryImageRow[]>();
-  for (const item of doc.items) {
-    const physical = quantity(item.physical);
-    if (physical === null || physical < 0) continue;
-    const category = item.category || "Documento";
-    const result = compareRecount(item);
-    if (!groups.has(category)) groups.set(category, []);
-    groups
-      .get(category)!
-      .push({
-        name: item.name,
-        code: item.code,
-        category,
-        physical,
-        system: quantity(item.system),
-        ...result,
-      });
+const width = 960;
+const height = Math.round((width * 297) / 210);
+const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
+const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
+
+// The TeX grid is fixed. Product text is inserted as text nodes, never as TeX or markup.
+const grid = String.raw`\begin{array}{|l|l|l|}\hline
+\text{Código de búsqueda de Artículo} & \text{Descripción} & \text{Cantidad Disponible} \\ \hline
+\text{x} & \text{x} & \text{x} \\ \hline
+\end{array}`;
+
+const styles = `
+article { box-sizing:border-box; width:${width}px; padding:52px 40px; background:white;
+  color:#151515; font:20px/1.18 VigiaRecountBell,"Bell MT",BellMT,"Times New Roman",serif; }
+math { display:block; font:inherit; }
+mtable { display:table; table-layout:fixed; width:100%; border-collapse:collapse; font:inherit; }
+mtr { display:table-row; }
+mtd { display:table-cell; vertical-align:middle; text-align:left; padding:4px 7px !important;
+  box-sizing:border-box; border-color:#555 !important; font:inherit; }
+mtd:nth-child(1) { width:36%; }
+mtd:nth-child(2) { width:42%; }
+mtd:nth-child(3) { width:22%; }
+mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
+mtr:first-child, footer div:first-child { font-weight:bold; }
+footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
+footer div + div { margin-top:4px; }
+`;
+
+function caption(title: string, categories: Set<string>) {
+  const name = (title || "").trim().replace(/^(?:reconteo|recuento|conteo)\s+de\s+/i, "");
+  if (name && !/^(?:reconteo|recuento|conteo)(?: diario)?$/i.test(name))
+    return `Conteo de ${name}`;
+  return `Conteo de ${categories.size === 1 ? [...categories][0] : "inventario"}`;
+}
+
+async function renderPage(paper: HTMLElement): Promise<Blob> {
+  const xml = new XMLSerializer().serializeToString(paper);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * 2}" height="${height * 2}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="white"/><foreignObject width="${width}" height="${height}">${xml}</foreignObject></svg>`;
+  const image = new Image();
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No se pudo preparar el reporte.");
+    ctx.drawImage(image, 0, 0);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))),
+        "image/png",
+      ),
+    );
+  } finally {
+    canvas.width = canvas.height = 0;
   }
-  return makeInventoryImages({
-    title: doc.title || "Recuento diario",
-    date: doc.date,
-    fileStem: `recuento-${doc.date}`,
-    rows: [...groups.values()].flat(),
-  });
+}
+
+export async function makeRecountImages(doc: Recount): Promise<File[]> {
+  const rows: string[][] = [];
+  const categories = new Set<string>();
+  for (const item of doc.items) {
+    const count = quantity(item.physical);
+    if (count === null || count < 0) continue;
+    rows.push([item.code || "", item.name, numbers.format(count)]);
+    const category = item.category?.trim();
+    if (category && category !== "Documento") categories.add(category);
+  }
+  if (!rows.length) throw new Error("No hay artículos contados para compartir.");
+  const date = new Date(doc.date + "T00:00:00Z");
+  if (!Number.isFinite(date.getTime())) throw new Error("Elegí la fecha del recuento.");
+
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
+  host.setAttribute("aria-hidden", "true");
+  const root = host.attachShadow({ mode: "open" });
+  const paper = document.createElement("article");
+  const sheetStyle = document.createElement("style");
+  sheetStyle.textContent = styles + (await recountFontCss());
+  const body = document.createElement("div");
+  temml.render(grid, body, { throwOnError: true });
+  const table = body.querySelector("mtable")!;
+  const template = table.lastElementChild!;
+  template.remove();
+  const footer = document.createElement("footer");
+  for (const line of [caption(doc.title, categories), dates.format(date)]) {
+    const text = document.createElement("div");
+    text.textContent = line;
+    footer.append(text);
+  }
+  paper.append(sheetStyle, body, footer);
+  root.append(paper);
+  document.body.append(host);
+  const pages: Blob[] = [];
+  const header = table.firstElementChild!;
+  async function finishPage() {
+    pages.push(await renderPage(paper));
+    table.replaceChildren(header);
+  }
+  try {
+    for (const values of rows) {
+      const row = template.cloneNode(true) as Element;
+      const cells = row.querySelectorAll("mtext");
+      values.forEach((value, i) => {
+        cells[i].textContent = value;
+      });
+      table.append(row);
+      if (paper.offsetHeight > height && row.previousElementSibling !== header) {
+        row.remove();
+        await finishPage();
+        table.append(row);
+      }
+      if (paper.offsetHeight > height)
+        throw new Error("Una fila supera el alto de la hoja. Revisá el código y la descripción.");
+    }
+    await finishPage();
+    return pages.map(
+      (blob, i) =>
+        new File([blob], `recuento-${doc.date}${pages.length > 1 ? `-${i + 1}` : ""}.png`, {
+          type: "image/png",
+        }),
+    );
+  } finally {
+    host.remove();
+  }
 }

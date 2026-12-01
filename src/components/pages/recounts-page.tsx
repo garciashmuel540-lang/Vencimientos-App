@@ -927,6 +927,31 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                   >
                     Revisar documento o agregar páginas
                   </Button>
+                  <details className="text-sm">
+                    <summary className="cursor-pointer">Tipografía de la imagen</summary>
+                    <label className="mt-2 block">
+                      Si tu teléfono no tiene Bell MT, cargá su archivo de fuente una vez.
+                      <Input
+                        className="mt-2"
+                        type="file"
+                        accept=".ttf,.otf,.woff,.woff2"
+                        aria-label="Cargar fuente Bell MT"
+                        onChange={async (event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (!file) return;
+                          try {
+                            const { saveRecountFont } = await import("@/lib/vigia/recount-font");
+                            await saveRecountFont(file);
+                            setReadyImages([]);
+                            toast.success("Fuente guardada para los recuentos de este dispositivo.");
+                          } catch {
+                            toast.error("No se pudo cargar esa fuente.");
+                          }
+                        }}
+                      />
+                    </label>
+                  </details>
                   <Button
                     className="w-full min-h-12 gap-2"
                     disabled={
