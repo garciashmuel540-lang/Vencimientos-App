@@ -22,6 +22,7 @@ import {
   applyWorkspacePriceIncreases,
   connectWorkspacePrices,
   readWorkspacePriceChanges,
+  workspacePriceAfterIncrease,
   workspacePriceBarcode,
   workspacePriceSession,
 } from "@/lib/vigia/workspace-prices";
@@ -140,14 +141,18 @@ export function PriceCheckPage() {
       await useVigiaStore.getState().refresh();
       setLabels((previous) =>
         previous.map((label) => {
-          const amount = updated.get(workspacePriceBarcode(label.barcode));
-          return !label.promotion && amount !== undefined ? { ...label, amount } : label;
+          const target = updated.get(workspacePriceBarcode(label.barcode));
+          if (label.promotion || target === undefined) return label;
+          const amount = workspacePriceAfterIncrease(label.amount, target);
+          return amount === label.amount ? label : { ...label, amount };
         }),
       );
       setResult((previous) => {
         if (!previous) return previous;
-        const priceC = updated.get(workspacePriceBarcode(previous.barcode));
-        return priceC === undefined ? previous : { ...previous, priceC };
+        const target = updated.get(workspacePriceBarcode(previous.barcode));
+        if (target === undefined) return previous;
+        const priceC = workspacePriceAfterIncrease(previous.priceC, target);
+        return priceC === previous.priceC ? previous : { ...previous, priceC };
       });
       setWorkspaceSummary(
         updated.size

@@ -86,6 +86,14 @@ export async function readWorkspacePriceChanges() {
   return changes;
 }
 
+// Workspace can fill a missing price or raise a lower one, but cannot
+// overwrite a higher price already held by this record or displayed in the UI.
+export function workspacePriceAfterIncrease(current: number | undefined, target: number) {
+  return typeof current === "number" && Number.isFinite(current)
+    ? Math.max(current, target)
+    : target;
+}
+
 export async function applyWorkspacePriceIncreases(changes: Map<string, Change>) {
   const db = getDb();
   return db.transaction("rw", db.catalog, db.products, db.history, async () => {
@@ -111,17 +119,14 @@ export async function applyWorkspacePriceIncreases(changes: Map<string, Change>)
       if (!entries.length && !lots.length) continue;
 
       const priceC = change.precio_despues;
-      const records = [...entries, ...lots];
-      if (
-        !records.some((entry) => entry.priceC !== priceC) ||
-        records.some((entry) => typeof entry.priceC === "number" && entry.priceC > priceC)
-      ) {
-        continue;
-      }
-      for (const entry of entries)
+      let changed = false;
+      for (const entry of entries) {
+        if (workspacePriceAfterIncrease(entry.priceC, priceC) === entry.priceC) continue;
         await db.catalog.update(entry.barcode, { priceC, workspacePrice: true });
+        changed = true;
+      }
       for (const lot of lots) {
-        if (lot.priceC === priceC) continue;
+        if (workspacePriceAfterIncrease(lot.priceC, priceC) === lot.priceC) continue;
         await db.products.update(lot.id, { priceC });
         await addHistory({
           productId: lot.id,
@@ -130,8 +135,9 @@ export async function applyWorkspacePriceIncreases(changes: Map<string, Change>)
           barcode: lot.barcode,
           snapshot: `Precio al consumidor: C$ ${lot.priceC ?? "—"} → C$ ${priceC}`,
         });
+        changed = true;
       }
-      updated.set(key, priceC);
+      if (changed) updated.set(key, priceC);
     }
     return updated;
   });
