@@ -59,7 +59,7 @@ export function ScanPage() {
       <PageHeader
         onMenuClick={() => setSidebarOpen(true)}
         mood={lookingUp ? "thinking" : "happy"}
-        thought={lookingUp ? "🤔" : foundFromApi ? "🧡" : undefined}
+        thought={!lookingUp && foundFromApi ? "🧡" : undefined}
         eyebrow="Cámara"
         title="Escanear"
         description="Escaneá el código para completar el producto, su categoría y su ubicación."

@@ -1,7 +1,14 @@
 import { useId } from "react";
 import { cn } from "@/lib/utils";
 
-export type MascotMood = "happy" | "thinking" | "sleeping" | "wave";
+export type MascotMood =
+  | "happy"
+  | "thinking"
+  | "sleeping"
+  | "wave"
+  | "attentive"
+  | "replying"
+  | "speaking";
 
 interface MascotProps {
   mood?: MascotMood;
@@ -11,12 +18,21 @@ interface MascotProps {
   thought?: string;
 }
 
-const expressions: Record<MascotMood, string> = {
+const expressions: Partial<Record<MascotMood, string>> = {
   happy: "😋",
-  thinking: "🤔",
   sleeping: "💤",
   wave: "👋",
 };
+
+export function SomThinkingDots() {
+  return (
+    <span className="som-thinking-dots" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
 
 export function Mascot({
   mood = "happy",
@@ -27,18 +43,25 @@ export function Mascot({
 }: MascotProps) {
   const id = useId();
   const paint = (part: string) => "url(#" + id + "-" + part + ")";
+  const thinking = mood === "thinking";
+  const thinkingBubble = thinking && !thought;
+  const bubble = thought ?? expressions[mood];
 
   return (
     <div
-      className={cn(
-        "relative inline-flex flex-col items-center gap-2",
-        mood === "thinking" && "som-pondering",
-        className,
-      )}
+      className={cn("relative inline-flex flex-col items-center gap-2", className)}
+      data-som-mood={mood}
     >
-      {showBubble && (
-        <span className={cn("som-thought", thought && "som-thought-visible")} aria-hidden="true">
-          {thought ?? expressions[mood]}
+      {showBubble && (bubble || thinkingBubble) && (
+        <span
+          className={cn(
+            "som-thought",
+            (thought || thinkingBubble) && "som-thought-visible",
+            thinkingBubble && "som-thought-thinking",
+          )}
+          aria-hidden="true"
+        >
+          {thinkingBubble ? <SomThinkingDots /> : bubble}
         </span>
       )}
       <svg
@@ -86,7 +109,7 @@ export function Mascot({
               className={mood === "wave" ? "som-wave" : undefined}
               d="M20 65C10 71 2 57 5 50c2-5 7-2 8 3l9 4Z"
             />
-            <path d="M82 57c12-1 15 9 10 13-5 4-10-2-13-5Z" />
+            {!thinking && <path d="M82 57c12-1 15 9 10 13-5 4-10-2-13-5Z" />}
             <path d="M50 23C31 16 13 30 12 53 10 74 25 87 49 88c24 1 41-13 40-34-1-23-17-38-39-31Z" />
           </g>
           <path
@@ -141,13 +164,11 @@ export function Mascot({
             />
           ) : (
             <g className="som-eyes">
-              <g className="som-pupils" fill="#503224">
-                <ellipse cx="36" cy="54" rx="4.5" ry="5.5" />
-                <ellipse cx="64" cy="54" rx="4.5" ry="5.5" />
-              </g>
-              <g className="som-pupils" fill="white">
-                <circle cx="35" cy="52" r="1.5" />
-                <circle cx="63" cy="52" r="1.5" />
+              <g className="som-pupils">
+                <ellipse cx="36" cy="54" rx="4.5" ry="5.5" fill="#503224" />
+                <ellipse cx="64" cy="54" rx="4.5" ry="5.5" fill="#503224" />
+                <circle cx="35" cy="52" r="1.5" fill="white" />
+                <circle cx="63" cy="52" r="1.5" fill="white" />
               </g>
             </g>
           )}
@@ -156,34 +177,42 @@ export function Mascot({
             <rect x="52" y="44" width="25" height="20" rx="8" />
             <path d="M48 52q2-4 4 0M23 49l-6-2m60 2 6-2" />
           </g>
-          {mood === "thinking" && (
-            <g>
-              <path
-                className="som-thinking-brow"
-                d="M56 40q7-5 14-1"
-                fill="none"
-                stroke="#613621"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <path
-                className="som-thinking-hand"
-                d="M79 70c-8 4-13 6-20 4-3-1-3-5 0-6l8-1 7-6"
-                fill={paint("peel")}
-                stroke="#b65a29"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </g>
+          {thinking && (
+            <path
+              className="som-thinking-brow"
+              d="M55 40q7-5 14-1"
+              fill="none"
+              stroke="#613621"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
           )}
-          <path
-            className={mood === "happy" || mood === "wave" ? "som-smile" : undefined}
-            d={mood === "thinking" ? "M47 69q3-3 7-1" : "M43 68q7 8 14 0"}
-            fill="none"
-            stroke="#613621"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
+          {mood === "speaking" ? (
+            <path
+              className="som-speaking-mouth"
+              d="M44 69q6-3 12 0q-2 7-6 7t-6-7Z"
+              fill="#613621"
+            />
+          ) : (
+            <path
+              className={mood === "happy" || mood === "wave" ? "som-smile" : undefined}
+              d={thinking ? "M45 69q4-2.5 8-0.5" : "M43 68q7 8 14 0"}
+              fill="none"
+              stroke="#613621"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          )}
+          {thinking && (
+            <path
+              className="som-thinking-arm"
+              d="M86 58c4 1 5 6 2 11-4 6-15 9-24 7-3-1-5-3-4-5 1-3 5-2 8-2 6 0 10-3 13-7 2-3 3-4 5-4Z"
+              fill={paint("peel")}
+              stroke="#b65a29"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+            />
+          )}
           {(mood === "happy" || mood === "wave") && (
             <path
               className="som-silly-face"

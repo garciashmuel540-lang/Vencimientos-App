@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mascot } from "@/components/mascot";
+import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Send, X, Volume2, VolumeX, Square, Play } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -117,6 +117,7 @@ export function ChatIA() {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const [completedTurn, setCompletedTurn] = useState(0);
   const observedTurn = useRef(0);
   const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto } = useSomVoice(open);
@@ -134,6 +135,10 @@ export function ChatIA() {
   const products = useVigiaStore((s) => s.products);
   const settings = useVigiaStore((s) => s.settings);
   const soonWithin = Math.max(...settings.days, 30);
+  const hasDraft = Boolean(input.trim());
+  let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
+  if (activeVoice?.status === "playing") mascotMood = "speaking";
+  if (loading) mascotMood = streaming ? "replying" : "thinking";
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -790,8 +795,10 @@ export function ChatIA() {
           }
 
           if (chunk.type === "text") {
+            if (chunk.content.trim()) setStreaming(true);
             appendToLastModel(chunk.content);
           } else if (chunk.type === "reset") {
+            setStreaming(false);
             setMessages((prev) => prev.map((message, index) =>
               index === prev.length - 1 && message.role === "model"
                 ? { ...message, text: "" } : message));
@@ -815,6 +822,7 @@ export function ChatIA() {
       const msg = e instanceof Error ? e.message : "Error desconocido";
       appendToLastModel(`⚠️ ${msg}`);
     } finally {
+      setStreaming(false);
       setLoading(false);
       setCompletedTurn((turn) => turn + 1);
     }
@@ -832,7 +840,7 @@ export function ChatIA() {
             }} className="som-panel neu-panel no-print fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[80dvh] max-w-xl flex-col rounded-t-2xl border border-border bg-card shadow-2xl">
           <header className="som-panel-heading flex items-center gap-3 rounded-t-2xl border-b border-border px-4 py-2">
             <div className="som-chat-avatar" ref={animateSomArrival}>
-              <Mascot mood={loading ? "thinking" : "happy"} size={48} />
+              <Mascot mood={mascotMood} size={48} />
             </div>
             <Dialog.Title className="flex-1 text-lg font-bold">Sôm</Dialog.Title>
             <Button type="button" variant="ghost" size="sm" onClick={toggleAuto}
@@ -918,8 +926,11 @@ export function ChatIA() {
               );
             })}
             {loading && (
-              <div role="status" className="flex w-fit items-center gap-3 rounded-2xl border border-border bg-card px-3 py-1.5">
-                <span className="text-xs font-medium text-muted-foreground">Sôm está pensando <span aria-hidden="true">🤔</span></span>
+              <div role="status" className="flex w-fit items-center gap-2 rounded-2xl border border-border bg-card px-3 py-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {streaming ? "Sôm está respondiendo" : "Sôm está pensando"}
+                </span>
+                <SomThinkingDots />
               </div>
             )}
           </div>
@@ -944,7 +955,7 @@ export function ChatIA() {
             <Button
               type="submit"
               size="icon"
-              disabled={loading || !input.trim()}
+              disabled={loading || !hasDraft}
               aria-label="Enviar"
             >
               <Send className="size-4" />

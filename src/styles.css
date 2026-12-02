@@ -302,35 +302,92 @@ a,
 .som-thought { position:absolute; z-index:2; right:65%; top:0; font: 1rem/1.3 system-ui; padding:.13rem .32rem; border-radius:50%; border:1px solid var(--color-border); background:var(--color-card); box-shadow:var(--shadow-border); pointer-events:none; opacity:0; animation:som-think 9s ease-in-out infinite; }
 .som-thought-visible { animation:none; opacity:1; }
 .som-thought::after { content:""; position:absolute; right:-.18rem; bottom:-.12rem; width:.27rem; height:.27rem; border-radius:50%; background:var(--color-card); border:1px solid var(--color-border); }
-@keyframes som-think { 0%, 7%, 45%, 100% { opacity:0; transform:translateY(2px); } 14%, 36% { opacity:1; transform:translateY(-3px); } }
+.som-thought-thinking {
+  display: flex;
+  inset-inline: 0 auto;
+  top: 0;
+  padding: .28rem .35rem;
+  border-radius: 1rem;
+}
+.som-thought-thinking::after { content: none; }
+.som-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: .18rem;
+  color: var(--color-muted-foreground);
+}
+.som-thinking-dots > span {
+  width: .23rem;
+  height: .23rem;
+  border-radius: 50%;
+  background: currentColor;
+}
 .som-chat-avatar { position:relative; z-index:1; line-height:0; }
 .som-panel-heading { background-color: var(--color-accent); }
-.som-pupils { animation:som-look 7s ease-in-out infinite; }
-.som-silly-face { animation:som-silly 7s ease-in-out infinite; }
-.som-smile { animation:som-smile 7s ease-in-out infinite; }
-.som-pondering .som-body { animation: som-ponder 2.7s ease-in-out infinite; }
-.som-pondering .som-pupils { transform:translate(2px,-2px); animation: som-consider 2.7s ease-in-out infinite; }
-.som-thinking-brow { animation: som-raise-brow 2.7s ease-in-out infinite; }
-.som-thinking-hand { transform-origin: 77px 69px; animation: som-chin-tap 2.7s ease-in-out infinite; }
-@keyframes som-ponder { 38%, 65% { transform: translateY(-1px) rotate(-7deg); } }
-@keyframes som-consider { 0%, 100% { transform: translate(2px,-2px); } 40%, 65% { transform:translate(-2px,-3px); } }
-@keyframes som-raise-brow { 40%, 65% { transform: translateY(-2px); } }
-@keyframes som-chin-tap { 40%, 65% { transform: rotate(9deg); } }
+
+.som-body { transform-box: view-box; transform-origin: 50px 88px; }
+.som-eyes { transform-box: fill-box; transform-origin: center; }
+.som-wave { transform-origin: 19px 61px; }
+.som-leaf { transform-origin: 48px 22px; }
+.som-thinking-arm { transform-origin: 85px 63px; }
+.som-speaking-mouth { transform-origin: 50px 71px; }
+[data-som-mood="thinking"] .som-pupils { transform: translate(-1px, -1.5px); }
+[data-som-mood="attentive"] .som-pupils { transform: translate(1px, 1.5px); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .som-thinking-dots > span { animation: som-dot 1.35s ease-in-out infinite; }
+  .som-thinking-dots > span:nth-child(2) { animation-delay: .14s; }
+  .som-thinking-dots > span:nth-child(3) { animation-delay: .28s; }
+  .som-body { animation: som-breathe 4s ease-in-out infinite; }
+  .som-eyes { animation: som-blink 5.3s infinite; }
+  :is([data-som-mood="happy"], [data-som-mood="wave"]) .som-pupils { animation: som-look 7s ease-in-out infinite; }
+  .som-silly-face { animation: som-silly 7s ease-in-out infinite; }
+  .som-smile { animation: som-smile 7s ease-in-out infinite; }
+  [data-som-mood="thinking"] .som-body { animation: som-ponder 3s ease-in-out infinite; }
+  [data-som-mood="thinking"] .som-pupils { animation: som-consider 3s ease-in-out infinite; }
+  .som-thinking-brow { animation: som-raise-brow 3s ease-in-out infinite; }
+  .som-thinking-arm { animation: som-chin-tap 3s ease-in-out infinite; }
+  [data-som-mood="wave"] .som-body { animation: som-greet .85s ease-in-out; }
+  .som-wave { animation: som-wave .85s ease-in-out; }
+  [data-som-mood="attentive"] .som-body { animation: som-attentive .3s ease-out both; }
+  [data-som-mood="replying"] .som-body { animation: som-reply 1.7s ease-in-out infinite; }
+  [data-som-mood="replying"] .som-leaf { animation: som-sway 1.7s ease-in-out infinite; }
+  [data-som-mood="speaking"] .som-body { animation: som-speak 1.1s ease-in-out infinite; }
+  .som-speaking-mouth { animation: som-mouth .68s ease-in-out infinite; }
+  button:is(:hover,:focus-visible) .som-leaf { animation: som-sway .65s ease-in-out; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .som-thought { animation: none; opacity: 1; }
+}
+
+@keyframes som-think { 0%, 7%, 45%, 100% { opacity:0; transform:translateY(2px); } 14%, 36% { opacity:1; transform:translateY(-3px); } }
+@keyframes som-dot {
+  0%, 55%, 100% { opacity: .5; transform: translateY(0); }
+  25% { opacity: 1; transform: translateY(-1px); }
+}
+@keyframes som-ponder { 36%, 64% { transform: translateY(-.75px) rotate(-3deg); } }
+@keyframes som-consider { 0%, 100% { transform: translate(-1px, -1.5px); } 37%, 63% { transform: translate(-2px, -2.5px); } }
+@keyframes som-raise-brow { 37%, 63% { transform: translateY(-.75px); } }
+@keyframes som-chin-tap { 38%, 59% { transform: rotate(3deg); } }
 @keyframes som-look { 0%, 20%, 60%, 100% { transform:translateX(0); } 28%, 43% { transform:translateX(2px); } 47%, 53% { transform:translateX(-2px); } }
 @keyframes som-silly { 0%, 65%, 86%, 100% { opacity:0; } 70%, 82% { opacity:1; } }
 @keyframes som-smile { 0%, 65%, 86%, 100% { opacity:1; } 70%, 82% { opacity:0; } }
-@media (prefers-reduced-motion: reduce) { .som-thought { animation:none; opacity:1; } }
-.som-body { transform-origin: 50px 88px; animation: som-breathe 4s ease-in-out infinite; }
-.som-eyes { transform-box: fill-box; transform-origin: center; animation: som-blink 5.3s infinite; }
-.som-wave { transform-origin: 19px 61px; animation: som-wave 4s ease-in-out infinite; }
-.som-leaf { transform-origin: 48px 22px; }
-button:is(:hover,:focus-visible) .som-leaf { animation: som-sway .65s ease-in-out; }
 @keyframes som-breathe { 50% { transform: translateY(-2px) rotate(1.5deg); } }
 @keyframes som-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.12); } }
-@keyframes som-wave { 0%, 18%, 100% { transform: rotate(0); } 6%, 13% { transform: rotate(14deg); } 10% { transform: rotate(-8deg); } }
+@keyframes som-greet { 35% { transform: translateY(-3px) rotate(-3deg); } 67% { transform: rotate(2deg); } }
+@keyframes som-wave { 25%, 60% { transform: rotate(17deg); } 43%, 78% { transform: rotate(-6deg); } }
 @keyframes som-sway { 35% { transform: rotate(-12deg); } 70% { transform: rotate(7deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .som-figure *, button .som-leaf { animation: none !important; }
+@keyframes som-attentive { to { transform: rotate(3deg); } }
+@keyframes som-reply {
+  24% { transform: translateY(1px) rotate(2deg); }
+  52% { transform: translateY(-2px) rotate(-1deg); }
+}
+@keyframes som-speak { 45% { transform: translateY(-1.5px) rotate(1.5deg); } }
+@keyframes som-mouth {
+  0%, 46%, 100% { transform: scaleY(.48); }
+  18%, 76% { transform: scaleY(1); }
+  57% { transform: scaleY(.72); }
 }
 
 /* Mascota naranja - animaciones */
