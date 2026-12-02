@@ -176,16 +176,21 @@ export async function syncCatalogFromSupabase(): Promise<{
     const db = getDb();
 
     await db.transaction("rw", db.catalog, async () => {
-      const saved = await db.catalog.filter((entry) => Boolean(entry.location)).toArray();
+      const saved = await db.catalog.filter((entry) => Boolean(entry.location || entry.workspacePrice)).toArray();
       const merged = new Map(entries.map((entry) => [entry.barcode, entry]));
       for (const entry of saved) {
         const remote = merged.get(entry.barcode);
         merged.set(entry.barcode, {
           ...entry,
           ...remote,
-          category: entry.category,
-          subcategory: entry.subcategory ?? remote?.subcategory,
-          location: entry.location,
+          ...(entry.location && {
+            category: entry.category,
+            subcategory: entry.subcategory ?? remote?.subcategory,
+            location: entry.location,
+          }),
+          ...(entry.workspacePrice && entry.priceC !== undefined && {
+            priceC: Math.max(entry.priceC, remote?.priceC ?? entry.priceC),
+          }),
         });
       }
       await db.catalog.clear();

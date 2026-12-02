@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
+import { disconnectWorkspacePrices } from "@/lib/vigia/workspace-prices";
 import { supabase } from "@/lib/supabase";
 
 export interface SupabaseUser {
@@ -63,4 +64,5 @@ export async function signInWithEmail(email: string, password: string) {
 export async function signOutSupabase() {
   if (!supabase) return;
   await supabase.auth.signOut();
+  disconnectWorkspacePrices();
 }

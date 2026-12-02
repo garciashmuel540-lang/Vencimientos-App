@@ -193,7 +193,10 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
           qtySnapshot: typeof item.qtySnapshot === "number" ? item.qtySnapshot : undefined,
           inactive: Boolean(item.inactive),
         }));
-        await db.catalog.bulkPut(entries);
+        await db.transaction("rw", db.catalog, async () => {
+          const current = await db.catalog.bulkGet(entries.map((entry) => entry.barcode));
+          await db.catalog.bulkPut(entries.filter((_, index) => !current[index]));
+        });
         await setKv("catalogPricesLoaded", true);
         console.info(`[vigia] catálogo cargado: ${entries.length} productos`);
       } catch (err) {
@@ -317,6 +320,7 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     if (entry) {
       await db.catalog.put({
         ...entry,
+        workspacePrice: typeof prices.priceC === "number" ? undefined : entry.workspacePrice,
         price: typeof prices.price === "number" ? prices.price : entry.price,
         priceC: typeof prices.priceC === "number" ? prices.priceC : entry.priceC,
         cost: typeof prices.cost === "number" ? prices.cost : entry.cost,

@@ -46,6 +46,7 @@ export interface Product {
 }
 
 export interface CatalogEntry {
+  workspacePrice?: boolean;
   barcode: string;
   name: string;
   brand: string;
