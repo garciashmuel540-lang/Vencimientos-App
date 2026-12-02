@@ -1,6 +1,6 @@
 import temml from "temml";
 import { recountFontCss } from "./recount-font";
-import { quantity, type Recount } from "./recounts";
+import { compareRecount, quantity, type Recount } from "./recounts";
 
 const width = 960;
 const height = Math.round((width * 297) / 210);
@@ -8,9 +8,9 @@ const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
 const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
 
 // The TeX grid is fixed. Product text is inserted as text nodes, never as TeX or markup.
-const grid = String.raw`\begin{array}{|l|l|l|}\hline
-\text{Código de búsqueda de Artículo} & \text{Descripción} & \text{Cantidad Disponible} \\ \hline
-\text{x} & \text{x} & \text{x} \\ \hline
+const grid = String.raw`\begin{array}{|l|l|r|r|r|}\hline
+\text{Código} & \text{Descripción} & \text{Sistema} & \text{Físico} & \text{Faltantes} \\ \hline
+\text{x} & \text{x} & \text{x} & \text{x} & \text{x} \\ \hline
 \end{array}`;
 
 const styles = `
@@ -21,9 +21,9 @@ mtable { display:table; table-layout:fixed; width:100%; border-collapse:collapse
 mtr { display:table-row; }
 mtd { display:table-cell; vertical-align:middle; text-align:left; padding:4px 7px !important;
   box-sizing:border-box; border-color:#555 !important; font:inherit; }
-mtd:nth-child(1) { width:36%; }
-mtd:nth-child(2) { width:42%; }
-mtd:nth-child(3) { width:22%; }
+mtd:nth-child(1) { width:21%; }
+mtd:nth-child(2) { width:40%; }
+mtd:nth-child(n+3) { width:13%; text-align:right; }
 mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
 mtr:first-child, footer div:first-child { font-weight:bold; }
 footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
@@ -67,7 +67,15 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   for (const item of doc.items) {
     const count = quantity(item.physical);
     if (count === null || count < 0) continue;
-    rows.push([item.code || "", item.name, numbers.format(count)]);
+    const system = quantity(item.system);
+    const { difference } = compareRecount(item);
+    rows.push([
+      item.code || "",
+      item.name,
+      system === null ? "—" : numbers.format(system),
+      numbers.format(count),
+      difference === null ? "—" : numbers.format(Math.max(0, -difference)),
+    ]);
     const category = item.category?.trim();
     if (category && category !== "Documento") categories.add(category);
   }
