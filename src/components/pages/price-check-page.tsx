@@ -19,10 +19,9 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import {
-  applyWorkspacePriceIncreases,
+  applyWorkspacePriceChanges,
   connectWorkspacePrices,
   readWorkspacePriceChanges,
-  workspacePriceAfterIncrease,
   workspacePriceBarcode,
   workspacePriceSession,
 } from "@/lib/vigia/workspace-prices";
@@ -137,27 +136,24 @@ export function PriceCheckPage() {
         await connectWorkspacePrices(credentials.username, credentials.password);
         setConnectingWorkspace(false);
       }
-      const updated = await applyWorkspacePriceIncreases(await readWorkspacePriceChanges());
+      const updated = await applyWorkspacePriceChanges(await readWorkspacePriceChanges());
       await useVigiaStore.getState().refresh();
       setLabels((previous) =>
         previous.map((label) => {
           const target = updated.get(workspacePriceBarcode(label.barcode));
-          if (label.promotion || target === undefined) return label;
-          const amount = workspacePriceAfterIncrease(label.amount, target);
-          return amount === label.amount ? label : { ...label, amount };
+          if (label.promotion || target === undefined || target === label.amount) return label;
+          return { ...label, amount: target };
         }),
       );
       setResult((previous) => {
         if (!previous) return previous;
-        const target = updated.get(workspacePriceBarcode(previous.barcode));
-        if (target === undefined) return previous;
-        const priceC = workspacePriceAfterIncrease(previous.priceC, target);
-        return priceC === previous.priceC ? previous : { ...previous, priceC };
+        const priceC = updated.get(workspacePriceBarcode(previous.barcode));
+        return priceC === undefined || priceC === previous.priceC ? previous : { ...previous, priceC };
       });
       setWorkspaceSummary(
         updated.size
           ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
-          : "No hay subidas pendientes para los productos de Vigía.",
+          : "No hay cambios de precio pendientes para los productos de Vigía.",
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "No se pudieron actualizar los precios.");
@@ -215,7 +211,7 @@ export function PriceCheckPage() {
             {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precio"}
           </Button>
           <p className="text-sm text-muted-foreground" role="status">
-            {workspaceSummary || "Aplica las subidas del precio al consumidor de los últimos 7 días."}
+            {workspaceSummary || "Aplica subidas y rebajas del precio al consumidor de los últimos 7 días."}
           </p>
         </section>
         {(continuous || labels.length > 0) && (
