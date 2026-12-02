@@ -1,0 +1,40 @@
+name: Publish Vigía 1.0.1
+on:
+  push:
+    branches: [vigia-android-bootstrap]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'garciashmuel540-lang/Vencimientos-App'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_SHA: 3e801774916ebb919fc8b05bd323fcd75c5b882d
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and publish the initial Android build
+        run: |
+          set -euo pipefail
+          cd android-vigia/bootstrap
+          if gh release view --json tagName >/dev/null 2>&1; then
+            echo 'A public Android release already exists.'
+            exit 0
+          fi
+
+          echo 'f46b069735b84cc2dfe28a2e6a4959ca4f866ec44cd15239087a1104d170d5dc  Vigia.apk' | sha256sum -c
+          curl -fsS --max-time 20 https://vencimientos-app-liart.vercel.app/.well-known/assetlinks.json \
+            | cmp - ../../public/.well-known/assetlinks.json
+          if ! gh release view android-1 >/dev/null 2>&1; then
+            gh release create android-1 --draft --target "$RELEASE_SHA" \
+              --title 'Vigía 1.0.1 para Android' \
+              --notes 'Descarga Vigia.apk y confirma la instalación en Android 7 o posterior.'
+          fi
+          gh release upload android-1 Vigia.apk vigia-android.json --clobber
+          gh release edit android-1 --draft=false --latest
