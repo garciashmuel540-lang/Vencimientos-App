@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { RefreshCw, Store } from "lucide-react";
+import { CalendarClock, RefreshCw, Store } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Scanner } from "@/components/scanner";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,11 @@ export function StorePage() {
         onMenuClick={() => setOpen(true)}
       />
       <div className="grid gap-4 px-4">
+        <Button asChild variant="outline" className="w-fit">
+          <Link to="/horarios">
+            <CalendarClock className="size-4" aria-hidden="true" /> Cargar horario semanal
+          </Link>
+        </Button>
         {user?.rmhStore ? (
           <StoreViews
             key={JSON.stringify([user.id, user.rmhStore])}

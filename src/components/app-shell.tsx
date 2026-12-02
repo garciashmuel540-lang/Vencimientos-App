@@ -27,6 +27,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/escanear") ||
     pathname.startsWith("/precio") ||
     pathname.startsWith("/tienda") ||
+    pathname.startsWith("/horarios") ||
     pathname.startsWith("/recuentos");
   const [tour, setTour] = useState(false);
 
