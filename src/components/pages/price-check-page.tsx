@@ -23,8 +23,8 @@ import {
   connectWorkspacePrices,
   readWorkspacePriceChanges,
   workspacePriceBarcode,
-  workspacePriceSession,
 } from "@/lib/vigia/workspace-prices";
+import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
@@ -124,7 +124,11 @@ export function PriceCheckPage() {
     }
   }
 
-  async function updateFromWorkspace(credentials?: { username: string; password: string }) {
+  async function updateFromWorkspace(credentials?: {
+    username: string;
+    password: string;
+    rememberOnDevice: boolean;
+  }) {
     if (!credentials && !workspacePriceSession()) {
       setConnectingWorkspace(true);
       return;
@@ -133,7 +137,11 @@ export function PriceCheckPage() {
     setWorkspaceSummary("");
     try {
       if (credentials) {
-        await connectWorkspacePrices(credentials.username, credentials.password);
+        await connectWorkspacePrices(
+          credentials.username,
+          credentials.password,
+          credentials.rememberOnDevice,
+        );
         setConnectingWorkspace(false);
       }
       const updated = await applyWorkspacePriceChanges(await readWorkspacePriceChanges());
@@ -156,6 +164,7 @@ export function PriceCheckPage() {
           : "No hay cambios de precio pendientes para los productos de Vigía.",
       );
     } catch (error) {
+      if (!workspacePriceSession()) setConnectingWorkspace(true);
       toast.error(error instanceof Error ? error.message : "No se pudieron actualizar los precios.");
     } finally {
       setUpdatingWorkspace(false);
@@ -475,6 +484,7 @@ export function PriceCheckPage() {
               void updateFromWorkspace({
                 username: String(form.get("username") ?? ""),
                 password: String(form.get("password") ?? ""),
+                rememberOnDevice: form.has("rememberWorkspace"),
               });
             }}
           >
@@ -482,6 +492,10 @@ export function PriceCheckPage() {
             <Input id="workspace-username" name="username" autoComplete="username" required />
             <Label htmlFor="workspace-password">Contraseña</Label>
             <Input id="workspace-password" name="password" type="password" autoComplete="current-password" required />
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="rememberWorkspace" className="size-4 accent-primary" />
+              Mantener la sesión en este dispositivo de confianza
+            </label>
             <Button type="submit" size="lg" disabled={updatingWorkspace}>
               {updatingWorkspace ? "Conectando…" : "Conectar y actualizar"}
             </Button>
