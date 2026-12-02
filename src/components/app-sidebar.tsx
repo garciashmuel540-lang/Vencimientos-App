@@ -9,6 +9,7 @@ import {
   CalendarClock,
   CircleAlert,
   History,
+  PanelsTopLeft,
   MessageCircle,
   LayoutGrid,
   LogOut,
@@ -34,6 +35,7 @@ const NAV = [
   { to: "/escanear", label: "Escanear", icon: ScanBarcode },
   { to: "/precio", label: "Verificador de precios", icon: Tag },
   { to: "/tienda", label: "Mi tienda", icon: Store },
+  { to: "/workspace", label: "Workspace", icon: PanelsTopLeft },
   { to: "/reportes", label: "Reportes", icon: BarChart3 },
   { to: "/ajustes", label: "Ajustes", icon: Settings },
 ] as const;
