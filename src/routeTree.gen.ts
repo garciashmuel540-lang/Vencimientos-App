@@ -20,6 +20,7 @@ import { Route as RecuentosRouteImport } from './routes/recuentos'
 import { Route as ReportesRouteImport } from './routes/reportes'
 import { Route as TiendaRouteImport } from './routes/tienda'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
+import { Route as WorkspacePreciosRouteImport } from './routes/workspace-precios'
 import { Route as ApiVigiaAndroidVersionRouteImport } from './routes/api/vigia-android-version'
 
 const IndexRoute = IndexRouteImport.update({
@@ -77,6 +78,11 @@ const WorkspaceRoute = WorkspaceRouteImport.update({
   path: '/workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkspacePreciosRoute = WorkspacePreciosRouteImport.update({
+  id: '/workspace-precios',
+  path: '/workspace-precios',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiVigiaAndroidVersionRoute = ApiVigiaAndroidVersionRouteImport.update({
   id: '/api/vigia-android-version',
   path: '/api/vigia-android-version',
@@ -95,6 +101,7 @@ export interface FileRoutesByFullPath {
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
   '/workspace': typeof WorkspaceRoute
+  '/workspace-precios': typeof WorkspacePreciosRoute
   '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRoutesByTo {
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
   '/workspace': typeof WorkspaceRoute
+  '/workspace-precios': typeof WorkspacePreciosRoute
   '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRoutesById {
@@ -124,6 +132,7 @@ export interface FileRoutesById {
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
   '/workspace': typeof WorkspaceRoute
+  '/workspace-precios': typeof WorkspacePreciosRoute
   '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRouteTypes {
@@ -140,6 +149,7 @@ export interface FileRouteTypes {
     | '/reportes'
     | '/tienda'
     | '/workspace'
+    | '/workspace-precios'
     | '/api/vigia-android-version'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -154,6 +164,7 @@ export interface FileRouteTypes {
     | '/reportes'
     | '/tienda'
     | '/workspace'
+    | '/workspace-precios'
     | '/api/vigia-android-version'
   id:
     | '__root__'
@@ -168,6 +179,7 @@ export interface FileRouteTypes {
     | '/reportes'
     | '/tienda'
     | '/workspace'
+    | '/workspace-precios'
     | '/api/vigia-android-version'
   fileRoutesById: FileRoutesById
 }
@@ -183,6 +195,7 @@ export interface RootRouteChildren {
   ReportesRoute: typeof ReportesRoute
   TiendaRoute: typeof TiendaRoute
   WorkspaceRoute: typeof WorkspaceRoute
+  WorkspacePreciosRoute: typeof WorkspacePreciosRoute
   ApiVigiaAndroidVersionRoute: typeof ApiVigiaAndroidVersionRoute
 }
 
@@ -265,6 +278,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workspace-precios': {
+      id: '/workspace-precios'
+      path: '/workspace-precios'
+      fullPath: '/workspace-precios'
+      preLoaderRoute: typeof WorkspacePreciosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/vigia-android-version': {
       id: '/api/vigia-android-version'
       path: '/api/vigia-android-version'
@@ -287,6 +307,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReportesRoute: ReportesRoute,
   TiendaRoute: TiendaRoute,
   WorkspaceRoute: WorkspaceRoute,
+  WorkspacePreciosRoute: WorkspacePreciosRoute,
   ApiVigiaAndroidVersionRoute: ApiVigiaAndroidVersionRoute,
 }
 export const routeTree = rootRouteImport
