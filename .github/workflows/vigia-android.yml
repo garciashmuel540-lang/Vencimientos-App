@@ -24,6 +24,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Build Android preview
         run: bash android-vigia/build.sh preview
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -97,6 +101,12 @@ jobs:
 
           version=$((GITHUB_RUN_NUMBER + 1))
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        if: steps.deployment.outputs.version != ''
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: Build and verify the signed APK
         if: steps.deployment.outputs.version != ''
