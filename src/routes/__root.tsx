@@ -3,6 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { SupabaseGuard } from "@/components/auth/supabase-guard";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppShell } from "@/components/app-shell";
+import { AndroidUpdate, ANDROID_UPDATE_BOOT } from "@/components/android-update";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "Vigía";
@@ -64,6 +65,8 @@ function RootDocument() {
       <body className="antialiased" >
         <div dangerouslySetInnerHTML={{ __html: BOOT_SPLASH }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: ANDROID_UPDATE_BOOT }} />
+        <AndroidUpdate />
         <PreviewHostBridge />
         <AuthProvider>
           <SupabaseGuard>

@@ -10,3 +10,11 @@ nixpacks.toml
 .vercel
 
 /public/ocr/
+
+/android-vigia/.gradle/
+/android-vigia/local.properties
+/android-vigia/build/
+/android-vigia/app/build/
+/android-vigia/out/
+*.jks
+*.p12
