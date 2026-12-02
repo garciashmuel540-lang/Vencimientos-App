@@ -189,7 +189,7 @@ export async function syncCatalogFromSupabase(): Promise<{
             location: entry.location,
           }),
           ...(entry.workspacePrice && entry.priceC !== undefined && {
-            priceC: Math.max(entry.priceC, remote?.priceC ?? entry.priceC),
+            priceC: entry.priceC,
           }),
         });
       }

@@ -95,34 +95,26 @@ export async function readWorkspacePriceChanges() {
   return changes;
 }
 
-// Workspace can fill a missing price or raise a lower one, but cannot
-// overwrite a higher price already held by this record or displayed in the UI.
-export function workspacePriceAfterIncrease(current: number | undefined, target: number) {
-  return typeof current === "number" && Number.isFinite(current)
-    ? Math.max(current, target)
-    : target;
-}
-
-export async function applyWorkspacePriceIncreases(changes: Map<string, Change>) {
+export async function applyWorkspacePriceChanges(changes: Map<string, Change>) {
   const db = getDb();
   return db.transaction("rw", db.catalog, db.products, db.history, async () => {
     const updated = new Map<string, number>();
-    const increases = new Map(
+    const validChanges = new Map(
       [...changes].filter(
         ([, change]) =>
           Number.isFinite(change.precio_despues) &&
           Number.isFinite(change.precio_antes) &&
-          change.precio_despues > change.precio_antes &&
+          change.precio_despues !== change.precio_antes &&
           change.precio_despues > 0,
       ),
     );
     const catalog = (await db.catalog.toArray()).filter((entry) =>
-      increases.has(workspacePriceBarcode(entry.barcode)),
+      validChanges.has(workspacePriceBarcode(entry.barcode)),
     );
     const products = (await db.products.toArray()).filter((product) =>
-      increases.has(workspacePriceBarcode(product.barcode)),
+      validChanges.has(workspacePriceBarcode(product.barcode)),
     );
-    for (const [key, change] of increases) {
+    for (const [key, change] of validChanges) {
       const entries = catalog.filter((entry) => workspacePriceBarcode(entry.barcode) === key);
       const lots = products.filter((lot) => workspacePriceBarcode(lot.barcode) === key);
       if (!entries.length && !lots.length) continue;
@@ -130,12 +122,12 @@ export async function applyWorkspacePriceIncreases(changes: Map<string, Change>)
       const priceC = change.precio_despues;
       let changed = false;
       for (const entry of entries) {
-        if (workspacePriceAfterIncrease(entry.priceC, priceC) === entry.priceC) continue;
+        if (entry.priceC === priceC && entry.workspacePrice) continue;
+        if (entry.priceC !== priceC) changed = true;
         await db.catalog.update(entry.barcode, { priceC, workspacePrice: true });
-        changed = true;
       }
       for (const lot of lots) {
-        if (workspacePriceAfterIncrease(lot.priceC, priceC) === lot.priceC) continue;
+        if (lot.priceC === priceC) continue;
         await db.products.update(lot.id, { priceC });
         await addHistory({
           productId: lot.id,
