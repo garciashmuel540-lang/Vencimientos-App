@@ -1,0 +1,21 @@
+name: Vigia Android APK
+on:
+  push:
+    branches: [android-apk, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build Android preview
+        run: bash android-vigia/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Vigia-preview
+          path: android-vigia/out/Vigia.apk
+          if-no-files-found: error
