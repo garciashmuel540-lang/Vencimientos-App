@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+def vigiaVersion = (System.getenv('VIGIA_VERSION_CODE') ?: '1').toInteger()
+
+android {
+    namespace 'app.vigia.android'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'app.vigia.android'
+        minSdk 24
+        targetSdk 35
+        versionCode vigiaVersion
+        versionName "1.0.${vigiaVersion}"
+    }
+
+    sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/vigia-icons'))
+
+    def keystore = System.getenv('VIGIA_KEYSTORE_FILE')
+    if (keystore) {
+        signingConfigs {
+            production {
+                storeFile file(keystore)
+                storeType 'PKCS12'
+                storePassword System.getenv('VIGIA_KEYSTORE_PASSWORD')
+                keyAlias 'vigia'
+                keyPassword storePassword
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.production
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+def syncIcon = tasks.register('syncVigiaIcon', Copy) {
+    from('../../public/vigia-som-192.png')
+    into(layout.buildDirectory.dir('generated/vigia-icons/mipmap-xxxhdpi'))
+    rename { 'ic_vigia.png' }
+}
+tasks.named('preBuild').configure { dependsOn(syncIcon) }
+
+dependencies {
+    implementation 'androidx.browser:browser:1.8.0'
+}

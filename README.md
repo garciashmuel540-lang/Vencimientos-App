@@ -25,6 +25,26 @@ Publica el resultado en Vercel / Netlify. No hace falta base de datos ni
 backend propio: las consultas a Open Food Facts y UPCitemdb salen de una
 función de servidor incluida.
 
+## Vigía para Android
+
+El APK de producción se descarga de la última publicación de GitHub Releases.
+Vigía abre el sitio de producción usando Chrome cuando está disponible y conserva el acceso
+a la cuenta y a los datos del sitio en ese navegador.
+
+GitHub Actions genera y publica el APK y su manifiesto juntos después de un despliegue
+exitoso de `main` en producción. Cada publicación aumenta la versión mínima requerida.
+Cuando el APK instalado queda por debajo, Vigía pide actualizar y abre la descarga.
+Android solicita la confirmación de la instalación.
+
+El flujo usa el secreto de repositorio `VIGIA_ANDROID_SIGNING` con las propiedades
+`keystore` (archivo PKCS#12 en base64) y `password`. Mantén la misma clave y el alias
+`vigia` en las siguientes publicaciones. El certificado público del APK debe coincidir
+con `public/.well-known/assetlinks.json`.
+
+Para compilar un APK de prueba con el SDK 35 y Java 17 o posterior, ejecuta
+`bash android-vigia/build.sh preview`. Este APK tiene un identificador propio para
+instalarlo junto a la versión de producción.
+
 ## Añadir otra API de productos
 
 Edita `src/lib/vigia/barcode-api.ts`. Agrega un `fetchTuApi(barcode)` y

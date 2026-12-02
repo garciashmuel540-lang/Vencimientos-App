@@ -19,6 +19,7 @@ import { Route as PrecioRouteImport } from './routes/precio'
 import { Route as RecuentosRouteImport } from './routes/recuentos'
 import { Route as ReportesRouteImport } from './routes/reportes'
 import { Route as TiendaRouteImport } from './routes/tienda'
+import { Route as ApiVigiaAndroidVersionRouteImport } from './routes/api/vigia-android-version'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -70,6 +71,11 @@ const TiendaRoute = TiendaRouteImport.update({
   path: '/tienda',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiVigiaAndroidVersionRoute = ApiVigiaAndroidVersionRouteImport.update({
+  id: '/api/vigia-android-version',
+  path: '/api/vigia-android-version',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
+  '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
+  '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
+  '/api/vigia-android-version': typeof ApiVigiaAndroidVersionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -121,6 +130,7 @@ export interface FileRouteTypes {
     | '/recuentos'
     | '/reportes'
     | '/tienda'
+    | '/api/vigia-android-version'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/recuentos'
     | '/reportes'
     | '/tienda'
+    | '/api/vigia-android-version'
   id:
     | '__root__'
     | '/'
@@ -145,6 +156,7 @@ export interface FileRouteTypes {
     | '/recuentos'
     | '/reportes'
     | '/tienda'
+    | '/api/vigia-android-version'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -158,6 +170,7 @@ export interface RootRouteChildren {
   RecuentosRoute: typeof RecuentosRoute
   ReportesRoute: typeof ReportesRoute
   TiendaRoute: typeof TiendaRoute
+  ApiVigiaAndroidVersionRoute: typeof ApiVigiaAndroidVersionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -232,6 +245,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TiendaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/vigia-android-version': {
+      id: '/api/vigia-android-version'
+      path: '/api/vigia-android-version'
+      fullPath: '/api/vigia-android-version'
+      preLoaderRoute: typeof ApiVigiaAndroidVersionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -246,6 +266,7 @@ const rootRouteChildren: RootRouteChildren = {
   RecuentosRoute: RecuentosRoute,
   ReportesRoute: ReportesRoute,
   TiendaRoute: TiendaRoute,
+  ApiVigiaAndroidVersionRoute: ApiVigiaAndroidVersionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

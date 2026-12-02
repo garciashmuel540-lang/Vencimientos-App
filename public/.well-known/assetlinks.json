@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vigia.android",
+      "sha256_cert_fingerprints": [
+        "94:4E:50:8B:78:D9:B4:54:6B:38:CE:68:33:9D:E0:45:46:F0:4B:BA:58:C2:CE:AF:20:3A:66:92:FF:DF:00:67"
+      ]
+    }
+  }
+]
