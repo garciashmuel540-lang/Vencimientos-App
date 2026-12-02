@@ -37,22 +37,27 @@ type Change = {
   precio_despues: number;
 };
 
+export type WorkspacePriceRecord = Change & {
+  descripcion: string | null;
+  proveedor: string | null;
+};
+
 export const workspacePriceBarcode = (barcode: string) =>
   barcode.replace(/\s/g, "").replace(/^0+(?=\d)/, "");
 
-export async function readWorkspacePriceChanges() {
+export async function readWorkspacePriceHistory() {
   const token = workspacePriceSession();
   if (!token) throw new Error("Conectá tu cuenta de Workspace.");
   const since = new Date(Date.now() - 6 * 86400000).toLocaleDateString("sv-SE", {
     timeZone: "America/Managua",
   });
   const query = new URLSearchParams({
-    select: "fecha,cod,precio_antes,precio_despues",
+    select: "fecha,cod,precio_antes,precio_despues,descripcion,proveedor",
     fecha: `gte.${since}`,
-    order: "fecha.desc,cod.asc,precio_despues.asc,precio_antes.asc",
+    order: "fecha.desc,cod.asc,precio_despues.asc,precio_antes.asc,proveedor.asc,descripcion.asc",
   });
 
-  const changes = new Map<string, Change>();
+  const records: WorkspacePriceRecord[] = [];
   for (let offset = 0; ; offset += 500) {
     query.set("offset", String(offset));
     query.set("limit", "500");
@@ -66,22 +71,26 @@ export async function readWorkspacePriceChanges() {
       throw new Error("La sesión de Workspace venció. Volvé a conectarte.");
     }
     if (!response.ok) throw new Error("No se pudo leer el historial de Workspace.");
-    const page: Change[] = await response.json();
-    for (const row of page) {
-      if (typeof row.cod !== "string" || !/^\d+$/.test(row.cod.trim())) continue;
-      const key = workspacePriceBarcode(row.cod);
-      const previous = changes.get(key);
-      if (
-        previous &&
-        previous.fecha === row.fecha &&
-        (previous.precio_despues !== row.precio_despues ||
-          previous.precio_antes !== row.precio_antes)
-      ) {
-        // El historial no indica el orden de dos cambios del mismo día.
-        changes.set(key, { ...row, precio_despues: NaN });
-      } else if (!previous) changes.set(key, row);
-    }
-    if (page.length < 500) break;
+    const page: WorkspacePriceRecord[] = await response.json();
+    records.push(...page);
+    if (page.length < 500) return records;
+  }
+}
+
+export async function readWorkspacePriceChanges() {
+  const changes = new Map<string, Change>();
+  for (const row of await readWorkspacePriceHistory()) {
+    if (typeof row.cod !== "string" || !/^\d+$/.test(row.cod.trim())) continue;
+    const key = workspacePriceBarcode(row.cod);
+    const previous = changes.get(key);
+    if (
+      previous &&
+      previous.fecha === row.fecha &&
+      (previous.precio_despues !== row.precio_despues || previous.precio_antes !== row.precio_antes)
+    ) {
+      // El historial no indica el orden de dos cambios del mismo día.
+      changes.set(key, { ...row, precio_despues: NaN });
+    } else if (!previous) changes.set(key, row);
   }
   return changes;
 }

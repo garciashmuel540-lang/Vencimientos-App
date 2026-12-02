@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   BarChart3,
   ClipboardCheck,
@@ -18,6 +18,9 @@ import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 
 const workspaceUrl = "https://workspace-app-63o.pages.dev";
+
+const shortcutClass =
+  "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary";
 
 const sections = [
   {
@@ -58,7 +61,7 @@ function WorkspacePage() {
     <main>
       <PageHeader
         title="Workspace"
-        description="Los accesos se abren en el portal de la tienda. Iniciá sesión en Workspace si el portal te lo pide."
+        description="Consultá los cambios de precio en Vigía y accedé a las funciones del portal de la tienda."
         onMenuClick={() => setSidebarOpen(true)}
       />
 
@@ -69,19 +72,26 @@ function WorkspacePage() {
             <ul className="grid gap-1 sm:grid-cols-2">
               {links.map(({ path, label, icon: Icon }) => (
                 <li key={path}>
-                  <a
-                    href={workspaceUrl + path}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
-                    <span className="flex-1">{label}</span>
-                    <ExternalLink
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-muted-foreground"
-                    />
-                  </a>
+                  {path === "/cambios-precio" ? (
+                    <Link to="/workspace-precios" className={shortcutClass}>
+                      <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                      <span>{label}</span>
+                    </Link>
+                  ) : (
+                    <a
+                      href={workspaceUrl + path}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={shortcutClass}
+                    >
+                      <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                      <span className="flex-1">{label}</span>
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>
