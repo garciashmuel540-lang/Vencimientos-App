@@ -1,6 +1,8 @@
 name: Vigia Android APK
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'android-vigia/**'
@@ -32,12 +34,13 @@ jobs:
 
   release:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main') ||
       (github.event_name == 'deployment_status' &&
       github.event.deployment.environment == 'Production' &&
       github.event.deployment_status.state == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
       deployments: read
@@ -54,26 +57,36 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Check the production deployment
+      - name: Wait for the production deployment of this revision
         id: deployment
         run: |
           set -euo pipefail
-          main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
-          if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
-            echo 'This is no longer the current main revision.'
-            exit 0
-          fi
+          status=
+          for attempt in {1..40}; do
+            main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+            if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
+              echo 'This is no longer the current main revision.'
+              exit 0
+            fi
 
-          deployment_id=$(gh api -X GET "repos/$GH_REPO/deployments" \
-            -f "sha=$GITHUB_SHA" -f environment=Production --jq '.[0].id // empty')
-          if [[ -z "$deployment_id" ]]; then
-            echo 'Waiting for the production deployment.'
-            exit 0
-          fi
-          status=$(gh api "repos/$GH_REPO/deployments/$deployment_id/statuses" --jq '.[0].state')
+            deployment_id=$(gh api -X GET "repos/$GH_REPO/deployments" \
+              -f "sha=$GITHUB_SHA" -f environment=Production --jq '.[0].id // empty')
+            if [[ -n "$deployment_id" ]]; then
+              status=$(gh api "repos/$GH_REPO/deployments/$deployment_id/statuses" --jq '.[0].state')
+              case "$status" in
+                success) break ;;
+                error|failure)
+                  echo "::error::Production deployment ended with status $status."
+                  exit 1
+                  ;;
+              esac
+            fi
+            if (( attempt < 40 )); then sleep 15; fi
+          done
+
           if [[ "$status" != success ]]; then
-            echo "Production deployment status is $status."
-            exit 0
+            echo '::error::No successful production deployment was reported within 10 minutes.'
+            exit 1
           fi
           if gh release view --json tagName,targetCommitish \
             --jq 'select(.tagName | startswith("android-")) | .targetCommitish' 2>/dev/null \
