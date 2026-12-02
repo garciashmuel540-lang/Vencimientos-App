@@ -8,9 +8,9 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import {
   connectWorkspacePrices,
   readWorkspacePriceHistory,
-  workspacePriceSession,
   type WorkspacePriceRecord,
 } from "@/lib/vigia/workspace-prices";
+import { disconnectWorkspacePrices, workspacePriceSession } from "@/lib/vigia/workspace-session";
 
 export const Route = createFileRoute("/workspace-precios")({ component: WorkspacePricesPage });
 
@@ -31,6 +31,7 @@ function WorkspacePricesPage() {
         await connectWorkspacePrices(
           String(credentials.get("username") ?? ""),
           String(credentials.get("password") ?? ""),
+          credentials.has("rememberWorkspace"),
         );
       }
       if (workspacePriceSession()) setRecords(await readWorkspacePriceHistory());
@@ -67,9 +68,23 @@ function WorkspacePricesPage() {
             <Link to="/precio">Ir a Actualizar precio</Link>
           </Button>
           {connected && (
-            <Button variant="outline" disabled={busy} onClick={() => void load()}>
-              Consultar de nuevo
-            </Button>
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => void load()}>
+                Consultar de nuevo
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  disconnectWorkspacePrices();
+                  setConnected(false);
+                  setRecords(null);
+                  setError("");
+                }}
+              >
+                Desconectar Workspace
+              </Button>
+            </>
           )}
         </div>
 
@@ -92,6 +107,10 @@ function WorkspacePricesPage() {
               autoComplete="current-password"
               required
             />
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="rememberWorkspace" className="size-4 accent-primary" />
+              Mantener la sesión en este dispositivo de confianza
+            </label>
             <Button type="submit" disabled={busy}>
               Conectar y consultar
             </Button>

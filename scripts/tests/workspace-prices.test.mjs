@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import {
+  disconnectWorkspacePrices,
+  workspacePriceSession,
+} from "../../src/lib/vigia/workspace-session.ts";
 
 // Exercise the production sync without IndexedDB, credentials or live prices.
 const source = await readFile(
@@ -15,11 +19,15 @@ const getDb = () => db;
 const addHistory = async (entry) => history.push(entry);
 `;
 const code = stripTypeScriptTypes(
-  source.replace('import { addHistory, getDb } from "./db";', mockDb),
+  source
+    .replace('import { addHistory, getDb } from "./db";', mockDb)
+    .replace(
+      '"./workspace-session"',
+      JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
+    ),
 );
-const { applyWorkspacePriceChanges, useTestDb } = await import(
-  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
-);
+const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, useTestDb } =
+  await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
 const change = (before, after) => ({ precio_antes: before, precio_despues: after });
@@ -99,4 +107,69 @@ test("aplica rebajas y omite los montos inválidos y los códigos desconocidos",
     [15, 15],
   );
   assert.deepEqual(writes, ["123", "bajo", "sin-precio", "567"]);
+});
+
+const fakeStorage = () => {
+  const data = new Map();
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+    values: () => [...data.values()],
+  };
+};
+
+test("reabrir Vigía reutiliza el token solo cuando se recuerda el dispositivo", async (t) => {
+  const localStorage = fakeStorage();
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url.endsWith("/rpc/app_login")) {
+      assert.equal(JSON.parse(request.body).p_password, "example-password");
+      return Response.json({ ok: true, token: "example-session" });
+    }
+    assert.equal(request.headers["x-sesion"], "example-session");
+    return Response.json([]);
+  });
+  globalThis.window = { localStorage, sessionStorage: fakeStorage() };
+  t.after(() => {
+    delete globalThis.window;
+  });
+
+  await connectWorkspacePrices("example-user", "example-password", true);
+  assert.deepEqual(localStorage.values(), ["example-session"]);
+  assert.deepEqual(window.sessionStorage.values(), []);
+  window.sessionStorage = fakeStorage();
+  assert.deepEqual(await readWorkspacePriceHistory(), []);
+
+  disconnectWorkspacePrices();
+  assert.equal(workspacePriceSession(), null);
+  await connectWorkspacePrices("example-user", "example-password");
+  assert.deepEqual(localStorage.values(), []);
+  assert.deepEqual(window.sessionStorage.values(), ["example-session"]);
+  window.sessionStorage = fakeStorage();
+  assert.equal(workspacePriceSession(), null);
+});
+
+test("un error temporal conserva la sesión, pero un rechazo la elimina", async (t) => {
+  let status = 503;
+  t.mock.method(globalThis, "fetch", async (url) =>
+    url.endsWith("/rpc/app_login")
+      ? Response.json({ ok: true, token: "example-session" })
+      : new Response(null, { status }),
+  );
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => {
+    delete globalThis.window;
+  });
+
+  await connectWorkspacePrices("example-user", "example-password", true);
+  await assert.rejects(readWorkspacePriceHistory(), /No se pudo leer/);
+  assert.equal(workspacePriceSession(), "example-session");
+  status = 401;
+  await assert.rejects(readWorkspacePriceHistory(), /venció/);
+  assert.equal(workspacePriceSession(), null);
+
+  // Una respuesta tardía de otra sesión no desconecta la nueva.
+  await connectWorkspacePrices("example-user", "example-password", true);
+  disconnectWorkspacePrices("old-token");
+  assert.equal(workspacePriceSession(), "example-session");
 });

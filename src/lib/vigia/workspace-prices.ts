@@ -1,21 +1,21 @@
 import { addHistory, getDb } from "./db";
+import {
+  disconnectWorkspacePrices,
+  saveWorkspacePriceSession,
+  workspacePriceSession,
+} from "./workspace-session";
 
 const api = "https://ezjofbioyuodoblrujmm.supabase.co/rest/v1";
 // Publishable anonymous key used by the Workspace web client.
 const publicKey =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6am9mYmlveXVvZG9ibHJ1am1tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyMjI3MDQsImV4cCI6MjA5NTc5ODcwNH0.J67fPh1B6MSFQOx6WWMhIscbaRKMIbSltaFPT_OhOXE";
-const sessionKey = "vigia-workspace-price-session";
 const headers = { apikey: publicKey, Authorization: `Bearer ${publicKey}` };
 
-export function workspacePriceSession() {
-  return sessionStorage.getItem(sessionKey);
-}
-
-export function disconnectWorkspacePrices() {
-  sessionStorage.removeItem(sessionKey);
-}
-
-export async function connectWorkspacePrices(username: string, password: string) {
+export async function connectWorkspacePrices(
+  username: string,
+  password: string,
+  rememberOnDevice = false,
+) {
   const response = await fetch(`${api}/rpc/app_login`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
@@ -27,7 +27,9 @@ export async function connectWorkspacePrices(username: string, password: string)
   if (!session.ok || typeof session.token !== "string" || !session.token) {
     throw new Error("Usuario o contraseña de Workspace incorrectos.");
   }
-  sessionStorage.setItem(sessionKey, session.token);
+  if (!saveWorkspacePriceSession(session.token, rememberOnDevice)) {
+    throw new Error("El navegador no permite guardar la sesión de Workspace.");
+  }
 }
 
 type Change = {
@@ -67,7 +69,7 @@ export async function readWorkspacePriceHistory() {
       signal: AbortSignal.timeout(15000),
     });
     if ([401, 403].includes(response.status)) {
-      disconnectWorkspacePrices();
+      disconnectWorkspacePrices(token);
       throw new Error("La sesión de Workspace venció. Volvé a conectarte.");
     }
     if (!response.ok) throw new Error("No se pudo leer el historial de Workspace.");
