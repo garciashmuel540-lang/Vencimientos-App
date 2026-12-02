@@ -69,7 +69,7 @@ export function PageHeader({
           onClick={openChat}
         >
           <Mascot
-            mood={greeting && !thought ? "wave" : mood}
+            mood={greeting && mood === "happy" && !thought ? "wave" : mood}
             size={80}
             showBubble
             thought={thought}
