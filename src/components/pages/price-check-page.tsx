@@ -18,6 +18,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import {
+  applyWorkspacePriceIncreases,
+  connectWorkspacePrices,
+  readWorkspacePriceChanges,
+  workspacePriceBarcode,
+  workspacePriceSession,
+} from "@/lib/vigia/workspace-prices";
 import { lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
@@ -42,6 +49,9 @@ export function PriceCheckPage() {
   const [paused, setPaused] = useState(false);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
+  const [connectingWorkspace, setConnectingWorkspace] = useState(false);
+  const [updatingWorkspace, setUpdatingWorkspace] = useState(false);
+  const [workspaceSummary, setWorkspaceSummary] = useState("");
   const [savingPrice, setSavingPrice] = useState(false);
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceForm, setPriceForm] = useState(() => editPrices({}));
@@ -114,6 +124,43 @@ export function PriceCheckPage() {
     }
   }
 
+  async function updateFromWorkspace(credentials?: { username: string; password: string }) {
+    if (!credentials && !workspacePriceSession()) {
+      setConnectingWorkspace(true);
+      return;
+    }
+    setUpdatingWorkspace(true);
+    setWorkspaceSummary("");
+    try {
+      if (credentials) {
+        await connectWorkspacePrices(credentials.username, credentials.password);
+        setConnectingWorkspace(false);
+      }
+      const updated = await applyWorkspacePriceIncreases(await readWorkspacePriceChanges());
+      await useVigiaStore.getState().refresh();
+      setLabels((previous) =>
+        previous.map((label) => {
+          const amount = updated.get(workspacePriceBarcode(label.barcode));
+          return !label.promotion && amount !== undefined ? { ...label, amount } : label;
+        }),
+      );
+      setResult((previous) => {
+        if (!previous) return previous;
+        const priceC = updated.get(workspacePriceBarcode(previous.barcode));
+        return priceC === undefined ? previous : { ...previous, priceC };
+      });
+      setWorkspaceSummary(
+        updated.size
+          ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
+          : "No hay subidas pendientes para los productos de Vigía.",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudieron actualizar los precios.");
+    } finally {
+      setUpdatingWorkspace(false);
+    }
+  }
+
   function reset() {
     setCode(null);
     setResult(null);
@@ -152,6 +199,20 @@ export function PriceCheckPage() {
       />
 
       <div className="px-4">
+        <section className="neu-panel mb-4 grid gap-2 rounded-lg p-3" aria-label="Precios de Workspace">
+          <Button
+            variant="outline"
+            size="lg"
+            disabled={updatingWorkspace || pending > 0 || reviewing || editingPrice}
+            onClick={() => void updateFromWorkspace()}
+          >
+            <RefreshCw className="size-4" />
+            {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precio"}
+          </Button>
+          <p className="text-sm text-muted-foreground" role="status">
+            {workspaceSummary || "Aplica las subidas del precio al consumidor de los últimos 7 días."}
+          </p>
+        </section>
         {(continuous || labels.length > 0) && (
           <section
             className="neu-panel mb-4 grid gap-3 rounded-lg p-3"
@@ -195,7 +256,7 @@ export function PriceCheckPage() {
         )}
         <Scanner
           onDetect={(c) => void handleCode(c)}
-          paused={paused || reviewing || adding || editingPrice}
+          paused={paused || reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
           continuous={continuous}
           onContinuousChange={(enabled) => {
             setContinuous(enabled);
@@ -350,7 +411,7 @@ export function PriceCheckPage() {
                     }}
                   >
                     <Pencil className="size-4" />
-                    Actualizar precio
+                    Editar precio manualmente
                   </Button>
                   {!inInventory ? (
                     <Button size="lg" onClick={startAdd}>
@@ -388,6 +449,44 @@ export function PriceCheckPage() {
           </Card>
         </section>
       ) : null}
+
+      <Sheet open={connectingWorkspace} onOpenChange={setConnectingWorkspace}>
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Conectar con Workspace</SheetTitle>
+            <SheetDescription>
+              Usá tu cuenta del{" "}
+              <a
+                href="https://workspace-app-63o.pages.dev/cambios-precio"
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                portal de cambios de precio
+              </a>.
+            </SheetDescription>
+          </SheetHeader>
+          <form
+            className="mt-5 grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              void updateFromWorkspace({
+                username: String(form.get("username") ?? ""),
+                password: String(form.get("password") ?? ""),
+              });
+            }}
+          >
+            <Label htmlFor="workspace-username">Usuario</Label>
+            <Input id="workspace-username" name="username" autoComplete="username" required />
+            <Label htmlFor="workspace-password">Contraseña</Label>
+            <Input id="workspace-password" name="password" type="password" autoComplete="current-password" required />
+            <Button type="submit" size="lg" disabled={updatingWorkspace}>
+              {updatingWorkspace ? "Conectando…" : "Conectar y actualizar"}
+            </Button>
+          </form>
+        </SheetContent>
+      </Sheet>
 
       <Sheet
         open={adding}
