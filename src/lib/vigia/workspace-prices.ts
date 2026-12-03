@@ -158,3 +158,34 @@ export async function readWorkspacePromotionsPage(token: string): Promise<unknow
   if (!response.ok) throw new Error("No se pudieron consultar las promociones de Workspace.");
   return response.json();
 }
+
+export async function requestWorkspaceTable<T>(
+  table: string,
+  query: URLSearchParams,
+  token: string,
+  rows?: unknown[],
+): Promise<T> {
+  if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  const response = await fetch(`${api}/${table}?${query}`, {
+    method: rows ? "POST" : "GET",
+    headers: {
+      ...headers,
+      "x-sesion": token,
+      ...(rows && { "Content-Type": "application/json", Prefer: "return=minimal" }),
+    },
+    body: rows ? JSON.stringify(rows) : undefined,
+    cache: "no-store",
+    signal: AbortSignal.timeout(25_000),
+  });
+  if ([401, 403].includes(response.status)) {
+    if (response.status === 401) disconnectWorkspacePrices(token);
+    throw new Error("Workspace rechazó el acceso. Revisá la sesión y el permiso de gerente.");
+  }
+  if (!response.ok)
+    throw new Error(
+      rows
+        ? "Workspace rechazó el lote. Revisá los datos antes de reintentar."
+        : "No se pudieron consultar los datos de Workspace.",
+    );
+  return rows ? (undefined as T) : response.json();
+}

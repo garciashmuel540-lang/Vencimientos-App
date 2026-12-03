@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Download, Printer, Share2 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { WorkspaceExpiryUpload } from "@/components/workspace-expiry-upload";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { Button } from "@/components/ui/button";
@@ -139,6 +140,8 @@ export function ReportsPage() {
           {preparing ? "Preparando…" : canShare ? "Compartir imágenes" : "Compartir reporte"}
         </Button>
       </div>
+
+      <WorkspaceExpiryUpload products={products} />
 
       <section className="mt-8 px-4" id="print-area">
         <Card className="p-4">
