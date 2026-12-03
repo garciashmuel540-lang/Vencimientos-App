@@ -1,4 +1,4 @@
-import { format, getISOWeek, getISOWeekYear, startOfISOWeek } from "date-fns";
+import { addDays, format, getISOWeek, getISOWeekYear, startOfISOWeek } from "date-fns";
 import { parseDate } from "../dates";
 import {
   readWorkspaceComplaintCounts,
@@ -31,10 +31,10 @@ const topics: [WorkspaceTopic, RegExp][] = [
   ["chat", /\b(chat|mensajes?|conversacion)\b/],
   ["promos", /\b(promos?|promociones?|ofertas?)\b/],
   ["precios", /\b(precios?|subidas?|rebajas?)\b/],
-  ["semaforo", /\b(semaforo|agentes|cumplimiento)\b/],
-  ["checklist", /\b(checklist|tareas|actividades|pendientes)\b/],
+  ["semaforo", /\b(semaforos?|agentes|cumplimiento)\b/],
   ["food-service", /\b(food service|hot dog)\b/],
-  ["inventario", /\b(inventario|categorias)\b/],
+  ["inventario", /\b(inventarios?|categorias)\b/],
+  ["checklist", /\b(checklist|tareas|actividades|pendientes)\b/],
 ];
 
 export function workspaceChatScope(
@@ -42,9 +42,12 @@ export function workspaceChatScope(
   previous?: WorkspaceTopic,
 ): WorkspaceTopic | null {
   const text = normalize(question);
-  const explicitlyWorkspace = /\b(workspace|semaforo|pizarra)\b/.test(text);
+  const explicitlyWorkspace = /\b(workspace|semaforos?|pizarra)\b/.test(text);
   const followUp =
-    Boolean(previous) && /^(y\b|tambien\b|mostrame\b|que dice\b|dame mas\b)/.test(text);
+    Boolean(previous) &&
+    (/^(y\b|tambien\b|mostrame\b|que dice\b|dame mas\b)/.test(text) ||
+      (previous === "semaforo" && /\b(negros?|quienes|en cero|0%)\b/.test(text)) ||
+      (previous === "inventario" && /\b(faltan|pendientes|atrasad[oa]s)\b/.test(text)));
   if (!explicitlyWorkspace && !followUp) return null;
   return (
     topics.find(([, pattern]) => pattern.test(text))?.[0] ??
@@ -74,10 +77,12 @@ function chooseRows<T>(rows: T[], question: string, fields: (row: T) => string[]
 type Store = { id: string; zona_id: string | null; nombre: string; formato_tienda: string | null };
 type Offer = { cod?: string; desc?: string; desde?: string; hasta?: string; lleva?: number };
 
-export async function answerWorkspaceChat(topic: WorkspaceTopic, question: string) {
+export async function* streamWorkspaceChat(topic: WorkspaceTopic, question: string) {
   const activeToken = workspacePriceSession();
-  if (!activeToken)
-    return "Conectá tu cuenta desde Workspace → Cambios de precio y volvé a preguntarme. Las consultas de Sôm son de solo lectura.";
+  if (!activeToken) {
+    yield "Conectá tu cuenta desde Workspace → Cambios de precio y volvé a preguntarme. Las consultas de Sôm son de solo lectura.";
+    return;
+  }
   const token: string = activeToken;
   const read = <T>(table: string, query: Record<string, string>) =>
     requestWorkspaceTable<T[]>(table, new URLSearchParams(query), token);
@@ -86,7 +91,10 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
     select: "id,zona_id,nombre,formato_tienda",
     codigo: "ilike.AMPM74",
   });
-  if (stores.length !== 1) return "Workspace no devolvió acceso a la tienda AMPM74.";
+  if (stores.length !== 1) {
+    yield "Workspace no devolvió acceso a la tienda AMPM74.";
+    return;
+  }
   const store = stores[0];
   const timestamp = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "America/Managua",
@@ -95,7 +103,11 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
   }).format(new Date());
   const today = timestamp.slice(0, 10);
   const date = parseDate(today)!;
-  const weekStart = format(startOfISOWeek(date), "yyyy-MM-dd");
+  const monday = startOfISOWeek(date);
+  const weekStart = format(monday, "yyyy-MM-dd");
+  const weekEnd = format(addDays(monday, 6), "yyyy-MM-dd");
+  const weekday = Math.min((date.getDay() + 6) % 7, 5);
+  const wording = normalize(question);
   const week = `${getISOWeekYear(date)}-W${String(getISOWeek(date)).padStart(2, "0")}`;
   const storeFilter = `eq.${store.id}`;
   const zoneFilter = store.zona_id ? `eq.${store.zona_id}` : null;
@@ -108,9 +120,9 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
         const field = isChat ? "mensaje" : "texto";
         const table = isChat ? "chat_mensajes" : "pizarra";
         const label = isChat ? "Chat" : "Pizarra";
-        type Entry = { texto?: string; mensaje?: string; created_at: string };
+        type Entry = { texto?: string; mensaje?: string; created_at: string; nombre?: string };
         const query = {
-          select: `${field},created_at`,
+          select: `${field},created_at${isChat ? ",nombre" : ""}`,
           order: "created_at.desc",
           limit: "30",
           ...(!isChat && { activa: "eq.true" }),
@@ -125,12 +137,40 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
         const ordered = [...entries.values()].sort((a, b) =>
           b.created_at.localeCompare(a.created_at),
         );
-        const picked = chooseRows(ordered, question, (entry) => [excerpt(entry[field])]);
+        const day = /\bayer\b/.test(wording)
+          ? format(addDays(date, -1), "yyyy-MM-dd")
+          : /\bhoy\b/.test(wording)
+            ? today
+            : null;
+        const textEntries = ordered.filter(
+          (row) =>
+            /[\p{L}\p{N}]/u.test(excerpt(row[field])) &&
+            (!day ||
+              new Date(row.created_at).toLocaleDateString("sv-SE", {
+                timeZone: "America/Managua",
+              }) === day),
+        );
+        const picked = /\b(ultim[oa]s?|recientes?)\b/.test(wording)
+          ? textEntries.slice(0, 6)
+          : chooseRows(textEntries, question, (entry) => [
+              excerpt(entry[field]),
+              entry.nombre ?? "",
+            ]);
         return picked.length
-          ? `${label} · entradas recientes\n${picked
-              .map((row) => `• ${row.created_at.slice(0, 10)} · ${excerpt(row[field])}`)
+          ? `${label} · ${day ?? "mensajes recientes con texto"}\n${picked
+              .map((row) => {
+                const when = new Date(row.created_at).toLocaleString("es-NI", {
+                  timeZone: "America/Managua",
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+                const author = excerpt(row.nombre, 70);
+                return `• ${when}${author ? ` · ${author}` : ""}: ${excerpt(row[field], 340)}`;
+              })
               .join("\n")}`
-          : `${label}: sin entradas visibles.`;
+          : `${label}: sin mensajes con texto${day ? ` el ${day}` : " en las entradas recientes"}.`;
       }
       case "precios": {
         const rows = await readWorkspacePriceHistory();
@@ -199,13 +239,49 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
         return `Checklist de hoy: ${applicable.length - pending.length}/${applicable.length} actividades completas.${sample ? ` Pendientes: ${sample}.` : ""}`;
       }
       case "inventario": {
-        const rows = await read<{ completado: boolean }>("inventario_registros", {
-          select: "completado",
-          tienda_id: storeFilter,
-          semana_inicio: `eq.${weekStart}`,
-          limit: "500",
-        });
-        return `Inventario semanal: ${rows.filter((row) => row.completado).length} de ${rows.length} registros visibles completados.`;
+        const [categories, rows] = await Promise.all([
+          read<{ id: string; nombre: string; dia_semana: number }>("inventario_categorias", {
+            select: "id,nombre,dia_semana",
+            activa: "eq.true",
+            order: "dia_semana.asc,orden.asc",
+          }),
+          read<{ categoria_id: string; completado: boolean }>("inventario_registros", {
+            select: "categoria_id,completado",
+            tienda_id: storeFilter,
+            semana_inicio: `eq.${weekStart}`,
+            order: "id.asc",
+            limit: "500",
+          }),
+        ]);
+        if (!categories.length)
+          return "Workspace no devolvió categorías de inventario programadas.";
+        const completed = new Map(rows.map((row) => [row.categoria_id, row.completado]));
+        const due = categories.filter((category) => category.dia_semana <= weekday);
+        const todayCategories = due.filter((category) => category.dia_semana === weekday);
+        const todayPending = todayCategories.filter((category) => !completed.get(category.id));
+        const overdue = due.filter(
+          (category) => category.dia_semana < weekday && !completed.get(category.id),
+        );
+        const dayNames = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+        const formatList = (items: typeof due) =>
+          items.map((item) => excerpt(item.nombre)).join(", ");
+        const summary = [
+          `Inventario hasta hoy: ${due.length - todayPending.length - overdue.length} de ${due.length} categorías programadas completas.`,
+          todayCategories.length
+            ? `Hoy te faltan ${todayPending.length} de ${todayCategories.length}${todayPending.length ? `: ${formatList(todayPending)}` : ""}.`
+            : "Hoy no hay categorías programadas.",
+          overdue.length
+            ? `Atrasadas (${overdue.length}): ${overdue.map((row) => `${excerpt(row.nombre)} (${dayNames[row.dia_semana] ?? "día anterior"})`).join(", ")}.`
+            : "Sin categorías atrasadas.",
+        ];
+        if (/\b(semana|semanal|proxim[oa]s?)\b/.test(wording)) {
+          const future = categories.filter(
+            (row) => row.dia_semana > weekday && !completed.get(row.id),
+          );
+          if (future.length)
+            summary.push(`Programadas para después (${future.length}): ${formatList(future)}.`);
+        }
+        return summary.join("\n");
       }
       case "food-service": {
         const rows = await read<{ id: string }>("fs_registros", {
@@ -257,20 +333,93 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
         return `Planimetría: ${names.length} áreas visibles.${picked.length ? ` ${picked.map((row) => excerpt(row.nombre)).join(", ")}.` : ""}`;
       }
       case "semaforo": {
-        const [agents, records] = await Promise.all([
-          read<{ id: string }>("semaforo_agentes", {
-            select: "id",
+        const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "1000" };
+        const [agents, records, followUps, shelves, exemptions] = await Promise.all([
+          read<{ id: string; nombre: string; turno: string }>("semaforo_agentes", {
+            select: "id,nombre,turno",
             tienda_id: storeFilter,
             activo: "eq.true",
+            order: "nombre.asc",
           }),
-          read<{ tipo: string }>("semaforo_registros_productos", {
-            select: "tipo",
+          read<{ tipo: string; agente_id: string }>("semaforo_registros_productos", {
+            ...scoped,
+            select: "tipo,agente_id",
+          }),
+          read<{ agente_id: string }>("semaforo_seguimiento", { ...scoped, select: "agente_id" }),
+          read<{ agente_id: string; actividad: string }>("semaforo_registros_gondola", {
+            ...scoped,
+            select: "agente_id,actividad",
+          }),
+          read<{ agente_id: string }>("semaforo_exenciones", {
+            select: "agente_id",
             tienda_id: storeFilter,
-            semana: `eq.${week}`,
-            limit: "500",
+            desde: `lte.${weekEnd}`,
+            or: `(hasta.is.null,hasta.gte.${weekStart})`,
           }),
         ]);
-        return `Semáforo: ${agents.length} agentes activos, ${records.filter((row) => row.tipo === "vencido").length} registros de vencidos y ${records.filter((row) => row.tipo === "proximo").length} de próximos a vencer esta semana.`;
+        const activities = new Map([
+          ["productos", "Productos"],
+          ["limpieza", "Limpieza"],
+          ["preciado", "Preciado"],
+          ["rotacion", "Rotación"],
+          ["planimetria_promociones", "Planimetría"],
+        ]);
+        const excluded = new Set(exemptions.map((row) => row.agente_id));
+        const done = new Map<string, Set<string>>();
+        for (const row of [...records, ...followUps])
+          done.set(row.agente_id, new Set(["productos"]));
+        for (const row of shelves) {
+          const completed = done.get(row.agente_id) ?? new Set();
+          completed.add(row.actividad);
+          done.set(row.agente_id, completed);
+        }
+        const status = agents
+          .filter((agent) => !excluded.has(agent.id))
+          .map((agent) => ({
+            ...agent,
+            progress: Math.min(done.get(agent.id)?.size ?? 0, 5) * 20,
+            pending: [...activities]
+              .filter(([key]) => !done.get(agent.id)?.has(key))
+              .map(([, label]) => label),
+          }));
+        const average = status.length
+          ? Math.round(status.reduce((sum, agent) => sum + agent.progress, 0) / status.length)
+          : agents.length
+            ? 100
+            : 0;
+        const empty = status.filter((agent) => agent.progress === 0);
+        const doneCount = status.filter((agent) => agent.progress === 100).length;
+        const excludedCount = agents.length - status.length;
+        const formatAgent = (agent: (typeof status)[number]) =>
+          `• ${excerpt(agent.nombre, 100)}${agent.turno ? ` · Turno ${excerpt(agent.turno)}` : ""}`;
+        if (/\b(negros?|sin actividad|en cero|0\s*%)\b|\b0\s*%/.test(wording)) {
+          return empty.length
+            ? `Sí, hay ${empty.length} de ${status.length} agentes en 0% esta semana:\n${empty.map(formatAgent).join("\n")}${excludedCount ? `\n${excludedCount} agentes marcados «No contar».` : ""}`
+            : `No hay agentes en 0% entre los ${status.length} que cuentan esta semana.`;
+        }
+        const summary = [
+          `Semáforo de esta semana: ${average}% de cumplimiento. ${doneCount} al 100%, ${status.length - doneCount - empty.length} en progreso y ${empty.length} en 0%.`,
+          `Agentes activos: ${agents.length}${excludedCount ? ` (${excludedCount} marcados «No contar»)` : ""}.`,
+          `Productos reportados: ${records.filter((row) => row.tipo === "vencido").length} vencidos y ${records.filter((row) => row.tipo === "proximo").length} próximos a vencer.`,
+        ];
+        const ordered = status
+          .filter((agent) => agent.progress < 100)
+          .sort((a, b) => a.progress - b.progress);
+        if (ordered.length && topic !== "general") {
+          const picked = chooseRows(ordered, question, (agent) => [agent.nombre]);
+          summary.push(
+            "Pendientes por agente:",
+            ...picked.map(
+              (agent) =>
+                `${formatAgent(agent)} · ${agent.progress}% · Falta: ${agent.pending.join(", ")}`,
+            ),
+          );
+          if (ordered.length > picked.length)
+            summary.push(
+              `Se muestran ${picked.length} de ${ordered.length} agentes con pendientes.`,
+            );
+        }
+        return summary.join("\n");
       }
     }
   }
@@ -279,13 +428,16 @@ export async function answerWorkspaceChat(topic: WorkspaceTopic, question: strin
     topic === "general"
       ? ["pizarra", "checklist", "inventario", "food-service", "semaforo", "precios", "promos"]
       : [topic];
-  const results = await Promise.allSettled(sections.map(show));
-  if (workspacePriceSession() !== token)
-    return "La sesión de Workspace cambió. Volvé a conectarte para consultar.";
-  const bodies = results.map((result, index) =>
-    result.status === "fulfilled"
-      ? result.value
-      : `${sections[index]}: Workspace no devolvió los datos de esta consulta.`,
+  yield `Workspace · ${store.nombre} · ${today}\n\n`;
+  const results = sections.map((section) =>
+    show(section).catch(() => `${section}: Workspace no devolvió los datos de esta consulta.`),
   );
-  return [`Workspace · ${store.nombre} · ${today}`, ...bodies].join("\n\n");
+  for (const result of results) {
+    const body = await result;
+    if (workspacePriceSession() !== token) {
+      yield "La sesión de Workspace cambió. Volvé a conectarte para consultar.";
+      return;
+    }
+    yield `${body}\n\n`;
+  }
 }
