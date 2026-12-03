@@ -24,6 +24,7 @@ import {
   readWorkspacePriceChanges,
   workspacePriceBarcode,
 } from "@/lib/vigia/workspace-prices";
+import { getRecentlyExpiredWorkspacePromotion } from "@/lib/vigia/workspace-promotions";
 import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
@@ -56,6 +57,7 @@ export function PriceCheckPage() {
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceForm, setPriceForm] = useState(() => editPrices({}));
   const [promotion, setPromotion] = useState<Promotion | null>(null);
+  const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
 
   const [continuous, setContinuous] = useState(true);
   const [labels, setLabels] = useState<(PriceLabelItem & { order: number })[]>([]);
@@ -91,6 +93,7 @@ export function PriceCheckPage() {
     setPaused(!continuous);
     setLooking(true);
     setPromotion(null);
+    setExpiredPromoNotice(null);
     setCode(c);
     setResult(null);
     setInInventory(null);
@@ -114,6 +117,7 @@ export function PriceCheckPage() {
       setInInventory(found);
 
       setPromotion(promo);
+      setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(c));
     } catch {
       if (version === lookupVersion.current) setPaused(false);
       toast.error(`No se pudo consultar ${c}. Volvé a escanearlo.`);
@@ -178,6 +182,7 @@ export function PriceCheckPage() {
     setPaused(false);
     setDraft(null);
     setPromotion(null);
+    setExpiredPromoNotice(null);
   }
 
   function startAdd() {
@@ -282,6 +287,9 @@ export function PriceCheckPage() {
       {!looking && result ? (
         <section className="mt-6 px-4 pb-6">
           <Card className="p-5">
+            {expiredPromoNotice && (
+              <p className="mb-2 text-xs font-medium text-bad">{expiredPromoNotice}</p>
+            )}
             {result.found ? (
               <>
                 <div className="flex items-start gap-3">

@@ -21,6 +21,7 @@ type Snapshot = {
   token: string;
   fetchedAt: number;
   offers: Map<string, Offer[]>;
+  expired: Map<string, string[]>;
 };
 
 let snapshot: Snapshot | undefined;
@@ -50,6 +51,7 @@ export function refreshWorkspacePromotions(): Promise<void> {
       const data = (await readWorkspacePromotionsPage(token)) as {
         ofertas?: Offer[];
         qd?: Offer[];
+        vencidas?: { cod: string; hasta: string }[];
       } | null;
       if (
         workspacePriceSession() !== token ||
@@ -72,7 +74,18 @@ export function refreshWorkspacePromotions(): Promise<void> {
         group.push(offer);
         offers.set(code, group);
       }
-      snapshot = { token, fetchedAt: Date.now(), offers };
+      const expired = new Map<string, string[]>();
+      if (Array.isArray(data.vencidas)) {
+        for (const row of data.vencidas) {
+          if (typeof row?.cod !== "string" || !row.cod.trim() || typeof row.hasta !== "string")
+            continue;
+          const code = workspacePriceBarcode(row.cod);
+          const dates = expired.get(code) ?? [];
+          dates.push(row.hasta);
+          expired.set(code, dates);
+        }
+      }
+      snapshot = { token, fetchedAt: Date.now(), offers, expired };
     } catch {
       // A temporary network error does not replace the last successful response.
     } finally {
@@ -116,6 +129,32 @@ function activeOffer(offer: Offer, now: string) {
   const start = parseTimestamp(offer.desde);
   const end = parseTimestamp(offer.hasta);
   return Boolean(start && end && start <= now && now < end);
+}
+
+export function getRecentlyExpiredWorkspacePromotion(barcode: string, date = new Date()) {
+  const current = snapshot;
+  if (!current || current.token !== workspacePriceSession()) return null;
+
+  const now = managua.format(date);
+  const code = workspacePriceBarcode(barcode);
+  const offers = current.offers.get(code) ?? [];
+  if (offers.some((offer) => activeOffer(offer, now))) return null;
+
+  let latest = "";
+  for (const value of [
+    ...(current.expired.get(code) ?? []),
+    ...offers.map((offer) => offer.hasta),
+  ]) {
+    const end = parseTimestamp(value);
+    if (end && end <= now && end > latest) latest = end;
+  }
+  if (!latest) return null;
+
+  const daysAgo = (Date.parse(now.slice(0, 10)) - Date.parse(latest.slice(0, 10))) / 86_400_000;
+  if (daysAgo === 0) return "Promo vencida hoy";
+  if (daysAgo === 1) return "Promo vencida ayer";
+  if (daysAgo === 2 || daysAgo === 3) return `Promo vencida hace ${daysAgo} días`;
+  return null;
 }
 
 // undefined means Workspace has yet to deliver its first usable snapshot.
