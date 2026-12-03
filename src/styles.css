@@ -594,3 +594,14 @@ a,
 @media print {
   .price-pdf-source { display: none; }
 }
+
+@keyframes vigia-price-scan {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 0.85; }
+  80% { opacity: 0.85; }
+  90%, 100% { transform: translateY(79px); opacity: 0; }
+}
+
+.vigia-price-scan-line {
+  animation: vigia-price-scan 2.4s ease-in-out infinite;
+}

@@ -252,3 +252,25 @@ test("an unrelated catalog name cannot overwrite a clearly different OCR descrip
   assert.equal(result.name, item.name);
   assert.equal(result.code, "");
 });
+
+test("OCR combines two header lines and separates physical stock, system stock and price", () => {
+  const [row] = readDocumentRows([
+    word("Código", 0, 10),
+    word("Descripción", 240, 10),
+    word("Cant.", 560, 10),
+    word("Cant.", 750, 10),
+    word("Disponible", 560, 31),
+    word("Física", 750, 31),
+    word("Precio", 930, 31),
+    word("001234567", 0, 70),
+    word("Bebida", 240, 70),
+    word("500", 320, 70),
+    word("19", 575, 70),
+    word("0", 760, 70),
+    word("22.50", 930, 70),
+  ]);
+  assert.equal(row.code, "001234567");
+  assert.equal(row.system, "19");
+  assert.equal(row.suggestedPhysical, "0");
+  assert.equal(row.physical, "");
+});

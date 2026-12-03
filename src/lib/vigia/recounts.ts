@@ -64,8 +64,9 @@ const normal = (s: string) =>
     .toLowerCase();
 type Column = { start: number; end: number };
 const label = (word: OCRWord) => normal(word.text).replace(/[^a-z]/g, "");
-const stockLabels = /^(sistema|existencias?|stock|saldo|disponible)$/;
+const stockLabels = /^(sistema|existencias?|stock|saldo|disponibles?|teorica|teorico)$/;
 const physicalLabels = /^(fisica|fisico|conteo|contado|recuento)$/;
+const amountPrefix = /^(cant|cantidad|cantidades|qty)$/;
 const otherLabels =
   /^(precio|costo|importe|faltantes?|sobrantes?|diferencia|observaciones|notas|unidad|total)$/;
 
@@ -78,7 +79,7 @@ function columns(words: OCRWord[], height: number) {
   const startOf = (w: OCRWord) => {
     const index = words.indexOf(w);
     const previous = words[index - 1];
-    return previous && label(previous) === "cantidad" ? previous.bbox.x0 : w.bbox.x0;
+    return previous && amountPrefix.test(label(previous)) ? previous.bbox.x0 : w.bbox.x0;
   };
   const trailing = words.filter((w) => otherLabels.test(label(w)));
   const starts = [code, name, stock, physical, ...trailing]
@@ -160,12 +161,32 @@ export function readDocumentTable(
   let layout: ReturnType<typeof columns> = null;
   const result: RecountItem[] = [];
   const cells: RecountCell[] = [];
-  for (const line of lines.sort((a, b) => a.y - b.y)) {
+  lines.sort((a, b) => a.y - b.y);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     const ws = line.words.sort((a, b) => a.bbox.x0 - b.bbox.x0);
     const raw = ws.map((w) => w.text).join(" ");
     if (/^(total|subtotal|pagina|fecha|impreso|usuario|tienda|reporte)\b/i.test(normal(raw)))
       continue;
-    const header = columns(ws, line.height);
+    let header = columns(ws, line.height);
+    const next = lines[index + 1];
+    // PDF and photo OCR can split “Cantidad disponible” and “Cantidad física”
+    // across two lines. Combine only a neighboring line made of header labels.
+    if (next && next.y - line.y <= Math.max(next.height, line.height) * 1.8 &&
+        ws.some((word) => /^(descripcion|producto|articulo|nombre)$/.test(label(word))) &&
+        next.words.every((word) => {
+          const text = label(word);
+          return amountPrefix.test(text) || stockLabels.test(text) ||
+            physicalLabels.test(text) || otherLabels.test(text);
+        }) &&
+        next.words.some((word) => stockLabels.test(label(word)) || physicalLabels.test(label(word)))) {
+      const combined = [...ws, ...next.words].sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      const joined = columns(combined, line.height);
+      if (joined) {
+        header = joined;
+        index++;
+      }
+    }
     if (header) {
       layout = header;
       continue;

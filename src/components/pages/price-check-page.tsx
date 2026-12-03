@@ -270,6 +270,8 @@ export function PriceCheckPage() {
           </section>
         )}
         <Scanner
+          compact
+          showSamples={false}
           onDetect={(c) => void handleCode(c)}
           paused={paused || reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
           continuous={continuous}
