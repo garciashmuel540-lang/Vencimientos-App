@@ -31,13 +31,7 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { supabase } from "@/lib/supabase";
 import { getDb } from "@/lib/vigia/db";
-import {
-  quantity,
-  compareRecount,
-  readDocumentRows,
-  type Recount,
-  type RecountItem,
-} from "@/lib/vigia/recounts";
+import { quantity, compareRecount, type Recount, type RecountItem } from "@/lib/vigia/recounts";
 
 export function RecountsPage() {
   const { user, loading } = useSupabaseAuth();
@@ -315,7 +309,9 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     setBusy("Preparando fotografías…");
     try {
       const { prepareRecountPhoto, readRecountPhotos } = await import("@/lib/vigia/recount-ocr");
-      let catalog = await getDb().catalog.toArray();
+      let catalog = await getDb()
+        .catalog.toArray()
+        .catch(() => []);
       if (!catalog.length) {
         try {
           const response = await fetch("/catalogo-precios.json");
@@ -325,9 +321,25 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
         }
       }
       const images = reread ? original.images : [];
-      if (!reread)
-        for (const file of Array.from(files ?? [])) images.push(await prepareRecountPhoto(file));
+      const failedFiles: string[] = [];
+      if (!reread) {
+        for (const file of Array.from(files ?? [])) {
+          controller.signal.throwIfAborted();
+          try {
+            images.push(await prepareRecountPhoto(file));
+          } catch (cause) {
+            failedFiles.push(
+              `${file.name} · ${cause instanceof Error ? cause.message : "No se pudo abrir la foto."}`,
+            );
+          }
+        }
+      }
+      if (failedFiles.length)
+        toast.error(failedFiles[0], { description: failedFiles.slice(1).join("\n") || undefined });
+      if (!images.length) return;
       let scanned = 0;
+      let pendingAmounts = 0;
+      const unreadPages: number[] = [];
       const recovered: RecountItem[] = [];
       const recoveredText: string[] = [];
       const sessionResult = useVision ? await supabase?.auth.getSession().catch(() => null) : null;
@@ -340,11 +352,10 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
         },
         async (page, index) => {
           if (!mounted.current) return;
-          const items = reconcileRecountCatalog(
-            page.items ?? readDocumentRows(page.words, catalog),
-            catalog,
-          );
+          const items = reconcileRecountCatalog(page.items, catalog);
           scanned += items.length;
+          pendingAmounts += items.filter((item) => quantity(item.system) === null).length;
+          if (page.failed || !items.length) unreadPages.push(index + 1);
           if (reread) {
             recovered.push(...items);
             recoveredText.push(page.text);
@@ -396,11 +407,20 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
           rawText: recoveredText.filter(Boolean).join("\n\n") || original.rawText,
         });
       }
-      toast.info(
-        scanned
-          ? `${scanned} ítems reconocidos. Revisá las cantidades pendientes.`
-          : "No se identificaron filas. Revisá la foto o tomá una más recta y nítida.",
-      );
+      if (unreadPages.length) {
+        toast.warning(
+          `No se reconocieron filas en ${unreadPages.length === 1 ? "la página" : "las páginas"} ${unreadPages.join(", ")}.`,
+          {
+            description: "Podés volver a leer las fotos guardadas o tomar otra foto.",
+          },
+        );
+      }
+      if (scanned)
+        toast.info(`${scanned} ítems reconocidos.`, {
+          description: pendingAmounts
+            ? `${pendingAmounts} cantidades de sistema requieren revisión.`
+            : undefined,
+        });
     } catch {
       if (!controller.signal.aborted)
         toast.error(
@@ -623,8 +643,8 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                     <span>
                       <span className="font-medium">Lectura con IA</span>
                       <span className="block text-xs text-muted-foreground">
-                        Groq o Gemini interpreta la tabla y las anotaciones de la foto.
-                        Desmarcá para leerla en este dispositivo.
+                        Combina la lectura de la foto en el dispositivo con IA para recuperar filas
+                        y anotaciones. Desmarcá para usar solo la lectura en el dispositivo.
                       </span>
                     </span>
                   </label>
@@ -841,7 +861,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                             ? (quantity(latest?.physical ?? "") ?? 0) + number
                             : number;
                           updateItem(item.id, {
-                            physical: String(Math.max(0, Math.round(total * 1e6) / 1e6)),
+                            physical: String(Math.round(total * 1e6) / 1e6),
                           });
                         }}
                       />
@@ -876,12 +896,11 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                         ))}
                       </div>
                     )}
-                    {item.physical.trim() &&
-                      (quantity(item.physical) === null || quantity(item.physical)! < 0) && (
-                        <p className="text-sm text-red-700 dark:text-bad">
-                          Ingresá un físico válido, mayor o igual a cero.
-                        </p>
-                      )}
+                    {item.physical.trim() && quantity(item.physical) === null && (
+                      <p className="text-sm text-red-700 dark:text-bad">
+                        Ingresá una cantidad válida.
+                      </p>
+                    )}
                     <p
                       className={`rounded-lg px-3 py-2 text-sm font-semibold ${result.status === "ok" ? "bg-emerald-50 text-emerald-800 dark:bg-ok-soft dark:text-ok" : result.status === "falta" ? "bg-red-50 text-red-800 dark:bg-bad-soft dark:text-bad" : result.status === "sobra" ? "bg-amber-50 text-amber-800 dark:bg-warn-soft dark:text-warn" : "bg-muted text-muted-foreground"}`}
                     >
@@ -956,11 +975,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                     className="w-full min-h-12 gap-2"
                     disabled={
                       !measured ||
-                      doc.items.some(
-                        (i) =>
-                          i.physical.trim() &&
-                          (quantity(i.physical) === null || quantity(i.physical)! < 0),
-                      )
+                      doc.items.some((i) => i.physical.trim() && quantity(i.physical) === null)
                     }
                     onClick={() => void prepareShare()}
                   >

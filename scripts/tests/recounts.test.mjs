@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quantity, compareRecount, readDocumentRows } from "../../src/lib/vigia/recounts.ts";
+import {
+  quantity,
+  compareRecount,
+  mergeDocumentRows,
+  readDocumentRows,
+} from "../../src/lib/vigia/recounts.ts";
 import { reconcileRecountCatalog } from "../../src/lib/vigia/recount-catalog.ts";
 const word = (text, x, y) => ({
   text,
@@ -12,7 +17,9 @@ test("zero is counted, missing and invalid counts are pending, differences are a
   assert.equal(compareRecount({ system: "5", physical: "0" }).difference, -5);
   assert.equal(compareRecount({ system: "5", physical: "5" }).status, "ok");
   assert.equal(compareRecount({ system: "5", physical: "6.5" }).difference, 1.5);
-  assert.equal(compareRecount({ system: "5", physical: "-1" }).status, "pending");
+  assert.equal(compareRecount({ system: "0", physical: "-1" }).status, "falta");
+  assert.equal(compareRecount({ system: "5", physical: "−1,25" }).difference, -6.25);
+  assert.equal(compareRecount({ system: "-2", physical: "-2" }).status, "ok");
   assert.equal(quantity("1,234.50"), 1234.5);
   assert.equal(quantity("1.234,50"), 1234.5);
   assert.equal(quantity("0,5"), 0.5);
@@ -56,6 +63,73 @@ test("Cantidad Disponible excludes a weight misread as a number in Descripción"
   const product = [word("022000018465", 0, 40), word("Skittles", 350, 40), word("61.59", 480, 40)];
   assert.equal(readDocumentRows([...header, ...product], [])[0].system, "");
   assert.equal(readDocumentRows([...header, ...product, word("9", 704, 40)], [])[0].system, "9");
+});
+
+test("signed amounts in separate columns exclude price, preserve leading zeros and include the last row", () => {
+  const rows = readDocumentRows([
+    word("Código", 0, 0),
+    word("Producto", 200, 0),
+    word("Sistema", 630, 0),
+    word("Físico", 800, 0),
+    word("Precio", 970, 0),
+    word("0012", 0, 50),
+    word("Paquete", 200, 50),
+    word("250", 295, 50),
+    word("−", 642, 50),
+    word("2,5", 656, 50),
+    word("-1", 825, 50),
+    word("80", 980, 50),
+    word("0013", 0, 85),
+    word("Último", 200, 85),
+    word("49,95", 980, 85),
+    word("Subtotal", 220, 120),
+    word("200", 655, 120),
+  ]);
+  assert.deepEqual(
+    rows.map(({ code, name, system, suggestedPhysical, candidates }) => ({
+      code,
+      name,
+      system,
+      suggestedPhysical,
+      candidates,
+    })),
+    [
+      {
+        code: "0012",
+        name: "Paquete 250",
+        system: "-2.5",
+        suggestedPhysical: "-1",
+        candidates: ["-2.5"],
+      },
+      { code: "0013", name: "Último", system: "", suggestedPhysical: undefined, candidates: [] },
+    ],
+  );
+});
+
+test("conflicting readings remain pending and a missed row is restored in reading order", () => {
+  const row = (code, name, system) => ({
+    id: code,
+    code,
+    name,
+    system,
+    physical: "",
+    raw: name,
+    candidates: [],
+  });
+  const [coffee, cocoa, tea] = [
+    row("00001", "Café", "1"),
+    row("00002", "Cocoa", "0"),
+    row("00003", "Té", "2"),
+  ];
+  const rows = mergeDocumentRows([coffee, tea], [{ ...coffee, system: "-1" }, cocoa, tea]);
+  assert.deepEqual(
+    rows.map(({ code, system, candidates }) => [code, system, candidates]),
+    [
+      ["00001", "", ["1", "-1"]],
+      ["00002", "0", []],
+      ["00003", "2", []],
+    ],
+  );
 });
 
 test("a blank catalog barcode never replaces the description read from the sheet", () => {

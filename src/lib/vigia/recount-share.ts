@@ -66,7 +66,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const categories = new Set<string>();
   for (const item of doc.items) {
     const count = quantity(item.physical);
-    if (count === null || count < 0) continue;
+    if (count === null) continue;
     const system = quantity(item.system);
     const { difference } = compareRecount(item);
     rows.push([
