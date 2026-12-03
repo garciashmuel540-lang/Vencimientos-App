@@ -1,3 +1,5 @@
+export const ANDROID_INSTALLED_KEY = "vigia:android:installed";
+
 const RELEASES = "https://github.com/garciashmuel540-lang/Vencimientos-App/releases";
 
 export const ANDROID_RELEASE_MANIFEST = `${RELEASES}/latest/download/vigia-android.json`;

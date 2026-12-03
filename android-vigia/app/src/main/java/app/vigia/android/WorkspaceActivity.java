@@ -1,0 +1,168 @@
+package app.vigia.android;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowInsets;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+
+import java.util.Arrays;
+import java.util.List;
+
+public final class WorkspaceActivity extends Activity {
+    private static final String HOST = "workspace-app-63o.pages.dev";
+    private static final int PICK_FILE = 501;
+    private static final List<String> ENTRY_PATHS = Arrays.asList(
+            "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
+            "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
+            "/report", "/semaforo-agentes", "/comprobantes");
+
+    private WebView workspace;
+    private ValueCallback<Uri[]> fileCallback;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Uri entry = getIntent().getData();
+        if (entry == null || !"vigia-workspace".equals(entry.getScheme())
+                || !HOST.equals(entry.getHost()) || entry.getPath() == null
+                || !ENTRY_PATHS.contains(entry.getPath())) {
+            finish();
+            return;
+        }
+
+        Uri destination = new Uri.Builder().scheme("https").authority(HOST)
+                .path(entry.getPath()).build();
+
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            }
+            return insets;
+        });
+
+        LinearLayout controls = new LinearLayout(this);
+        Button close = new Button(this);
+        close.setText("Volver a Vigía");
+        close.setAllCaps(false);
+        close.setOnClickListener(view -> finish());
+        controls.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button browser = new Button(this);
+        browser.setText("Abrir en navegador");
+        browser.setAllCaps(false);
+        browser.setOnClickListener(view -> {
+            String url = workspace.getUrl();
+            Uri current = url == null ? destination : Uri.parse(url);
+            openBrowser(isWorkspace(current) ? current : destination);
+        });
+        controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
+        screen.addView(controls);
+
+        workspace = new WebView(this);
+        WebSettings settings = workspace.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(false);
+        settings.setAllowFileAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        workspace.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame() || isWorkspace(request.getUrl())) return false;
+                if (request.hasGesture() && "https".equals(request.getUrl().getScheme())) {
+                    openBrowser(request.getUrl());
+                }
+                return true;
+            }
+        });
+        workspace.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                    FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                try {
+                    startActivityForResult(params.createIntent(), PICK_FILE);
+                } catch (ActivityNotFoundException failure) {
+                    finishFileChoice(null);
+                }
+                return true;
+            }
+        });
+
+        screen.addView(workspace, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(screen);
+        if (state == null || workspace.restoreState(state) == null) {
+            workspace.loadUrl(destination.toString());
+        }
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static boolean isWorkspace(Uri uri) {
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
+                && (uri.getPort() == -1 || uri.getPort() == 443);
+    }
+
+    private void openBrowser(Uri uri) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException ignored) {
+            // Keep the current page available.
+        }
+    }
+
+    private void finishFileChoice(Uri[] result) {
+        if (fileCallback == null) return;
+        ValueCallback<Uri[]> callback = fileCallback;
+        fileCallback = null;
+        callback.onReceiveValue(result);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_FILE) {
+            finishFileChoice(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (workspace != null && workspace.canGoBack()) workspace.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        if (workspace != null) workspace.saveState(state);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        finishFileChoice(null);
+        if (workspace != null) {
+            workspace.stopLoading();
+            workspace.destroy();
+        }
+        super.onDestroy();
+    }
+}
