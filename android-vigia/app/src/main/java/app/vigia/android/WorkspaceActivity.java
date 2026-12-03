@@ -16,6 +16,12 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -71,6 +77,7 @@ public final class WorkspaceActivity extends Activity {
         controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
         screen.addView(controls);
 
+        final String mobileStyles = readMobileStyles();
         workspace = new WebView(this);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -80,6 +87,16 @@ public final class WorkspaceActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         workspace.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                applyMobileStyles(view, url, mobileStyles);
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                applyMobileStyles(view, url, mobileStyles);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame() || isWorkspace(request.getUrl())) return false;
@@ -110,6 +127,30 @@ public final class WorkspaceActivity extends Activity {
         if (state == null || workspace.restoreState(state) == null) {
             workspace.loadUrl(destination.toString());
         }
+    }
+
+    private String readMobileStyles() {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getAssets().open("workspace-mobile-report.css"), StandardCharsets.UTF_8))) {
+            StringBuilder css = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) css.append(line).append(' ');
+            return css.toString();
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    private static void applyMobileStyles(WebView view, String url, String css) {
+        if (url == null || css.isEmpty() || !isWorkspace(Uri.parse(url))) return;
+        view.evaluateJavascript("(function(){"
+                + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
+                + "document.documentElement.setAttribute('data-vigia-workspace-route',location.pathname);"
+                + "if(document.getElementById('vigia-mobile-report-css'))return;"
+                + "var style=document.createElement('style');style.id='vigia-mobile-report-css';"
+                + "style.textContent=" + JSONObject.quote(css) + ";"
+                + "(document.head||document.documentElement).appendChild(style);"
+                + "})();", null);
     }
 
     private int dp(int value) {
