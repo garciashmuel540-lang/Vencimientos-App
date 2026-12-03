@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   BarChart3,
@@ -14,7 +15,14 @@ import {
   Tags,
   UtensilsCrossed,
 } from "lucide-react";
-import { WorkspacePortalLink } from "@/components/workspace-portal-link";
+import {
+  WorkspacePortalLink,
+  setWorkspaceMobileEnabled,
+  workspaceMobileAvailable,
+  workspaceMobileEnabled,
+} from "@/components/workspace-portal-link";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 
@@ -55,6 +63,13 @@ export const Route = createFileRoute("/workspace")({ component: WorkspacePage })
 
 function WorkspacePage() {
   const setSidebarOpen = useSidebarStore((state) => state.setOpen);
+  const [mobileAvailable, setMobileAvailable] = useState(false);
+  const [mobile, setMobile] = useState(false);
+
+  useEffect(() => {
+    setMobileAvailable(workspaceMobileAvailable());
+    setMobile(workspaceMobileEnabled());
+  }, []);
 
   return (
     <main>
@@ -65,6 +80,27 @@ function WorkspacePage() {
       />
 
       <div className="grid gap-5 px-4 pb-6">
+        {mobileAvailable && (
+          <div className="neu-panel flex items-center justify-between gap-3 rounded-xl p-3">
+            <div className="grid gap-1">
+              <Label htmlFor="workspace-mobile-view">Vista móvil en Vigía</Label>
+              <p id="workspace-mobile-help" className="text-sm text-muted-foreground">
+                {mobile
+                  ? "Los accesos se abren dentro de Vigía. Workspace puede pedirte iniciar sesión."
+                  : "Los accesos se abren en el navegador con su sesión de Workspace."}
+              </p>
+            </div>
+            <Switch
+              id="workspace-mobile-view"
+              aria-describedby="workspace-mobile-help"
+              checked={mobile}
+              onCheckedChange={(enabled) => {
+                setWorkspaceMobileEnabled(enabled);
+                setMobile(enabled);
+              }}
+            />
+          </div>
+        )}
         {sections.map(({ title, links }) => (
           <section key={title} className="neu-panel rounded-xl p-3">
             <h2 className="px-2 pb-2 text-sm font-semibold text-muted-foreground">{title}</h2>
