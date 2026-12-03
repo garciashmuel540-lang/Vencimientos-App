@@ -1,0 +1,88 @@
+@media (max-width: 600px) {
+  html[data-vigia-workspace-route="/report"] main {
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .px-6 {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-inline: 1rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .px-6 > button {
+    white-space: nowrap;
+    padding-inline: 0.75rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 {
+    min-width: 0;
+    padding: 0.75rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap > .min-w-48,
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap input {
+    min-width: 0;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap > .w-px {
+    display: none;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap > .gap-3 {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap > .gap-3 > .rounded-xl {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.125rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .flex-wrap > .gap-3 > .rounded-xl > button {
+    min-width: 0;
+    min-height: 2.5rem;
+    padding-inline: 0.125rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .overflow-hidden > .px-8 {
+    min-width: 0;
+    gap: 0.75rem;
+    padding-inline: 1rem;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .overflow-hidden > .justify-between {
+    flex-wrap: wrap;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .overflow-hidden [style*="grid-template-columns"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 0.375rem !important;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .overflow-hidden [style*="grid-template-columns"] > div {
+    min-width: 0;
+    padding-inline: 0.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  html[data-vigia-workspace-route="/report"] main > .min-h-full > .p-5 > .overflow-hidden [style*="overflow-x"] {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+
+  html[data-vigia-workspace-route="/report"] main .asis-raiz .asis-btn {
+    scale: 0.6;
+    transform-origin: right bottom;
+  }
+}
