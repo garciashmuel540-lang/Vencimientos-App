@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  readRitmoData,
   readRitmoWeeks,
   ritmoToday,
   ritmoWeekEnd,
@@ -52,6 +53,47 @@ test("conserva turnos múltiples y nocturnos sin exponer datos de planilla", () 
   assert.deepEqual(wednesday.people[0].shifts, []);
   assert.equal(monday.people.length, 1);
   assert.doesNotMatch(JSON.stringify(weeks), /demo-id|1234/);
+});
+
+test("separa las áreas, conserva vacantes y reserva las novedades para su apartado", () => {
+  const { weeks, staff } = readRitmoData(
+    JSON.stringify({
+      agentes: [
+        { id: "ana", nombre: "Ana", cargos: ["Agente SAC", "Agente SAC MBK"] },
+        { id: "luis", nombre: "Luis", cedula: "documento-privado", salario: 14000 },
+      ],
+      semanas: {
+        "2026-12-28": {
+          actualizado: "2026-12-27T12:00:00Z",
+          filas: [
+            { id: "adm", caja: "Administración", plantilla: "ADM8", dias: [0] },
+            { id: "mbk", caja: "MBK", plantilla: "MBK12" },
+            { id: "compra", caja: "Compra", plantilla: "PM12" },
+            { id: "refuerzo", caja: "Compras", plantilla: "AM8" },
+          ],
+          asig: { "adm|0": "luis", "mbk|0": "ana", "compra|0": "ana" },
+          nov: { "luis|0": "VAC" },
+        },
+      },
+    }),
+  );
+  const [monday, tuesday] = weeks[0].days;
+  assert.deepEqual(
+    monday.areas.map(({ name, shifts }) => [name, shifts.map(({ person }) => person)]),
+    [
+      ["Compras", [undefined, "Ana"]],
+      ["Mi Ban-Kito", ["Ana"]],
+      ["Administración", [undefined]],
+    ],
+  );
+  assert.deepEqual(
+    tuesday.areas.map(({ name }) => name),
+    ["Compras", "Mi Ban-Kito"],
+  );
+  assert.equal(monday.people.find(({ id }) => id === "luis").note, "Vacaciones");
+  assert.equal(weeks[0].updatedAt, "2026-12-27T12:00:00Z");
+  assert.deepEqual(staff[0].roles, ["Agente SAC", "Agente SAC MBK"]);
+  assert.doesNotMatch(JSON.stringify(staff), /documento-privado|14000/);
 });
 
 test("una respuesta ilegible no se confunde con una semana vacía", () => {

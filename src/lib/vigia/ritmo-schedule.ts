@@ -7,6 +7,7 @@ const template = z.object({ ini: z.string(), fin: z.string() });
 
 const savedWeek = z.object({
   _draft: z.boolean().optional(),
+  actualizado: z.string().optional(),
   filas: z.array(
     z.object({
       id: identifier,
@@ -30,6 +31,7 @@ const document = z.object({
         ingreso: z.string().nullish(),
         baja: z.string().nullish(),
         estudia: z.union([z.array(identifier), identifier]).nullish(),
+        cargos: z.array(z.string()).nullish(),
       }),
     )
     .default([]),
@@ -53,6 +55,31 @@ const dayNotes: Record<string, string> = {
   A12: "Ausencia",
 };
 
+const areaOrder = [
+  "Compras",
+  "Mi Ban-Kito",
+  "Administración",
+  "Inducción",
+  "Conserjería",
+  "Seguridad Interna",
+];
+const areaRank = new Map(areaOrder.map((name, index) => [name, index]));
+
+function areaLabel(area: string) {
+  const name = area.trim();
+  if (/^compras?$/i.test(name)) return "Compras";
+  if (/^(MBK|Mi Ban-?Kito)$/i.test(name)) return "Mi Ban-Kito";
+  return name || "Otras áreas";
+}
+
+export interface RitmoStaff {
+  id: string;
+  name: string;
+  roles: string[];
+  joined?: string;
+  left?: string;
+}
+
 export interface RitmoShift {
   id: string;
   area: string;
@@ -71,11 +98,13 @@ interface RitmoPersonDay {
 export interface RitmoDay {
   date: string;
   people: RitmoPersonDay[];
+  areas: { name: string; shifts: (RitmoShift & { person?: string })[] }[];
 }
 
 export interface RitmoWeek {
   start: string;
   days: RitmoDay[];
+  updatedAt?: string;
 }
 
 const managuaDate = new Intl.DateTimeFormat("sv-SE", {
@@ -114,11 +143,15 @@ function isMonday(date: string) {
 }
 
 export function readRitmoWeeks(content: string): RitmoWeek[] {
+  return readRitmoData(content).weeks;
+}
+
+export function readRitmoData(content: string): { weeks: RitmoWeek[]; staff: RitmoStaff[] } {
   let source: z.infer<typeof document>;
   try {
     source = document.parse(JSON.parse(content));
   } catch {
-    throw new Error("RITMO devolvió un horario en un formato que Vigía no puede leer.");
+    throw new Error("El panel devolvió un horario en un formato que Vigía no puede leer.");
   }
 
   const templates = new Map([
@@ -126,23 +159,30 @@ export function readRitmoWeeks(content: string): RitmoWeek[] {
     ...Object.entries(source.cfg?.plantillas ?? {}),
   ]);
   const weeks: RitmoWeek[] = [];
+  const staff = source.agentes.map((person) => ({
+    id: person.id,
+    name: person.nombre?.trim() || person.nombreCompleto?.trim() || "Colaborador sin nombre",
+    roles: person.cargos?.map((role) => role.trim()).filter(Boolean) ?? [],
+    joined: person.ingreso || undefined,
+    left: person.baja || undefined,
+  }));
+  const names = new Map(staff.map(({ id, name }) => [id, name]));
 
   for (const [start, value] of Object.entries(source.semanas)) {
     if (!isMonday(start)) continue;
     const week = savedWeek.safeParse(value);
     if (!week.success) {
-      throw new Error(
-        "RITMO devolvió una semana incompleta. El horario mostrado sigue sin cambios.",
-      );
+      throw new Error("El panel devolvió una semana incompleta. Volvé a intentar.");
     }
     if (week.data._draft) continue;
     const { filas, asig, nov } = week.data;
     const days: RitmoDay[] = Array.from({ length: 7 }, (_, index) => {
       const date = addDays(start, index);
       const shifts = new Map<string, RitmoShift[]>();
+      const areas = new Map<string, RitmoDay["areas"][number]["shifts"]>();
       for (const row of filas) {
+        if (row.dias && !row.dias.includes(index)) continue;
         const agent = asig[`${row.id}|${index}`];
-        if (!agent || (row.dias && !row.dias.includes(index))) continue;
         const hours = templates.get(row.plantilla);
         const begin = hours && clockTime.test(hours.ini) ? hours.ini : null;
         const end = hours && clockTime.test(hours.fin) ? hours.fin : null;
@@ -153,6 +193,17 @@ export function readRitmoWeeks(content: string): RitmoWeek[] {
           end,
           overnight: begin !== null && end !== null && end <= begin,
         };
+        const name = areaLabel(row.caja);
+        const slots = areas.get(name) ?? [];
+        slots.push({
+          ...assignment,
+          person:
+            agent && !nov[`${agent}|${index}`]
+              ? (names.get(agent) ?? "Colaborador sin vincular")
+              : undefined,
+        });
+        areas.set(name, slots);
+        if (!agent) continue;
         const existing = shifts.get(agent);
         if (existing) existing.push(assignment);
         else shifts.set(agent, [assignment]);
@@ -173,7 +224,7 @@ export function readRitmoWeeks(content: string): RitmoWeek[] {
         const classes = Array.isArray(person.estudia) ? person.estudia : [person.estudia];
         people.push({
           id: person.id,
-          name: person.nombre?.trim() || person.nombreCompleto?.trim() || "Colaborador sin nombre",
+          name: names.get(person.id) ?? "Colaborador sin nombre",
           shifts: note
             ? []
             : scheduled.sort((a, b) => (a.start ?? "").localeCompare(b.start ?? "")),
@@ -197,10 +248,26 @@ export function readRitmoWeeks(content: string): RitmoWeek[] {
         const secondShift = b.shifts[0]?.start ?? "99:99";
         return firstShift.localeCompare(secondShift) || a.name.localeCompare(b.name, "es-NI");
       });
-      return { date, people };
+      return {
+        date,
+        people,
+        areas: [...areas]
+          .sort(
+            ([a], [b]) =>
+              (areaRank.get(a) ?? areaOrder.length) - (areaRank.get(b) ?? areaOrder.length) ||
+              a.localeCompare(b, "es-NI"),
+          )
+          .map(([name, slots]) => ({
+            name,
+            shifts: slots.sort((a, b) => (a.start ?? "99:99").localeCompare(b.start ?? "99:99")),
+          })),
+      };
     });
-    weeks.push({ start, days });
+    weeks.push({ start, days, updatedAt: week.data.actualizado });
   }
 
-  return weeks.sort((a, b) => b.start.localeCompare(a.start));
+  return {
+    weeks: weeks.sort((a, b) => b.start.localeCompare(a.start)),
+    staff: staff.sort((a, b) => a.name.localeCompare(b.name, "es-NI")),
+  };
 }

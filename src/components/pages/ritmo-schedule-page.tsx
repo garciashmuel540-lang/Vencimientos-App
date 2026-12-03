@@ -1,5 +1,14 @@
-import { ExternalLink, RefreshCw } from "lucide-react";
+import {
+  CalendarDays,
+  ClipboardList,
+  History,
+  ListChecks,
+  RefreshCw,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { PanelDetails, PanelLink } from "@/components/pages/ritmo-panel-details";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,7 +19,6 @@ import {
   connectRitmo,
   loadRitmoSchedule,
   renewRitmo,
-  RITMO_PANEL,
   RitmoAccessError,
   RitmoSessionExpiredError,
   type RitmoSchedule,
@@ -28,6 +36,7 @@ import {
   ritmoWeekEnd,
   ritmoWeekStart,
   type RitmoDay,
+  type RitmoStaff,
 } from "@/lib/vigia/ritmo-schedule";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 
@@ -49,6 +58,16 @@ const rangeLabel = (start: string) =>
   `${shortDate.format(asDate(start))} – ${shortDate.format(asDate(ritmoWeekEnd(start)))}`;
 const selectStyle = "min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm";
 
+const sections = [
+  { id: "schedule", title: "Turnos", icon: CalendarDays },
+  { id: "staff", title: "Personal", icon: Users },
+  { id: "notes", title: "Novedades", icon: ListChecks },
+  { id: "history", title: "Historial", icon: History },
+  { id: "payroll", title: "Planilla y entregas", icon: ClipboardList },
+  { id: "allowance", title: "Viáticos", icon: Wallet },
+] as const;
+type Section = (typeof sections)[number]["id"];
+
 interface ActiveRitmoConnection {
   access: RitmoSession;
   saved: SavedRitmoSession | null;
@@ -63,6 +82,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
   const [schedule, setSchedule] = useState<RitmoSchedule | null>(null);
   const [selectedWeek, setSelectedWeek] = useState("");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [section, setSection] = useState<Section>("schedule");
   const [restoring, setRestoring] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -84,6 +104,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
     setSchedule(null);
     setSelectedWeek("");
     setSelectedDay(null);
+    setSection("schedule");
   }, []);
 
   const run = useCallback(
@@ -103,7 +124,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
           if (saved) disconnectRitmoSession(owner, saved.refreshToken);
           clearConnection();
         }
-        setError(cause instanceof Error ? cause.message : "No se pudo consultar RITMO.");
+        setError(cause instanceof Error ? cause.message : "No se pudo consultar el horario.");
       } finally {
         if (pending.current === controller) {
           pending.current = null;
@@ -210,6 +231,8 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
     if (session.current && store) void run((signal) => refresh(store, signal));
   }
 
+  const getAccess = useCallback(() => session.current?.access, []);
+
   function disconnect() {
     pending.current?.abort();
     pending.current = null;
@@ -224,6 +247,13 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
     ...weeks.map((entry) => entry.start).filter((start) => start !== currentWeek),
   ];
   const sourceDate = schedule?.updatedAt ? new Date(schedule.updatedAt) : undefined;
+  const usesWeek =
+    section === "schedule" ||
+    section === "notes" ||
+    section === "payroll" ||
+    section === "allowance";
+  const usesDay = section === "schedule" || section === "notes" || section === "payroll";
+  const selectedDate = day?.date ?? today;
 
   return (
     <main>
@@ -231,7 +261,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
       <div className="grid gap-4 px-4 pb-6">
         {!stores.length && restoring ? (
           <Card className="grid w-full max-w-md gap-3 p-4">
-            <h2 className="text-lg font-semibold">Conexión con RITMO</h2>
+            <h2 className="text-lg font-semibold">Conectar horario</h2>
             <p role="status" className="text-sm text-muted-foreground">
               {busy || !error ? "Abriendo la sesión guardada…" : "La sesión sigue guardada."}
             </p>
@@ -241,7 +271,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
                   Reintentar conexión
                 </Button>
                 <Button type="button" variant="ghost" onClick={disconnect}>
-                  Desconectar RITMO
+                  Desconectar horario
                 </Button>
               </div>
             )}
@@ -249,12 +279,13 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
         ) : !stores.length ? (
           <Card className="grid w-full max-w-md gap-4 p-4">
             <form className="grid gap-3" onSubmit={signIn}>
-              <h2 className="text-lg font-semibold">Conectar con RITMO</h2>
+              <h2 className="text-lg font-semibold">Conectar horario</h2>
               <p className="text-sm text-muted-foreground">
-                Ingresá con tu cuenta de RITMO para consultar los turnos de tu tienda.
+                Ingresá con tu cuenta del panel de horarios para consultar la información de tu
+                tienda.
               </p>
               <div className="grid gap-1.5">
-                <Label htmlFor="ritmo-email">Correo de RITMO</Label>
+                <Label htmlFor="ritmo-email">Correo</Label>
                 <Input
                   id="ritmo-email"
                   name="email"
@@ -265,7 +296,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
                 />
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="ritmo-password">Contraseña de RITMO</Label>
+                <Label htmlFor="ritmo-password">Contraseña</Label>
                 <Input
                   id="ritmo-password"
                   name="password"
@@ -285,17 +316,10 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
                 Recordar sesión en este dispositivo
               </label>
               <Button type="submit" disabled={busy}>
-                {busy ? "Conectando con RITMO…" : "Cargar horario semanal"}
+                {busy ? "Conectando…" : "Cargar horario semanal"}
               </Button>
             </form>
-            <a
-              href={RITMO_PANEL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-11 w-fit items-center gap-2 text-sm font-medium text-primary underline-offset-4 hover:underline"
-            >
-              Abrir RITMO <ExternalLink className="size-4" aria-hidden="true" />
-            </a>
+            <PanelLink />
           </Card>
         ) : (
           <Card className="grid gap-3 p-4">
@@ -303,18 +327,19 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
               <h2 className="min-w-0 break-words text-lg font-semibold">
                 {schedule?.storeName || (store ? `Tienda ${store}` : "Elegí una tienda")}
               </h2>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" disabled={!store || busy} onClick={update}>
-                  <RefreshCw
-                    className={cn("size-4", busy && "motion-safe:animate-spin")}
-                    aria-hidden="true"
-                  />
-                  Actualizar horario
-                </Button>
-                <Button type="button" variant="ghost" onClick={disconnect}>
-                  Desconectar RITMO
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                disabled={!store || busy}
+                onClick={update}
+              >
+                <RefreshCw
+                  className={cn("size-4", busy && "motion-safe:animate-spin")}
+                  aria-hidden="true"
+                />
+                Actualizar horario
+              </Button>
             </div>
             {stores.length > 1 && (
               <div className="grid gap-1.5">
@@ -337,42 +362,27 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
                 </select>
               </div>
             )}
-            {schedule && (
-              <div className="grid gap-1.5">
-                <Label htmlFor="ritmo-week">Semana</Label>
-                <select
-                  id="ritmo-week"
-                  className={selectStyle}
-                  value={weekStart}
-                  onChange={(e) => {
-                    setSelectedWeek(e.target.value);
-                    setSelectedDay(null);
-                  }}
-                >
-                  {weekOptions.map((start) => (
-                    <option key={start} value={start}>
-                      {start === currentWeek ? "Esta semana · " : ""}
-                      {rangeLabel(start)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
             <p role="status" className="text-sm text-muted-foreground">
               {busy
-                ? "Consultando el horario en RITMO…"
+                ? "Consultando el horario…"
                 : schedule && (
                     <>
                       {error ? "Última consulta correcta" : "Última consulta"}{" "}
                       {fetchedAt.format(new Date(schedule.checkedAt))}
                       {sourceDate && !Number.isNaN(sourceDate.getTime()) && (
                         <span className="block">
-                          Guardado en RITMO el {fetchedAt.format(sourceDate)}
+                          Último cambio en el panel el {fetchedAt.format(sourceDate)}
                         </span>
                       )}
                     </>
                   )}
             </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <PanelLink label="Abrir panel completo" />
+              <Button type="button" variant="ghost" className="min-h-11 px-2" onClick={disconnect}>
+                Desconectar horario
+              </Button>
+            </div>
           </Card>
         )}
 
@@ -381,71 +391,283 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
             {error}
           </p>
         )}
-        {schedule && !week && (
-          <Card className="p-4 text-sm text-muted-foreground">
-            No hay un horario guardado en RITMO para esta semana.
-          </Card>
-        )}
-
-        {week && day && (
-          <Card className="min-w-0 overflow-hidden">
+        {schedule && (
+          <>
             <div
-              className="flex gap-1 overflow-x-auto border-b border-border p-3"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"
               role="group"
-              aria-label="Días de la semana"
+              aria-label="Apartados del horario"
             >
-              {week.days.map(({ date }, index) => (
+              {sections.map(({ id, title, icon: Icon }) => (
                 <button
-                  key={date}
+                  key={id}
                   type="button"
                   className={cn(
-                    "grid min-h-11 min-w-11 flex-1 place-content-center rounded-lg px-2 py-1 text-center text-sm font-medium",
-                    index === dayIndex ? "bg-primary text-primary-foreground" : "hover:bg-muted",
+                    "flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium",
+                    id === section
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card hover:bg-muted",
                   )}
-                  aria-pressed={index === dayIndex}
-                  aria-label={dayLabel.format(asDate(date))}
-                  onClick={() => setSelectedDay(index)}
+                  aria-pressed={id === section}
+                  onClick={() => setSection(id)}
                 >
-                  <span>{shortDay.format(asDate(date))}</span>
-                  <span className="tabular-nums">{Number(date.slice(-2))}</span>
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  {title}
                 </button>
               ))}
             </div>
-            <DaySchedule day={day} />
-          </Card>
+            {usesWeek && (
+              <Card className="grid min-w-0 gap-3 p-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="ritmo-week">Semana</Label>
+                  <select
+                    id="ritmo-week"
+                    className={selectStyle}
+                    value={weekStart}
+                    onChange={(e) => {
+                      setSelectedWeek(e.target.value);
+                      setSelectedDay(null);
+                    }}
+                  >
+                    {weekOptions.map((start) => (
+                      <option key={start} value={start}>
+                        {start === currentWeek ? "Esta semana · " : ""}
+                        {rangeLabel(start)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {week && usesDay && (
+                  <div
+                    className="grid grid-cols-7 gap-1"
+                    role="group"
+                    aria-label="Días de la semana"
+                  >
+                    {week.days.map(({ date }, index) => (
+                      <button
+                        key={date}
+                        type="button"
+                        className={cn(
+                          "grid min-h-11 min-w-0 place-content-center rounded-lg text-center text-sm font-medium",
+                          index === dayIndex
+                            ? "bg-primary text-primary-foreground"
+                            : "hover:bg-muted",
+                        )}
+                        aria-pressed={index === dayIndex}
+                        aria-label={dayLabel.format(asDate(date))}
+                        onClick={() => setSelectedDay(index)}
+                      >
+                        <span>{shortDay.format(asDate(date)).replace(/\.$/, "")}</span>
+                        <span className="tabular-nums">{Number(date.slice(-2))}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )}
+            {section === "schedule" &&
+              (day ? <DaySchedule day={day} onNotes={() => setSection("notes")} /> : <EmptyWeek />)}
+            {section === "notes" && (day ? <DayNotes day={day} /> : <EmptyWeek />)}
+            {section === "staff" && <StaffList staff={schedule.staff} today={today} />}
+            {section === "history" && (
+              <Card className="p-4">
+                <h2 className="text-lg font-semibold">Semanas guardadas</h2>
+                {weeks.length ? (
+                  <ul className="divide-y divide-border">
+                    {weeks.map((entry) => (
+                      <li
+                        key={entry.start}
+                        className="flex flex-wrap items-center justify-between gap-2 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">{rangeLabel(entry.start)}</p>
+                          {entry.updatedAt && Number.isFinite(Date.parse(entry.updatedAt)) && (
+                            <p className="text-sm text-muted-foreground">
+                              Guardada el {fetchedAt.format(new Date(entry.updatedAt))}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          aria-label={`Ver turnos del ${rangeLabel(entry.start)}`}
+                          onClick={() => {
+                            setSelectedWeek(entry.start);
+                            setSelectedDay(null);
+                            setSection("schedule");
+                          }}
+                        >
+                          Ver turnos
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Todavía no hay semanas guardadas.
+                  </p>
+                )}
+              </Card>
+            )}
+            {(section === "payroll" || section === "allowance") && (
+              <PanelDetails
+                key={`${section}/${schedule.store}/${section === "payroll" ? selectedDate : weekStart}/${schedule.checkedAt}`}
+                section={section}
+                store={schedule.store}
+                date={selectedDate}
+                week={weekStart}
+                getAccess={getAccess}
+                onUpdate={update}
+                busy={busy}
+              />
+            )}
+          </>
         )}
       </div>
     </main>
   );
 }
 
-function DaySchedule({ day }: { day: RitmoDay }) {
+function EmptyWeek() {
   return (
-    <section aria-label={dayLabel.format(asDate(day.date))} className="p-4">
-      <h2 className="mb-2 font-semibold first-letter:uppercase">
+    <Card className="p-4 text-sm text-muted-foreground">
+      No hay un horario guardado para esta semana.
+    </Card>
+  );
+}
+
+function DaySchedule({ day, onNotes }: { day: RitmoDay; onNotes: () => void }) {
+  const notes = day.people.filter((person) => person.note).length;
+  return (
+    <section className="grid gap-3" aria-label="Turnos por área">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <div>
+          <h2 className="text-lg font-semibold">Turnos por área</h2>
+          <p className="text-sm text-muted-foreground first-letter:uppercase">
+            {dayLabel.format(asDate(day.date))}
+          </p>
+        </div>
+        {notes > 0 && (
+          <Button type="button" variant="ghost" className="min-h-11" onClick={onNotes}>
+            Ver novedades ({notes})
+          </Button>
+        )}
+      </div>
+      {day.areas.length ? (
+        <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {day.areas.map((area) => (
+            <Card key={area.name} className="min-w-0 overflow-hidden">
+              <section aria-label={area.name}>
+                <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-3">
+                  <span className="h-4 w-1 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                  <h3 className="break-words font-semibold">{area.name}</h3>
+                </div>
+                <ul className="divide-y divide-border px-4">
+                  {area.shifts.map((shift) => (
+                    <li
+                      key={shift.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-3 text-sm"
+                    >
+                      <span
+                        className={cn(
+                          "break-words font-medium",
+                          !shift.person && "text-muted-foreground",
+                        )}
+                      >
+                        {shift.person || "Sin asignar"}
+                      </span>
+                      <div className="text-right">
+                        <p className="tabular-nums">
+                          {shift.start && shift.end
+                            ? `${shift.start}–${shift.end}`
+                            : "Hora sin definir"}
+                        </p>
+                        {shift.overnight && (
+                          <p className="text-xs text-muted-foreground">Termina al día siguiente</p>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Card className="p-4 text-sm text-muted-foreground">No hay turnos para este día.</Card>
+      )}
+    </section>
+  );
+}
+
+function DayNotes({ day }: { day: RitmoDay }) {
+  const notes = day.people.filter((person) => person.note);
+  return (
+    <Card className="p-4">
+      <h2 className="text-lg font-semibold">Novedades y descansos</h2>
+      <p className="text-sm text-muted-foreground first-letter:uppercase">
         {dayLabel.format(asDate(day.date))}
-      </h2>
-      {day.people.length ? (
-        <ul className="divide-y divide-border">
-          {day.people.map((person) => (
-            <li key={person.id} className="grid gap-0.5 py-2.5 text-sm">
-              <p className="font-medium break-words">{person.name}</p>
-              {person.note && <p className="text-muted-foreground">{person.note}</p>}
-              {person.shifts.map((shift) => (
-                <p key={shift.id} className="text-muted-foreground">
-                  <span className="font-medium tabular-nums text-foreground">
-                    {shift.start && shift.end ? `${shift.start}–${shift.end}` : "Hora sin definir"}
-                  </span>
-                  {shift.overnight && " (día siguiente)"}
-                  {shift.area && ` · ${shift.area}`}
-                </p>
-              ))}
+      </p>
+      {notes.length ? (
+        <ul className="mt-2 divide-y divide-border">
+          {notes.map((person) => (
+            <li key={person.id} className="flex flex-wrap justify-between gap-x-4 py-3 text-sm">
+              <span className="break-words font-medium">{person.name}</span>
+              <span className="text-muted-foreground">{person.note}</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">No hay turnos ni novedades para este día.</p>
+        <p className="mt-3 text-sm text-muted-foreground">
+          No hay novedades ni descansos para este día.
+        </p>
       )}
-    </section>
+    </Card>
+  );
+}
+
+function StaffList({ staff, today }: { staff: RitmoStaff[]; today: string }) {
+  const active: RitmoStaff[] = [];
+  const inactive: RitmoStaff[] = [];
+  for (const person of staff) {
+    if ((person.joined && person.joined > today) || (person.left && person.left < today))
+      inactive.push(person);
+    else active.push(person);
+  }
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {[
+        { title: "Personal activo", people: active },
+        { title: "Altas programadas y bajas", people: inactive },
+      ].map(({ title, people }) => (
+        <Card key={title} className="p-4">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          {people.length ? (
+            <ul className="mt-2 divide-y divide-border">
+              {people.map((person) => (
+                <li key={person.id} className="grid gap-1 py-3 text-sm">
+                  <span className="break-words font-medium">{person.name}</span>
+                  {person.roles.length > 0 && (
+                    <span className="text-muted-foreground">{person.roles.join(" · ")}</span>
+                  )}
+                  {person.joined && Number.isFinite(asDate(person.joined).getTime()) && (
+                    <span className="text-muted-foreground">
+                      Ingreso el {shortDate.format(asDate(person.joined))}
+                    </span>
+                  )}
+                  {person.left && Number.isFinite(asDate(person.left).getTime()) && (
+                    <span className="text-muted-foreground">
+                      Baja el {shortDate.format(asDate(person.left))}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-muted-foreground">No hay personal en este apartado.</p>
+          )}
+        </Card>
+      ))}
+    </div>
   );
 }

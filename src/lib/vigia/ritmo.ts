@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readRitmoWeeks, type RitmoWeek } from "./ritmo-schedule";
+import { readRitmoData, type RitmoStaff, type RitmoWeek } from "./ritmo-schedule";
 
 export const RITMO_PANEL = "https://juliocesargutierrezolivas-cloud.github.io/RITMO/panel.html";
 
@@ -52,6 +52,8 @@ export class RitmoAccessError extends Error {}
 
 export class RitmoSessionExpiredError extends RitmoAccessError {}
 
+class RitmoPermissionError extends RitmoAccessError {}
+
 export interface RitmoConnection {
   email: string;
   refreshToken: string;
@@ -69,6 +71,7 @@ export interface RitmoSchedule {
   updatedAt?: string;
   checkedAt: string;
   weeks: RitmoWeek[];
+  staff: RitmoStaff[];
 }
 
 async function request(url: string, options: RequestInit, signal: AbortSignal) {
@@ -81,12 +84,14 @@ async function request(url: string, options: RequestInit, signal: AbortSignal) {
       signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
     });
   } catch {
-    throw new Error("No se pudo conectar con RITMO. Revisá tu conexión y volvé a intentar.");
+    throw new Error(
+      "No se pudo conectar con el panel de horarios. Revisá tu conexión y volvé a intentar.",
+    );
   }
 }
 
 async function getDocument(
-  collection: "usuarios" | "tiendas" | "trabajo",
+  collection: "usuarios" | "tiendas" | "trabajo" | "entregas" | "calendario" | "resumen" | "mbk",
   key: string,
   fields: string[],
   token: string,
@@ -101,10 +106,12 @@ async function getDocument(
   );
   if (response.status === 404) return null;
   if (response.status === 401)
-    throw new RitmoSessionExpiredError("La sesión de RITMO venció. Volvé a conectarte.");
+    throw new RitmoSessionExpiredError("La sesión del horario venció. Volvé a conectarte.");
   if (response.status === 403)
-    throw new RitmoAccessError("Esta cuenta no tiene permiso para consultar el horario en RITMO.");
-  if (!response.ok) throw new Error("RITMO no pudo entregar el horario. Volvé a intentar.");
+    throw new RitmoPermissionError(
+      "Esta cuenta no tiene permiso para consultar esa información del horario.",
+    );
+  if (!response.ok) throw new Error("No se pudo consultar el panel de horarios. Volvé a intentar.");
   const data: { fields?: unknown } = await response.json();
   return data.fields ?? {};
 }
@@ -128,18 +135,18 @@ export async function connectRitmo(
     const result = await response.json().catch(() => null);
     const code = result?.error?.message;
     if (code === "TOO_MANY_ATTEMPTS_TRY_LATER" || response.status === 429) {
-      throw new Error("RITMO recibió demasiados intentos. Esperá unos minutos y volvé a intentar.");
+      throw new Error("Hubo demasiados intentos. Esperá unos minutos y volvé a intentar.");
     }
     if (response.status === 400) {
       throw new Error(
-        "RITMO no aceptó el correo o la contraseña. Revisá tus datos e intentá de nuevo.",
+        "El correo o la contraseña no coinciden. Revisá tus datos e intentá de nuevo.",
       );
     }
-    throw new Error("RITMO no pudo iniciar sesión. Intentá de nuevo o abrí su panel.");
+    throw new Error("No se pudo iniciar sesión. Intentá de nuevo o abrí el panel de horarios.");
   }
 
   const auth = authResponse.safeParse(await response.json());
-  if (!auth.success) throw new Error("RITMO no devolvió una sesión válida.");
+  if (!auth.success) throw new Error("El panel no devolvió una sesión válida.");
   return readSession(account, auth.data, signal);
 }
 
@@ -161,13 +168,13 @@ export async function renewRitmo(
   if (!response.ok) {
     const result = await response.json().catch(() => null);
     if (response.status === 401 || expiredSessionCodes.has(result?.error?.message)) {
-      throw new RitmoAccessError("RITMO cerró la sesión guardada. Volvé a conectarte.");
+      throw new RitmoAccessError("La sesión guardada terminó. Volvé a conectarte.");
     }
-    throw new Error("No se pudo renovar la conexión con RITMO. Volvé a intentar.");
+    throw new Error("No se pudo renovar la conexión con el horario. Volvé a intentar.");
   }
 
   const auth = renewalResponse.safeParse(await response.json());
-  if (!auth.success) throw new Error("RITMO no pudo renovar la sesión. Volvé a intentar.");
+  if (!auth.success) throw new Error("No se pudo renovar la sesión. Volvé a intentar.");
   return readSession(
     connection.email,
     {
@@ -195,7 +202,7 @@ async function readSession(
     ),
   );
   if (!assigned.success || !assigned.data.activo?.booleanValue) {
-    throw new RitmoAccessError("Esta cuenta todavía no tiene un acceso activo a RITMO.");
+    throw new RitmoAccessError("Esta cuenta todavía no tiene acceso activo al panel de horarios.");
   }
 
   const user = assigned.data;
@@ -203,7 +210,7 @@ async function readSession(
   const passwordExpiry = passwordDate ? Date.parse(passwordDate) + passwordLifetime : Infinity;
   if (passwordExpiry <= now) {
     throw new RitmoAccessError(
-      "RITMO pide cambiar la contraseña. Abrí su panel y después volvé a conectarte.",
+      "Tu contraseña venció. Cambiala en el panel de horarios y después volvé a conectarte.",
     );
   }
   const stores = [
@@ -214,7 +221,7 @@ async function readSession(
     ),
   ];
   if (!stores.length)
-    throw new RitmoAccessError("Esta cuenta no tiene una tienda asignada en RITMO.");
+    throw new RitmoAccessError("Esta cuenta no tiene una tienda asignada en el panel de horarios.");
   return {
     email,
     refreshToken,
@@ -227,17 +234,21 @@ async function readSession(
   };
 }
 
+function checkStore(session: RitmoSession, store: string) {
+  if (session.expiresAt <= Date.now()) {
+    throw new RitmoSessionExpiredError("La sesión del horario venció. Volvé a conectarte.");
+  }
+  if (!session.stores.includes(store)) {
+    throw new RitmoAccessError("La tienda seleccionada no está asignada a esta cuenta.");
+  }
+}
+
 export async function loadRitmoSchedule(
   session: RitmoSession,
   store: string,
   signal: AbortSignal,
 ): Promise<RitmoSchedule> {
-  if (session.expiresAt <= Date.now()) {
-    throw new RitmoSessionExpiredError("La sesión de RITMO venció. Volvé a conectarte.");
-  }
-  if (!session.stores.includes(store)) {
-    throw new RitmoAccessError("La tienda seleccionada no está asignada a esta cuenta.");
-  }
+  checkStore(session, store);
   const [saved, info] = await Promise.all([
     getDocument("trabajo", store, ["contenido", "actualizado"], session.token, signal),
     getDocument("tiendas", store, ["nombre"], session.token, signal),
@@ -245,12 +256,115 @@ export async function loadRitmoSchedule(
   const name = z.object({ nombre: z.object({ stringValue: z.string() }) }).safeParse(info);
   const schedule = saved === null ? null : work.safeParse(saved);
   if (schedule && !schedule.success)
-    throw new Error("RITMO devolvió un horario incompleto. Volvé a intentar.");
+    throw new Error("El panel devolvió un horario incompleto. Volvé a intentar.");
   return {
     store,
     storeName: name.success ? name.data.nombre.stringValue : store,
     updatedAt: schedule?.data.actualizado?.timestampValue,
     checkedAt: new Date().toISOString(),
-    weeks: schedule ? readRitmoWeeks(schedule.data.contenido.stringValue) : [],
+    ...(schedule ? readRitmoData(schedule.data.contenido.stringValue) : { weeks: [], staff: [] }),
   };
+}
+
+const fieldText = z
+  .object({ stringValue: z.string() })
+  .transform(({ stringValue }) => stringValue)
+  .optional();
+const fieldBool = z
+  .object({ booleanValue: z.boolean() })
+  .transform(({ booleanValue }) => booleanValue)
+  .optional();
+const fieldNumber = z
+  .union([
+    z
+      .object({ integerValue: z.string().transform(Number).pipe(z.number()) })
+      .transform(({ integerValue }) => integerValue),
+    z.object({ doubleValue: z.number() }).transform(({ doubleValue }) => doubleValue),
+    z.object({ nullValue: z.null() }).transform(() => undefined),
+  ])
+  .optional();
+
+const delivery = z.object({ estado: fieldText, fecha: timestamp, asistencia: fieldBool });
+const calendar = z.object({ limite: timestamp, fechaPlanilla: fieldText, nota: fieldText });
+const hours = z.object({ he: fieldNumber, fer: fieldNumber, faltan: fieldNumber });
+const allowance = z.object({
+  total: fieldNumber,
+  presupuesto: fieldNumber,
+  diasUsados: fieldNumber,
+  montoSol: fieldNumber,
+  solicitado: fieldBool,
+  aprobado: fieldBool,
+});
+
+async function optionalDocument(
+  collection: Parameters<typeof getDocument>[0],
+  key: string,
+  fields: string[],
+  token: string,
+  signal: AbortSignal,
+) {
+  try {
+    return await getDocument(collection, key, fields, token, signal);
+  } catch (cause) {
+    if (cause instanceof RitmoPermissionError) return null;
+    throw cause;
+  }
+}
+
+function parseOptional<T>(schema: z.ZodType<T>, value: unknown) {
+  const result = schema.safeParse(value);
+  return result.success ? result.data : null;
+}
+
+export async function loadRitmoPayroll(
+  session: RitmoSession,
+  store: string,
+  date: string,
+  signal: AbortSignal,
+) {
+  checkStore(session, store);
+  const period = `${date.slice(0, 7)}-Q${Number(date.slice(-2)) <= 15 ? 1 : 2}`;
+  const [submitted, deadline, summary] = await Promise.all([
+    optionalDocument(
+      "entregas",
+      `${store}_${period}`,
+      Object.keys(delivery.shape),
+      session.token,
+      signal,
+    ),
+    optionalDocument("calendario", period, Object.keys(calendar.shape), session.token, signal),
+    optionalDocument("resumen", store, [`heQ.\`${period}\``], session.token, signal),
+  ]);
+  const aggregate = parseOptional(
+    z.object({
+      heQ: z.object({
+        mapValue: z.object({
+          fields: z.record(z.string(), z.object({ mapValue: z.object({ fields: hours }) })),
+        }),
+      }),
+    }),
+    summary,
+  );
+  return {
+    delivery: parseOptional(delivery, submitted),
+    calendar: parseOptional(calendar, deadline),
+    hours: aggregate?.heQ.mapValue.fields[period]?.mapValue.fields ?? null,
+  };
+}
+
+export async function loadRitmoAllowance(
+  session: RitmoSession,
+  store: string,
+  week: string,
+  signal: AbortSignal,
+) {
+  checkStore(session, store);
+  const saved = await optionalDocument(
+    "mbk",
+    `${store}_${week}`,
+    Object.keys(allowance.shape),
+    session.token,
+    signal,
+  );
+  return parseOptional(allowance, saved);
 }
