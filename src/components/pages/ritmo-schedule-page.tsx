@@ -1,3 +1,4 @@
+import { registerRitmoChat } from "@/lib/vigia/ai/ritmo-chat";
 import {
   CalendarDays,
   ClipboardList,
@@ -230,6 +231,17 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
   function update() {
     if (session.current && store) void run((signal) => refresh(store, signal));
   }
+
+  useEffect(
+    () => registerRitmoChat(owner, () => ({
+      schedule,
+      status: restoring || busy ? "loading"
+        : !session.current ? "connect"
+        : !store ? "choose-store"
+        : schedule && Date.now() < session.current.access.expiresAt ? "ready" : "loading",
+    })),
+    [owner, schedule, restoring, busy, store],
+  );
 
   const getAccess = useCallback(() => session.current?.access, []);
 
