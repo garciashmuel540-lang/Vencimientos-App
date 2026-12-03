@@ -145,3 +145,16 @@ export async function applyWorkspacePriceChanges(changes: Map<string, Change>) {
     return updated;
   });
 }
+
+export async function readWorkspacePromotionsPage(token: string): Promise<unknown> {
+  const response = await fetch(`${api}/rpc/pagina_datos_ver`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", "x-sesion": token },
+    body: JSON.stringify({ p_pagina: "promociones" }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(5000),
+  });
+  if ([401, 403].includes(response.status)) disconnectWorkspacePrices(token);
+  if (!response.ok) throw new Error("No se pudieron consultar las promociones de Workspace.");
+  return response.json();
+}
