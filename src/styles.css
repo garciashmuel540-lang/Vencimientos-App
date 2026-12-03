@@ -605,3 +605,32 @@ a,
 .vigia-price-scan-line {
   animation: vigia-price-scan 2.4s ease-in-out infinite;
 }
+
+.som-workspace-cap {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  rotate: -8deg;
+  border-radius: 0.6rem 0.6rem 0.15rem 0.15rem;
+  padding: 0.2rem 0.25rem 0.125rem;
+  background: #183b60;
+  color: #fff;
+  font-size: 0.5rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.025em;
+  pointer-events: none;
+}
+
+.som-workspace-cap::after {
+  position: absolute;
+  right: -0.35rem;
+  bottom: -0.125rem;
+  left: 0.05rem;
+  height: 0.16rem;
+  border-radius: 1rem;
+  background: #183b60;
+  content: "";
+}
