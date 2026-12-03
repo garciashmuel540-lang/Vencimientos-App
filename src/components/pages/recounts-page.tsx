@@ -31,7 +31,13 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { supabase } from "@/lib/supabase";
 import { getDb } from "@/lib/vigia/db";
-import { quantity, compareRecount, type Recount, type RecountItem } from "@/lib/vigia/recounts";
+import {
+  quantity,
+  compareRecount,
+  mergeRecountReread,
+  type Recount,
+  type RecountItem,
+} from "@/lib/vigia/recounts";
 
 export function RecountsPage() {
   const { user, loading } = useSupabaseAuth();
@@ -340,7 +346,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       let scanned = 0;
       let pendingAmounts = 0;
       const unreadPages: number[] = [];
-      const recovered: RecountItem[] = [];
+      const recovered: { index: number; items: RecountItem[] }[] = [];
       const recoveredText: string[] = [];
       const sessionResult = useVision ? await supabase?.auth.getSession().catch(() => null) : null;
       const session = sessionResult?.data.session;
@@ -357,7 +363,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
           pendingAmounts += items.filter((item) => quantity(item.system) === null).length;
           if (page.failed || !items.length) unreadPages.push(index + 1);
           if (reread) {
-            recovered.push(...items);
+            recovered.push({ index, items });
             recoveredText.push(page.text);
             return;
           }
@@ -365,7 +371,10 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
           persist({
             ...latest,
             reviewed: false,
-            items: [...latest.items, ...items],
+            items: [
+              ...latest.items,
+              ...items.map((item) => ({ ...item, sourcePage: latest.images.length })),
+            ],
             images: [...latest.images, images[index]],
             rawText: [latest.rawText, page.text].filter(Boolean).join("\n\n"),
           });
@@ -381,31 +390,20 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
           : undefined,
       );
       if (!mounted.current) return;
-      if (reread && recovered.length) {
-        const matched = new Set<string>();
-        const items = recovered.map((item) => {
-          const remaining = original.items.filter((old) => !matched.has(old.id));
-          const rawMatches = item.raw.trim()
-            ? remaining.filter((old) => old.raw.trim() === item.raw.trim())
-            : [];
-          const previous =
-            remaining.find((old) => item.code && old.code === item.code) ??
-            (rawMatches.length === 1 ? rawMatches[0] : undefined) ??
-            remaining.find((old) => item.name === old.name);
-          if (!previous) return item;
-          matched.add(previous.id);
-          return {
-            ...item, id: previous.id, physical: previous.physical,
-            system: item.system || previous.system,
-            notes: item.notes ?? previous.notes,
-            suggestedPhysical: item.suggestedPhysical ?? previous.suggestedPhysical,
-          };
-        });
-        const preserved = original.items.filter((item) => !matched.has(item.id));
+      if (reread && scanned) {
+        const { items, ambiguous } = mergeRecountReread(original.items, recovered);
+        const text = recoveredText.filter(Boolean).join("\n\n");
         persist({
-          ...original, reviewed: false, items: [...items, ...preserved],
-          rawText: recoveredText.filter(Boolean).join("\n\n") || original.rawText,
+          ...original,
+          reviewed: false,
+          items,
+          rawText: unreadPages.length ? original.rawText || text : text || original.rawText,
         });
+        if (ambiguous) {
+          toast.warning("Hay filas que requieren revisión.", {
+            description: `Se conservaron tus conteos. Compará ${ambiguous === 1 ? "una fila" : `${ambiguous} filas`} con las fotos guardadas.`,
+          });
+        }
       }
       if (unreadPages.length) {
         toast.warning(
@@ -802,6 +800,9 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                             />
                           </label>
                         </div>
+                        {item.sourcePage !== undefined && (
+                          <p className="text-xs text-muted-foreground">Página {item.sourcePage + 1}</p>
+                        )}
                         {item.raw && (
                           <p className="break-words rounded bg-muted p-2 text-xs text-muted-foreground">
                             Lectura: {item.raw}
@@ -813,6 +814,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                         <h3 className="break-words font-semibold">{item.name}</h3>
                         <p className="break-all text-xs text-muted-foreground">
                           {item.code || "Sin código"} · {item.category}
+                          {item.sourcePage !== undefined && ` · Página ${item.sourcePage + 1}`}
                         </p>
                       </div>
                     )}

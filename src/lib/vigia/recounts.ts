@@ -10,6 +10,7 @@ export interface RecountItem {
   stockPreview?: string;
   notes?: string;
   suggestedPhysical?: string;
+  sourcePage?: number;
 }
 export interface Recount {
   id: string;
@@ -250,6 +251,96 @@ const productName = (item: RecountItem) =>
         .replace(/[^a-z0-9]+/g, " ")
         .trim();
 const productCode = (item: RecountItem) => codeText(item.code).toUpperCase();
+
+export function mergeRecountReread(
+  previous: RecountItem[],
+  pages: { index: number; items: RecountItem[] }[],
+) {
+  const recovered = pages.flatMap(({ index, items }) =>
+    items.map((item) => ({ ...item, sourcePage: index })),
+  );
+  const keyed = (item: RecountItem) => ({
+    item,
+    code: productCode(item),
+    name: productName(item),
+    raw: normal(item.raw.trim()).replace(/\s+/g, " "),
+  });
+  const oldRows = previous.map(keyed);
+  const newRows = recovered.map(keyed);
+  const updates = new Map<string, RecountItem>();
+  const additions: RecountItem[] = [];
+  const incomplete = pages.some(({ items }) => !items.length);
+  let ambiguous = 0;
+
+  for (const row of newRows) {
+    const candidates = oldRows.filter(
+      (old) => old.item.sourcePage === undefined || old.item.sourcePage === row.item.sourcePage,
+    );
+    const best = uniqueMatch(candidates, (old) => {
+      const match = rereadMatch(old, row);
+      if (!match) return 0;
+      if (old.item.sourcePage !== undefined) return match + 4;
+      // An unread page can contain the original of a legacy row with no source page.
+      return incomplete ? 0 : match;
+    });
+    if (
+      best &&
+      uniqueMatch(newRows, (fresh) =>
+        best.item.sourcePage === undefined || best.item.sourcePage === fresh.item.sourcePage
+          ? rereadMatch(best, fresh)
+          : 0,
+      ) === row
+    ) {
+      const previousItem = best.item;
+      updates.set(previousItem.id, {
+        ...previousItem,
+        code: previousItem.code.trim() ? previousItem.code : row.item.code,
+        name: best.name ? previousItem.name : row.item.name,
+        system: previousItem.system.trim() ? previousItem.system : row.item.system,
+        raw: row.item.raw || previousItem.raw,
+        notes: row.item.notes ?? previousItem.notes,
+        stockPreview: row.item.stockPreview ?? previousItem.stockPreview,
+        candidates: [...new Set([...previousItem.candidates, ...row.item.candidates])],
+        suggestedPhysical: row.item.suggestedPhysical ?? previousItem.suggestedPhysical,
+        sourcePage: row.item.sourcePage,
+      });
+    } else if (
+      candidates.some((old) => rereadMatch(old, row) > 0 || (row.name && old.name === row.name))
+    ) {
+      ambiguous++;
+    } else {
+      additions.push(row.item);
+    }
+  }
+
+  return {
+    items: [...previous.map((item) => updates.get(item.id) ?? item), ...additions],
+    ambiguous,
+  };
+}
+
+function uniqueMatch<T>(rows: T[], score: (row: T) => number) {
+  let best: T | undefined;
+  let maximum = 0;
+  for (const row of rows) {
+    const rank = score(row);
+    if (rank === 0 || rank < maximum) continue;
+    best = rank > maximum ? row : undefined;
+    maximum = rank;
+  }
+  return best;
+}
+
+function rereadMatch(
+  a: { code: string; name: string; raw: string },
+  b: { code: string; name: string; raw: string },
+) {
+  if (a.code && b.code && a.code !== b.code) return 0;
+  if (a.raw && a.raw === b.raw) return 4;
+  const sameName = a.name !== "" && a.name === b.name;
+  if (a.code && a.code === b.code) return sameName ? 3 : 2;
+  return sameName ? 1 : 0;
+}
 
 /** Keep the document order and only combine rows that can be identified on both reads. */
 export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]): RecountItem[] {
