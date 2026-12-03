@@ -1,3 +1,4 @@
+import { getWorkspacePromotion } from "./workspace-promotions";
 import { format } from "date-fns";
 import { getCatalogSearchIndex } from "./catalog-search";
 /** Estado de inventario en el cliente, respaldado por IndexedDB. */
@@ -495,6 +496,8 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
 
   getActivePromotion: async (barcode) => {
     const code = barcode.replace(/\s/g, "");
+    const workspace = await getWorkspacePromotion(code);
+    if (workspace !== undefined) return workspace;
     const all = await getDb().promotions.where("barcode").equals(code).toArray();
     if (all.length === 0) return null;
     const today = format(new Date(), "yyyy-MM-dd");

@@ -11,6 +11,11 @@ import { ChatIA } from "@/components/chat-ia";
 import { useVigiaStore } from "@/lib/vigia/store";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 
+import {
+  refreshWorkspacePromotions,
+  WORKSPACE_PROMOTIONS_INTERVAL,
+} from "@/lib/vigia/workspace-promotions";
+
 const TOUR_KEY = "vigia-tour-done";
 
 
@@ -49,6 +54,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (ready) return installTouchFeedback();
   }, [ready]);
+
+  useEffect(() => {
+    if (isLoginPage) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void refreshWorkspacePromotions();
+    };
+    refresh();
+    const interval = window.setInterval(refresh, WORKSPACE_PROMOTIONS_INTERVAL);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
+  }, [isLoginPage]);
 
   // En /login: solo mostrar el contenido, sin menú ni chat
   if (isLoginPage) {

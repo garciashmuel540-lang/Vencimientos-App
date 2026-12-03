@@ -1,0 +1,201 @@
+import { getDb } from "./db";
+import type { Promotion } from "./types";
+import { readWorkspacePromotionsPage, workspacePriceBarcode } from "./workspace-prices";
+import { workspacePriceSession } from "./workspace-session";
+
+export const WORKSPACE_PROMOTIONS_INTERVAL = 60_000;
+
+type Offer = {
+  cod: string;
+  desc: string;
+  cat?: string;
+  desde: string;
+  hasta: string;
+  precio: number;
+  oferta?: number;
+  precio_unid_promo?: number;
+  lleva?: number;
+};
+
+type Snapshot = {
+  token: string;
+  fetchedAt: number;
+  offers: Map<string, Offer[]>;
+};
+
+let snapshot: Snapshot | undefined;
+let pending: { token: string; request: Promise<void> } | undefined;
+let lastAttempt: { token: string; at: number } | undefined;
+
+const managua = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Managua",
+  dateStyle: "short",
+  timeStyle: "medium",
+});
+
+export function refreshWorkspacePromotions(): Promise<void> {
+  const token = workspacePriceSession();
+  if (!token) {
+    snapshot = undefined;
+    return Promise.resolve();
+  }
+  if (pending?.token === token) return pending.request;
+  if (lastAttempt?.token === token && Date.now() - lastAttempt.at < WORKSPACE_PROMOTIONS_INTERVAL) {
+    return Promise.resolve();
+  }
+
+  lastAttempt = { token, at: Date.now() };
+  const request = (async () => {
+    try {
+      const data = (await readWorkspacePromotionsPage(token)) as {
+        ofertas?: Offer[];
+        qd?: Offer[];
+      } | null;
+      if (
+        workspacePriceSession() !== token ||
+        !Array.isArray(data?.ofertas) ||
+        !Array.isArray(data.qd)
+      )
+        return;
+      const offers = new Map<string, Offer[]>();
+      for (const offer of [...data.ofertas, ...data.qd]) {
+        if (
+          typeof offer?.cod !== "string" ||
+          !offer.cod.trim() ||
+          typeof offer.desde !== "string" ||
+          typeof offer.hasta !== "string" ||
+          !Number.isFinite(offer.precio)
+        )
+          continue;
+        const code = workspacePriceBarcode(offer.cod);
+        const group = offers.get(code) ?? [];
+        group.push(offer);
+        offers.set(code, group);
+      }
+      snapshot = { token, fetchedAt: Date.now(), offers };
+    } catch {
+      // A temporary network error does not replace the last successful response.
+    } finally {
+      if (pending?.token === token) pending = undefined;
+    }
+  })();
+  pending = { token, request };
+  return request;
+}
+
+type TaxCatalogEntry = { barcode: string; price?: number; priceC?: number };
+let taxCatalog: Promise<Map<string, TaxCatalogEntry>> | undefined;
+
+function getTaxCatalog() {
+  taxCatalog ??= fetch("/catalogo-precios.json")
+    .then(async (response) => {
+      if (!response.ok) throw new Error("Catálogo no disponible");
+      const { items } = (await response.json()) as { items: TaxCatalogEntry[] };
+      return new Map(items.map((item) => [workspacePriceBarcode(item.barcode), item]));
+    })
+    .catch(() => {
+      taxCatalog = undefined;
+      return new Map<string, TaxCatalogEntry>();
+    });
+  return taxCatalog;
+}
+
+function taxFactor(entry?: TaxCatalogEntry) {
+  const net = entry?.price;
+  const retail = entry?.priceC;
+  if (typeof net !== "number" || net <= 0 || typeof retail !== "number") return undefined;
+  return [1, 1.15].find((factor) => Math.abs(net * factor - retail) <= 0.011);
+}
+
+function parseTimestamp(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(value)) return undefined;
+  return value.length === 16 ? `${value}:00` : value;
+}
+
+function activeOffer(offer: Offer, now: string) {
+  const start = parseTimestamp(offer.desde);
+  const end = parseTimestamp(offer.hasta);
+  return Boolean(start && end && start <= now && now < end);
+}
+
+// undefined means Workspace has yet to deliver its first usable snapshot.
+export async function getWorkspacePromotion(
+  barcode: string,
+): Promise<Promotion | null | undefined> {
+  await refreshWorkspacePromotions();
+  const current = snapshot;
+  if (!current || current.token !== workspacePriceSession()) return undefined;
+
+  const code = workspacePriceBarcode(barcode);
+  const now = managua.format(new Date());
+  const candidates = current.offers.get(code)?.filter((offer) => activeOffer(offer, now));
+  if (!candidates?.length) return null;
+
+  // A historical catalog stock count does not establish current availability.
+  const db = getDb();
+  const aliases = /^\d+$/.test(code)
+    ? [
+        ...new Set([
+          barcode,
+          code,
+          ...Array.from({ length: Math.max(0, 14 - code.length) }, (_, i) =>
+            code.padStart(code.length + i + 1, "0"),
+          ),
+        ]),
+      ]
+    : [barcode];
+  const lots = await db.products.where("barcode").anyOf(aliases).toArray();
+  const quantity = lots.length ? lots.reduce((total, lot) => total + lot.quantity, 0) : undefined;
+  if (quantity !== undefined && quantity <= 0) return null;
+  if (quantity === undefined) {
+    // Consuming the last lot removes it from inventory and leaves this history entry.
+    const soldOut = await db.history
+      .where("action")
+      .equals("consumed")
+      .filter(
+        (entry) =>
+          aliases.includes(entry.barcode) && entry.snapshot === "Se agotó / se vendió el lote",
+      )
+      .first();
+    if (soldOut) return null;
+  }
+
+  const baseline = (await getTaxCatalog()).get(code);
+  const localEntries = baseline ? [] : await db.catalog.bulkGet(aliases);
+  const local = localEntries.find((entry) => entry && !entry.workspacePrice);
+  const factor = taxFactor(baseline) ?? taxFactor(local);
+  if (factor === undefined || current.token !== workspacePriceSession()) return null;
+
+  const ordered = [...candidates].sort((a, b) => {
+    // An unconditional shelf offer takes precedence over a quantity threshold.
+    return Number(Boolean(a.lleva)) - Number(Boolean(b.lleva)) || b.desde.localeCompare(a.desde);
+  });
+  for (const offer of ordered) {
+    const minimum = offer.lleva ?? 1;
+    const net = offer.oferta ?? offer.precio_unid_promo;
+    if (
+      !Number.isInteger(minimum) ||
+      minimum < 1 ||
+      (quantity !== undefined && quantity < minimum) ||
+      typeof net !== "number" ||
+      !Number.isFinite(net) ||
+      net < 0 ||
+      net >= offer.precio
+    )
+      continue;
+    return {
+      id: `workspace:${code}:${offer.desde}:${minimum}`,
+      barcode,
+      name: offer.desc || barcode,
+      dynamic: minimum > 1 ? `Por unidad al llevar ${minimum}` : "Oferta de Workspace",
+      priceBefore: Math.round(offer.precio * factor * 100) / 100,
+      priceNow: Math.round(net * factor * 100) / 100,
+      subcategory: offer.cat,
+      startDate: offer.desde.slice(0, 10),
+      endDate: offer.hasta.slice(0, 10),
+      sourceFile: "Workspace",
+      importedAt: new Date(current.fetchedAt).toISOString(),
+    };
+  }
+  return null;
+}
