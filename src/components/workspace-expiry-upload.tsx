@@ -6,11 +6,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { connectWorkspacePrices } from "@/lib/vigia/workspace-prices";
 import { workspacePriceSession } from "@/lib/vigia/workspace-session";
-import { listExpiryDestination, uploadWorkspaceExpiries } from "@/lib/vigia/workspace-expiries";
+import {
+  connectExpiryAgent,
+  listExpiryDestination,
+  uploadWorkspaceExpiries,
+  type WorkspaceExpiryAgentSession,
+} from "@/lib/vigia/workspace-expiries";
 import type { Product } from "@/lib/vigia/types";
 
 export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"administrator" | "agent" | null>(null);
+  const [agentSession, setAgentSession] = useState<WorkspaceExpiryAgentSession>();
+  const uploadingAsAgent = mode === "agent";
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -30,11 +38,13 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo completar el envío.");
     } finally {
-      const hasSession = Boolean(workspacePriceSession());
-      setConnected(hasSession);
-      if (!hasSession) {
-        setDestination(undefined);
-        setAgentId("");
+      if (!uploadingAsAgent) {
+        const hasSession = Boolean(workspacePriceSession());
+        setConnected(hasSession);
+        if (!hasSession) {
+          setDestination(undefined);
+          setAgentId("");
+        }
       }
       lock.current = false;
       setBusy(false);
@@ -45,23 +55,42 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
     if (workspacePriceSession()) setDestination(await listExpiryDestination());
   }
 
-  function start() {
+  function resetMode() {
+    setMode(null);
+    setAgentSession(undefined);
     setDestination(undefined);
     setResult(undefined);
     setAgentId("");
+    setError("");
+    setConnected(false);
+  }
+
+  function start() {
+    resetMode();
     setOpen(true);
-    void run(load);
+  }
+
+  function chooseMode(choice: "administrator" | "agent") {
+    setMode(choice);
+    if (choice === "administrator") void run(load);
   }
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     void run(async () => {
-      await connectWorkspacePrices(
-        String(form.get("username") ?? ""),
-        String(form.get("password") ?? ""),
-      );
-      await load();
+      const username = String(form.get("username") ?? "");
+      const password = String(form.get("password") ?? "");
+      if (uploadingAsAgent) {
+        const agent = await connectExpiryAgent(username, password);
+        const loaded = await listExpiryDestination(agent);
+        setAgentSession(agent);
+        setDestination(loaded);
+        if (loaded.agents.length === 1) setAgentId(loaded.agents[0].id);
+      } else {
+        await connectWorkspacePrices(username, password);
+        await load();
+      }
     });
   }
 
@@ -74,13 +103,19 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
       <Dialog
         open={open}
         onOpenChange={(next) => {
-          if (!lock.current) setOpen(next);
+          if (lock.current) return;
+          if (!next) resetMode();
+          setOpen(next);
         }}
       >
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogTitle>Subir vencimientos a Workspace</DialogTitle>
           <DialogDescription>
-            Seleccioná el agente que reporta los vencimientos al Semáforo de AMPM74.
+            {uploadingAsAgent
+              ? "Conectá tu cuenta de agente de Workspace. Vigía buscará la tienda de esa cuenta."
+              : mode === "administrator"
+                ? "Seleccioná el agente al que se asignarán los vencimientos en AMPM74."
+                : "Elegí con qué tipo de cuenta se registrará el envío."}
           </DialogDescription>
 
           {error && (
@@ -89,9 +124,20 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
             </p>
           )}
 
-          {!destination && !connected && !busy && (
+          {!mode && (
+            <div className="grid gap-2">
+              <Button onClick={() => chooseMode("administrator")}>Subir como administrador</Button>
+              <Button variant="outline" onClick={() => chooseMode("agent")}>
+                Subir como agente
+              </Button>
+            </div>
+          )}
+
+          {mode && !destination && !connected && !busy && (
             <form onSubmit={connect} className="grid gap-2">
-              <Label htmlFor="expiry-upload-user">Usuario de Workspace</Label>
+              <Label htmlFor="expiry-upload-user">
+                {uploadingAsAgent ? "Usuario de agente" : "Usuario de Workspace"}
+              </Label>
               <Input id="expiry-upload-user" name="username" autoComplete="username" required />
               <Label htmlFor="expiry-upload-password">Contraseña</Label>
               <Input
@@ -101,11 +147,13 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
                 autoComplete="current-password"
                 required
               />
-              <Button type="submit">Conectar Workspace</Button>
+              <Button type="submit">
+                {uploadingAsAgent ? "Conectar como agente" : "Conectar Workspace"}
+              </Button>
             </form>
           )}
 
-          {connected && !destination && !busy && (
+          {mode === "administrator" && connected && !destination && !busy && (
             <Button variant="outline" onClick={() => void run(load)}>
               Volver a consultar agentes
             </Button>
@@ -117,7 +165,7 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
             </p>
           )}
 
-          {destination && !result && connected && (
+          {destination && !result && (uploadingAsAgent ? agentSession : connected) && (
             <div className="grid gap-3">
               <Label htmlFor="expiry-upload-agent">Agente</Label>
               <select
@@ -137,7 +185,8 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
               </select>
               <p className="text-sm text-muted-foreground">
                 {products.length} lotes de Vigía para revisar y enviar en conjunto a{" "}
-                {destination.store.nombre}.
+                {destination.store.nombre}
+                {uploadingAsAgent ? ` (${destination.storeCode}) como agente` : ""}.
               </p>
               {!destination.agents.length && (
                 <p className="text-sm">Workspace no devolvió agentes activos.</p>
@@ -146,13 +195,20 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
                 disabled={!agentId || busy || !products.length}
                 onClick={() =>
                   void run(async () => {
-                    setResult(await uploadWorkspaceExpiries(products, agentId));
+                    setResult(await uploadWorkspaceExpiries(products, agentId, agentSession));
+                    if (uploadingAsAgent) setAgentSession(undefined);
                   })
                 }
               >
                 Subir todos en un lote
               </Button>
             </div>
+          )}
+
+          {mode && !busy && !result && (
+            <Button variant="ghost" onClick={resetMode}>
+              Cambiar tipo de envío
+            </Button>
           )}
 
           {result && (

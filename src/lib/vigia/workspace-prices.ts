@@ -11,11 +11,7 @@ const publicKey =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6am9mYmlveXVvZG9ibHJ1am1tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyMjI3MDQsImV4cCI6MjA5NTc5ODcwNH0.J67fPh1B6MSFQOx6WWMhIscbaRKMIbSltaFPT_OhOXE";
 const headers = { apikey: publicKey, Authorization: `Bearer ${publicKey}` };
 
-export async function connectWorkspacePrices(
-  username: string,
-  password: string,
-  rememberOnDevice = false,
-) {
+export async function authenticateWorkspace(username: string, password: string) {
   const response = await fetch(`${api}/rpc/app_login`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
@@ -27,6 +23,19 @@ export async function connectWorkspacePrices(
   if (!session.ok || typeof session.token !== "string" || !session.token) {
     throw new Error("Usuario o contraseña de Workspace incorrectos.");
   }
+  return {
+    token: session.token as string,
+    username: typeof session.user?.username === "string" ? session.user.username : "",
+    role: typeof session.user?.rol === "string" ? session.user.rol : "",
+  };
+}
+
+export async function connectWorkspacePrices(
+  username: string,
+  password: string,
+  rememberOnDevice = false,
+) {
+  const session = await authenticateWorkspace(username, password);
   if (!saveWorkspacePriceSession(session.token, rememberOnDevice)) {
     throw new Error("El navegador no permite guardar la sesión de Workspace.");
   }
@@ -164,8 +173,10 @@ export async function requestWorkspaceTable<T>(
   query: URLSearchParams,
   token: string,
   rows?: unknown[],
+  mode: "administrator" | "agent" = "administrator",
 ): Promise<T> {
-  if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  if (mode === "administrator" && workspacePriceSession() !== token)
+    throw new Error("Volvé a conectar Workspace.");
   const response = await fetch(`${api}/${table}?${query}`, {
     method: rows ? "POST" : "GET",
     headers: {
@@ -178,8 +189,12 @@ export async function requestWorkspaceTable<T>(
     signal: AbortSignal.timeout(25_000),
   });
   if ([401, 403].includes(response.status)) {
-    if (response.status === 401) disconnectWorkspacePrices(token);
-    throw new Error("Workspace rechazó el acceso. Revisá la sesión y el permiso de gerente.");
+    if (mode === "administrator" && response.status === 401) disconnectWorkspacePrices(token);
+    throw new Error(
+      mode === "agent"
+        ? "Workspace rechazó la sesión del agente. Volvé a iniciar sesión."
+        : "Workspace rechazó el acceso. Revisá la sesión y el permiso de gerente.",
+    );
   }
   if (!response.ok)
     throw new Error(
