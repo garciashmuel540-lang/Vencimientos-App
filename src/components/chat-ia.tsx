@@ -1,3 +1,4 @@
+import { answerWorkspaceChat, workspaceChatScope, type WorkspaceTopic } from "@/lib/vigia/ai/workspace-chat";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
 import { useEffect, useRef, useState } from "react";
@@ -50,8 +51,11 @@ interface Message {
   role: "user" | "model";
   text: string;
   localSchedule?: boolean;
-  scheduleOwner?: string;
+  workspaceTopic?: WorkspaceTopic;
+  privateOwner?: string;
 }
+
+const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceTopic);
 
 const STOP_WORDS = new Set([
   "que", "como", "cual", "donde", "cuando", "porque",
@@ -62,6 +66,7 @@ const STOP_WORDS = new Set([
 ]);
 
 const SUGGESTIONS = [
+  "¿Qué hay en la pizarra de Workspace?",
   "¿Qué se vence esta semana?",
   "Agrega una Coca-Cola que vence el 30/11/2026, 5 unidades",
   "Dame un resumen del inventario en una tabla",
@@ -143,6 +148,7 @@ export function ChatIA() {
   const settings = useVigiaStore((s) => s.settings);
   const soonWithin = Math.max(...settings.days, 30);
   const hasDraft = Boolean(input.trim());
+  const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceTopic);
   let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
   if (activeVoice?.status === "playing") mascotMood = "speaking";
   if (loading) mascotMood = streaming ? "replying" : "thinking";
@@ -157,7 +163,7 @@ export function ChatIA() {
     if (observedTurn.current === completedTurn) return;
     observedTurn.current = completedTurn;
     if (!auto || !open || pendingAction || messages.at(-1)?.role !== "model") return;
-    if (messages.at(-1)?.localSchedule) return;
+    if (isPrivate(messages.at(-1))) return;
     const index = messages.length - 1;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
     if (answer) void playVoice(index, answer);
@@ -166,8 +172,8 @@ export function ChatIA() {
   useEffect(() => {
     ritmoPending.current = null;
     ritmoSelection.current = null;
-    setMessages((previous) => previous.some((m) => m.localSchedule)
-      ? previous.filter((m) => !m.localSchedule) : previous);
+    setMessages((previous) => previous.some(isPrivate)
+      ? previous.filter((m) => !isPrivate(m)) : previous);
   }, [open, user?.id]);
 
   // Los conteos se consultan cuando la pregunta los necesita.
@@ -213,11 +219,11 @@ export function ChatIA() {
     }
   }, [open, focus, stopVoice]);
 
-  function appendToLastModel(text: string) {
+  function appendToLastModel(text: string, expected?: Message) {
     setMessages((prev) => {
       const updated = [...prev];
       const last = updated[updated.length - 1];
-      if (last && last.role === "model") {
+      if (last && last.role === "model" && (!expected || last === expected)) {
         updated[updated.length - 1] = { ...last, text: last.text + text };
       }
       return updated;
@@ -636,17 +642,27 @@ export function ChatIA() {
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
-    const scheduleScope = ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
+    const workspaceTopic = workspaceChatScope(q, messages.at(-1)?.workspaceTopic);
+    const scheduleScope = workspaceTopic ? null :
+      ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
     ritmoPending.current = null;
-    const privateContext = scheduleScope ? { localSchedule: true, scheduleOwner: user?.id } : {};
+    const privateContext = workspaceTopic ? { workspaceTopic, privateOwner: user?.id } :
+      scheduleScope ? { localSchedule: true, privateOwner: user?.id } : {};
     const userMsg: Message = { role: "user", text: q, ...privateContext };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
-    setMessages([...nextMessages, { role: "model", text: "", ...privateContext }]);
+    const placeholder: Message = { role: "model", text: "", ...privateContext };
+    setMessages([...nextMessages, placeholder]);
 
     try {
+      if (workspaceTopic) {
+        const answer = user ? await answerWorkspaceChat(workspaceTopic, q) :
+          "Iniciá sesión en Vigía para consultar Workspace.";
+        appendToLastModel(answer, placeholder);
+        return;
+      }
       if (scheduleScope) {
         if (!user) {
           appendToLastModel("Iniciá sesión en Vigía para consultar tu horario.");
@@ -682,7 +698,7 @@ export function ChatIA() {
       const dayOfWeek = new Intl.DateTimeFormat("es-NI", { ...localTime, weekday: "long" }).format(now);
       const keywords = q.toLowerCase().match(/[\p{L}\p{N}]+/gu)
         ?.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)) ?? [];
-      const previousQuestion = [...messages].reverse().find((message) => message.role === "user" && !message.localSchedule)?.text ?? "";
+      const previousQuestion = [...messages].reverse().find((message) => message.role === "user" && !isPrivate(message))?.text ?? "";
       const previousWords = previousQuestion.toLowerCase().match(/[\p{L}\p{N}]+/gu)
         ?.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)) ?? [];
       const score = (...fields: (string | undefined)[]) =>
@@ -781,7 +797,7 @@ export function ChatIA() {
           context: {
             storeName: settings.storeName, today, nowISO: now.toISOString(), dayOfWeek, question: q,
             products: ranked(chatProducts, (p) => score(p.name, p.brand, p.barcode, p.category, p.location), 60),
-            history: messages.filter((m) => m.text && !m.localSchedule).slice(-12).map(({ role, text }) => ({ role, text })),
+            history: messages.filter((m) => m.text && !isPrivate(m)).slice(-12).map(({ role, text }) => ({ role, text })),
             catalogMatches,
             focusedProduct: focus ? {
               name: focus.name, quantity: focus.quantity, expiresAt: focus.expiresAt,
@@ -856,7 +872,7 @@ export function ChatIA() {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Error desconocido";
-      appendToLastModel(`⚠️ ${msg}`);
+      appendToLastModel(`⚠️ ${msg}`, workspaceTopic ? placeholder : undefined);
     } finally {
       setStreaming(false);
       setLoading(false);
@@ -875,10 +891,16 @@ export function ChatIA() {
               if (trigger) { event.preventDefault(); trigger.focus({ preventScroll: true }); }
             }} className="som-panel neu-panel no-print fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[80dvh] max-w-xl flex-col rounded-t-2xl border border-border bg-card shadow-2xl">
           <header className="som-panel-heading flex items-center gap-3 rounded-t-2xl border-b border-border px-4 py-2">
-            <div className="som-chat-avatar" ref={animateSomArrival}>
+            <div className="som-chat-avatar relative" ref={animateSomArrival}>
               <Mascot mood={mascotMood} size={48} />
+              {consultingWorkspace && <span className="som-workspace-cap" aria-hidden="true">AMPM</span>}
             </div>
-            <Dialog.Title className="flex-1 text-lg font-bold">Sôm</Dialog.Title>
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="text-lg font-bold">Sôm</Dialog.Title>
+              {consultingWorkspace && (
+                <p className="text-xs text-muted-foreground" role="status">Consultando Workspace…</p>
+              )}
+            </div>
             <Button type="button" variant="ghost" size="sm" onClick={toggleAuto}
               aria-label="Leer respuestas automáticamente" aria-pressed={auto}
               title={auto ? "Desactivar lectura automática" : "Activar lectura automática"}
@@ -913,7 +935,7 @@ export function ChatIA() {
               </div>
             )}
             {messages.map((m, i) => {
-              if (m.localSchedule && m.scheduleOwner !== user?.id) return null;
+              if (isPrivate(m) && m.privateOwner !== user?.id) return null;
               const isLast = i === messages.length - 1;
               if (isLast && m.role === "model" && !m.text) return null;
               const voice = activeVoice?.index === i ? activeVoice.status : null;
@@ -930,7 +952,7 @@ export function ChatIA() {
                   {m.role === "model" ? (
                     <>
                       <div data-som-answer={i}>
-                        {m.localSchedule ? <p className="whitespace-pre-wrap">{m.text}</p> : <ReactMarkdown
+                        {isPrivate(m) ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
                         table: ({ children }) => (
@@ -944,7 +966,7 @@ export function ChatIA() {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
-                      {!m.localSchedule && (!loading || !isLast) && m.text && (
+                      {!isPrivate(m) && (!loading || !isLast) && m.text && (
                         <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
                           onClick={(event) => {
                             if (voice === "playing" || voice === "preparing") { stopVoice(); return; }

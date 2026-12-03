@@ -155,17 +155,35 @@ export async function applyWorkspacePriceChanges(changes: Map<string, Change>) {
   });
 }
 
-export async function readWorkspacePromotionsPage(token: string): Promise<unknown> {
-  const response = await fetch(`${api}/rpc/pagina_datos_ver`, {
+async function readWorkspaceRpc(
+  token: string,
+  action: "pagina_datos_ver" | "quejas_listar",
+  data: Record<string, string | number>,
+): Promise<unknown> {
+  if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  const response = await fetch(`${api}/rpc/${action}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json", "x-sesion": token },
-    body: JSON.stringify({ p_pagina: "promociones" }),
+    body: JSON.stringify(data),
     cache: "no-store",
     signal: AbortSignal.timeout(5000),
   });
   if ([401, 403].includes(response.status)) disconnectWorkspacePrices(token);
-  if (!response.ok) throw new Error("No se pudieron consultar las promociones de Workspace.");
+  if (!response.ok) throw new Error("No se pudo completar la consulta a Workspace.");
   return response.json();
+}
+
+export function readWorkspacePromotionsPage(token: string) {
+  return readWorkspaceRpc(token, "pagina_datos_ver", { p_pagina: "promociones" });
+}
+
+export async function readWorkspaceComplaintCounts(token: string, store: string) {
+  const response = (await readWorkspaceRpc(token, "quejas_listar", { p_dias: 60 })) as {
+    quejas?: { tienda?: string; abierta?: boolean }[];
+  } | null;
+  if (!Array.isArray(response?.quejas)) throw new Error("Workspace no devolvió las quejas.");
+  const rows = response.quejas.filter((row) => row.tienda?.toUpperCase() === store);
+  return { total: rows.length, open: rows.filter((row) => row.abierta === true).length };
 }
 
 export async function requestWorkspaceTable<T>(
