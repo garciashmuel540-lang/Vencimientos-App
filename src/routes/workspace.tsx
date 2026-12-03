@@ -3,7 +3,7 @@ import {
   BarChart3,
   ClipboardCheck,
   ClipboardList,
-  ExternalLink,
+  ChevronRight,
   FileText,
   LayoutDashboard,
   Map,
@@ -14,10 +14,9 @@ import {
   Tags,
   UtensilsCrossed,
 } from "lucide-react";
+import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
-
-const workspaceUrl = "https://workspace-app-63o.pages.dev";
 
 const shortcutClass =
   "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary";
@@ -78,19 +77,14 @@ function WorkspacePage() {
                       <span>{label}</span>
                     </Link>
                   ) : (
-                    <a
-                      href={workspaceUrl + path}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={shortcutClass}
-                    >
+                    <WorkspacePortalLink path={path} className={shortcutClass}>
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
                       <span className="flex-1">{label}</span>
-                      <ExternalLink
+                      <ChevronRight
                         aria-hidden="true"
                         className="size-4 shrink-0 text-muted-foreground"
                       />
-                    </a>
+                    </WorkspacePortalLink>
                   )}
                 </li>
               ))}

@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { androidReleaseApk, parseAndroidVersion } from "@/lib/vigia/android-release";
+import { ANDROID_INSTALLED_KEY, androidReleaseApk, parseAndroidVersion } from "@/lib/vigia/android-release";
 import { dismissBootSplash } from "@/lib/vigia/boot-splash";
 
-const INSTALLED = "vigia:android:installed";
 const REQUIRED = "vigia:android:required";
 
 // Save the launch marker before hydration, in case sign-in redirects immediately.
 export const ANDROID_UPDATE_BOOT = `
   try {
     const version = new URLSearchParams(location.search).get("vigiaAndroid");
-    if (version && /^\\d{1,10}$/.test(version)) sessionStorage.setItem("${INSTALLED}", version);
+    if (version && /^\\d{1,10}$/.test(version)) sessionStorage.setItem("${ANDROID_INSTALLED_KEY}", version);
   } catch {}
 `;
 
@@ -29,7 +28,7 @@ export function AndroidUpdate() {
   useEffect(() => {
     const installed =
       parseAndroidVersion(new URLSearchParams(location.search).get("vigiaAndroid")) ||
-      readVersion(INSTALLED);
+      readVersion(ANDROID_INSTALLED_KEY);
     if (!installed) return;
 
     let highest = readVersion(REQUIRED);

@@ -1,3 +1,4 @@
+import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
 import { useRef, useState } from "react";
 import { Pencil, Plus, RefreshCw, Tag } from "lucide-react";
@@ -476,14 +477,11 @@ export function PriceCheckPage() {
             <SheetTitle>Conectar con Workspace</SheetTitle>
             <SheetDescription>
               Usá tu cuenta del{" "}
-              <a
-                href="https://workspace-app-63o.pages.dev/cambios-precio"
-                target="_blank"
-                rel="noreferrer"
+              <WorkspacePortalLink path="/cambios-precio"
                 className="underline"
               >
                 portal de cambios de precio
-              </a>.
+              </WorkspacePortalLink>.
             </SheetDescription>
           </SheetHeader>
           <form

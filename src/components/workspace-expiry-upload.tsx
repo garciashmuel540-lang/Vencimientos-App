@@ -1,3 +1,4 @@
+import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { useRef, useState, type FormEvent } from "react";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -228,13 +229,10 @@ export function WorkspaceExpiryUpload({ products }: { products: Product[] }) {
                 </details>
               )}
               <Button asChild variant="outline">
-                <a
-                  href="https://workspace-app-63o.pages.dev/semaforo-agentes"
-                  target="_blank"
-                  rel="noreferrer"
+                <WorkspacePortalLink path="/semaforo-agentes"
                 >
                   Ver Semáforo de Agentes
-                </a>
+                </WorkspacePortalLink>
               </Button>
             </div>
           )}
