@@ -48,7 +48,7 @@ test("device fallback prefers identified Latin American male voices", () => {
   );
 });
 
-test("tables are narrated by row with headers, zeros and missing values", () => {
+function speechFromTable(headers, rows, title = "") {
   class Element {
     nodeType = 1;
     constructor(tagName, childNodes = []) {
@@ -60,20 +60,31 @@ test("tables are narrated by row with headers, zeros and missing values", () => 
   globalThis.Node = { TEXT_NODE: 3 };
   const cell = (textContent) => ({ textContent });
   const table = Object.assign(new Element("TABLE"), {
-    tHead: { rows: [{ cells: [cell("Producto"), cell("Unidades"), cell("Precio")] }] },
-    tBodies: [
-      {
-        rows: [
-          { cells: [cell("Café"), cell("0"), cell("C$ 42.50")] },
-          { cells: [cell("Leche"), cell("—"), cell("—")] },
-        ],
-      },
-    ],
+    tHead: { rows: [{ cells: headers.map(cell) }] },
+    tBodies: [{ rows: rows.map((values) => ({ cells: values.map(cell) })) }],
   });
-  const intro = new Element("P", [{ nodeType: 3, textContent: "🍊 Inventario" }]);
+  const intro = new Element("P", [{ nodeType: 3, textContent: title }]);
+  return speechText(new Element("DIV", [intro, new Element("DIV", [table])]));
+}
+
+test("inventory tables narrate quantities and prices without reading their headers", () => {
   assert.equal(
-    speechText(new Element("DIV", [intro, new Element("DIV", [table])])),
-    "Inventario. Producto: Café. Unidades: 0. Precio: 42.50 córdobas. Producto: Leche. Unidades: sin dato. Precio: sin dato.",
+    speechFromTable(["Producto", "Unidades", "Precio"], [
+      ["Café", "0", "C$ 42.50"], ["Leche", "—", "C$15"],
+    ], "🍊 Inventario"),
+    "Inventario. Café, 0 unidades, a 42.50 córdobas. Leche, a 15 córdobas.",
+  );
+});
+
+test("expiry tables narrate products, amounts and dates as sentences", () => {
+  assert.equal(
+    speechFromTable(["Estado", "Nombre", "Cantidad", "Fecha de vencimiento"], [
+      ["soon", "Popotitos", "3", "2026 - 12 - 08"],
+      ["Por vencer", "Yogur", "2", "10/12/2026"],
+      ["Vencido", "Leche", "1", "ayer"],
+      ["soon", "Pan", "—", "mañana"],
+    ]),
+    "Tenés 3 unidades de Popotitos que vencen el 8 de diciembre de 2026. Tenés 2 unidades de Yogur que vencen el 10 de diciembre de 2026. Tenés 1 unidad de Leche que venció ayer. Pan vence mañana.",
   );
 });
 

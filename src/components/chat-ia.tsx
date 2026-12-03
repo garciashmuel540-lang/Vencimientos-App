@@ -58,6 +58,24 @@ interface Message {
 
 const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceTopic);
 
+function WorkspaceAnswer({ text }: { text: string }) {
+  return <div className="space-y-2 [overflow-wrap:anywhere]">
+    {text.trim().split(/\n{2,}/).map((section, index) => {
+      const isSource = index === 0 && section.startsWith("Workspace · ");
+      const lineBreak = section.indexOf("\n");
+      if (section.startsWith("• ") && lineBreak > 0) {
+        return <div key={index} className="border-l-2 border-border pl-3">
+          <div className="text-xs font-semibold text-muted-foreground">{section.slice(2, lineBreak)}</div>
+          <p className="whitespace-pre-line leading-relaxed">{section.slice(lineBreak + 1)}</p>
+        </div>;
+      }
+      return <p key={index} className={cn("whitespace-pre-line leading-relaxed", isSource && "text-xs text-muted-foreground")}>
+        {section}
+      </p>;
+    })}
+  </div>;
+}
+
 const STOP_WORDS = new Set([
   "que", "como", "cual", "donde", "cuando", "porque",
   "para", "pero", "este", "esta", "esto", "esos", "esas",
@@ -976,8 +994,8 @@ export function ChatIA() {
                 >
                   {m.role === "model" ? (
                     <>
-                      <div data-som-answer={i}>
-                        {isPrivate(m) ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
+                      <div data-som-answer={i} className="[overflow-wrap:anywhere]">
+                        {m.workspaceTopic ? <WorkspaceAnswer text={m.text} /> : m.localSchedule ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
                         table: ({ children }) => (
