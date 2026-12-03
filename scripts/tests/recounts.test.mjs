@@ -4,6 +4,7 @@ import {
   quantity,
   compareRecount,
   mergeDocumentRows,
+  mergeRecountReread,
   readDocumentRows,
 } from "../../src/lib/vigia/recounts.ts";
 import { reconcileRecountCatalog } from "../../src/lib/vigia/recount-catalog.ts";
@@ -130,6 +131,86 @@ test("conflicting readings remain pending and a missed row is restored in readin
       ["00003", "2", []],
     ],
   );
+});
+
+function scannedItem(id, fields = {}) {
+  return {
+    id,
+    code: "000123",
+    name: "Arroz",
+    category: "Documento",
+    system: "",
+    physical: "",
+    raw: "000123 Arroz",
+    candidates: [],
+    ...fields,
+  };
+}
+
+test("rereading a readable page keeps negative counts and edits on their original rows", () => {
+  const first = scannedItem("first", { sourcePage: 0, physical: "-3", system: "10" });
+  const second = scannedItem("second", {
+    sourcePage: 1,
+    physical: "-8",
+    system: "7",
+    category: "Despensa",
+  });
+  const recovered = mergeRecountReread(
+    [first, second],
+    [
+      { index: 0, items: [] },
+      {
+        index: 1,
+        items: [
+          scannedItem("fresh", { system: "11", notes: "2 + 1" }),
+          scannedItem("new", { code: "000124", name: "Café", raw: "000124 Café", system: "0" }),
+        ],
+      },
+    ],
+  );
+  assert.deepEqual(recovered.items, [
+    first,
+    { ...second, notes: "2 + 1", stockPreview: undefined, suggestedPhysical: undefined },
+    scannedItem("new", {
+      code: "000124",
+      name: "Café",
+      raw: "000124 Café",
+      system: "0",
+      sourcePage: 1,
+    }),
+  ]);
+  assert.equal(recovered.ambiguous, 0);
+});
+
+test("rereading legacy photos keeps an ambiguous duplicate with its saved count", () => {
+  const first = scannedItem("first", { physical: "-3" });
+  const second = scannedItem("second", { physical: "2" });
+  const repeated = scannedItem("fresh", { system: "11" });
+  for (const pages of [
+    [
+      { index: 0, items: [] },
+      { index: 1, items: [repeated] },
+    ],
+    [{ index: 0, items: [repeated] }],
+  ]) {
+    assert.deepEqual(mergeRecountReread([first, second], pages), {
+      items: [first, second],
+      ambiguous: 1,
+    });
+  }
+});
+
+test("a full reread fills an empty system quantity in a uniquely matched older record", () => {
+  const saved = scannedItem("previous", { physical: "-4,5" });
+  const result = mergeRecountReread(
+    [saved],
+    [{ index: 0, items: [scannedItem("fresh", { system: "0" })] }],
+  );
+  assert.deepEqual(
+    result.items.map(({ id, system, physical, sourcePage }) => [id, system, physical, sourcePage]),
+    [["previous", "0", "-4,5", 0]],
+  );
+  assert.equal(result.ambiguous, 0);
 });
 
 test("a blank catalog barcode never replaces the description read from the sheet", () => {
