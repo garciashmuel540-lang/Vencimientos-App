@@ -6,9 +6,28 @@ import {
   wholeStockShape,
   type StockGlyph,
 } from "./recount-glyphs";
-import type { OCRWord, RecountItem } from "./recounts";
+import {
+  mergeDocumentRows,
+  quantity,
+  readDocumentRows,
+  readDocumentTable,
+  type OCRWord,
+  type RecountCell,
+  type RecountItem,
+} from "./recounts";
 
-export type ScannedPage = { text: string; words: OCRWord[]; items?: RecountItem[] };
+export type ScannedPage = { text: string; items: RecountItem[]; failed?: boolean };
+
+function strongAgreement(readings: { value: string; confidence: number }[]) {
+  const strong = readings.filter(({ confidence }) => confidence >= 85);
+  return strong.length >= 2 && strong.every(({ value }) => value === strong[0].value);
+}
+
+function printedAmount(text: string) {
+  if (!/^\s*[-−–]?\s*\d{1,7}(?:[.,]\d{1,6})?\s*$/.test(text)) return null;
+  const value = quantity(text);
+  return value === null ? null : String(value);
+}
 
 async function readGrid(
   worker: Worker,
@@ -37,13 +56,14 @@ async function readGrid(
     cell.width = cell.height = 0;
     const raw = data.text.trim().replace(/\s+/g, " ");
     const match = raw.match(/^\W*((?:\d[\d ]{4,18}\d|[A-Z]{2,}\d{3,}))(?:\s+|[^\w]+)\s*(.*)$/i);
-    if (grid.stockRight && !/[a-z0-9]{3}/i.test(raw)) continue;
     const code = match?.[1].replace(/\s/g, "") ?? "";
+    if (!code && !/\p{L}{2}/u.test(raw)) continue;
+    if (/^(total|subtotal|pagina|impreso)\b/i.test(raw)) continue;
     rowIndices.push(row);
     items.push({
       id: crypto.randomUUID(),
       code,
-      name: match?.[2].trim() || raw || `Fila ${row + 1}`,
+      name: match ? match[2].trim() || "Descripción pendiente" : raw,
       category: "Documento",
       system: "",
       physical: "",
@@ -78,19 +98,19 @@ async function readGrid(
       }
       const { data } = await worker.recognize(cell);
       cell.width = cell.height = 0;
-      const value = data.text.trim();
-      if (/^-?\d{1,7}(?:[.,]\d{1,3})?$/.test(value))
-        readings.push({ value, confidence: data.confidence });
+      const value = printedAmount(data.text);
+      if (value !== null) readings.push({ value, confidence: data.confidence });
+      if (strongAgreement(readings)) break;
     }
-    if (grid.stockRight) {
+    if (grid.stockRight && !strongAgreement(readings)) {
       for (const mode of [PSM.SINGLE_WORD, PSM.SINGLE_CHAR]) {
         await worker.setParameters({ tessedit_pageseg_mode: mode });
         const cell = sampleInventoryCell(image, grid, row, "stock", 13, true);
         const { data } = await worker.recognize(cell);
         cell.width = cell.height = 0;
-        const value = data.text.trim();
-        if (/^-?\d{1,7}(?:[.,]\d{1,3})?$/.test(value))
-          readings.push({ value, confidence: data.confidence });
+        const value = printedAmount(data.text);
+        if (value !== null) readings.push({ value, confidence: data.confidence });
+        if (strongAgreement(readings)) break;
       }
       await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE });
     }
@@ -174,6 +194,132 @@ async function readGrid(
   return items;
 }
 
+async function readPageWords(worker: Worker, canvas: HTMLCanvasElement, mode: PSM) {
+  await worker.setParameters({
+    tessedit_pageseg_mode: mode,
+    tessedit_char_whitelist: "",
+    preserve_interword_spaces: "1",
+  });
+  const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  const words: OCRWord[] =
+    data.blocks?.flatMap((block) =>
+      block.paragraphs.flatMap((paragraph) =>
+        paragraph.lines.flatMap((line) =>
+          line.words.map(({ text, bbox, confidence }) => ({ text, bbox, confidence })),
+        ),
+      ),
+    ) ?? [];
+  return { text: data.text, words };
+}
+
+async function readPrintedCells(
+  worker: Worker,
+  page: HTMLCanvasElement,
+  cells: RecountCell[],
+  signal?: AbortSignal,
+) {
+  if (!cells.length) return;
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    tessedit_char_whitelist: "0123456789.,-",
+  });
+  const crop = document.createElement("canvas");
+  const source = page.getContext("2d", { willReadFrequently: true });
+  if (!source) return;
+  try {
+    for (const { item, field, box } of cells) {
+      signal?.throwIfAborted();
+      const before = item[field];
+      if (field === "system" && before?.startsWith("-")) continue;
+      const x = Math.max(0, Math.floor(box.x0));
+      const y = Math.max(0, Math.floor(box.y0));
+      const width = Math.min(page.width, Math.ceil(box.x1)) - x;
+      const height = Math.min(page.height, Math.ceil(box.y1)) - y;
+      if (width <= 0 || height <= 0) continue;
+      const pixels = source.getImageData(x, y, width, height).data;
+      const inkTop = new Int32Array(width).fill(height);
+      const inkBottom = new Int32Array(width).fill(-1);
+      let left = width;
+      let right = -1;
+      let top = height;
+      let bottom = -1;
+      for (let row = 0; row < height; row++) {
+        for (let col = 0; col < width; col++) {
+          const pixel = (row * width + col) * 4;
+          if (Math.min(pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]) >= 155) continue;
+          left = Math.min(left, col);
+          right = Math.max(right, col);
+          top = Math.min(top, row);
+          bottom = Math.max(bottom, row);
+          inkTop[col] = Math.min(inkTop[col], row);
+          inkBottom[col] = row;
+        }
+      }
+      if (right <= left || bottom <= top) continue;
+      const inkHeight = bottom - top + 1;
+      let firstEnd = left;
+      while (firstEnd < right && inkBottom[firstEnd + 1] >= 0) firstEnd++;
+      const firstTop = Math.min(...inkTop.subarray(left, firstEnd + 1));
+      const firstBottom = Math.max(...inkBottom.subarray(left, firstEnd + 1));
+      // A floating minus sometimes disappears in OCR. Prefer a short stroke centered before the digits.
+      const minus =
+        firstEnd < right - 2 &&
+        firstEnd - left >= inkHeight * 0.2 &&
+        firstBottom - firstTop <= inkHeight * 0.3 &&
+        firstTop > top + inkHeight * 0.25 &&
+        firstBottom < top + inkHeight * 0.78;
+      if (field === "system" && before && !minus) continue;
+      const cropLeft = Math.max(0, left - 12);
+      const cropWidth = Math.min(width, right + 16) - cropLeft;
+      crop.width = cropWidth * 2 + 24;
+      crop.height = height * 2 + 24;
+      const ctx = crop.getContext("2d");
+      if (!ctx) break;
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, crop.width, crop.height);
+      ctx.drawImage(page, x + cropLeft, y, cropWidth, height, 12, 12, cropWidth * 2, height * 2);
+      if (field === "system") item.stockPreview = crop.toDataURL("image/jpeg", 0.76);
+      const { data } = await worker.recognize(crop);
+      let detected = printedAmount(data.text);
+      let confidence = data.confidence;
+      if (minus && confidence < 72) {
+        const stop = (firstEnd - cropLeft + 1) * 2 + 12;
+        ctx.fillRect(0, 0, stop, crop.height);
+        const { data: retry } = await worker.recognize(crop);
+        const number = printedAmount(retry.text);
+        if (number !== null && retry.confidence > confidence) {
+          detected = number;
+          confidence = retry.confidence;
+        }
+      }
+      const value =
+        detected && minus && !detected.startsWith("-") && detected !== "0"
+          ? `-${detected}`
+          : detected;
+      const confirmed = confidence >= 72 || (minus && confidence >= 40 && before === detected);
+      if (field === "system") {
+        if (value !== null && confidence >= 45)
+          item.candidates = [...new Set([...item.candidates, value])];
+        if (value !== null && confirmed) {
+          const sameDigits = !before || value === before || value.slice(1) === before;
+          item.system = sameDigits ? value : "";
+          if (sameDigits) item.stockPreview = undefined;
+        } else if (before && minus) item.system = "";
+      } else {
+        const compatible =
+          !before || value === before || (value?.startsWith("-") && value.slice(1) === before);
+        item.suggestedPhysical = compatible && value !== null && confirmed ? value : undefined;
+      }
+    }
+  } finally {
+    crop.width = crop.height = 0;
+  }
+}
+
+const needsDetail = (items: RecountItem[]) =>
+  !items.length ||
+  items.some((row) => quantity(row.system) === null || row.name === "Descripción pendiente");
+
 export async function readRecountPhotos(
   images: string[],
   onProgress: (message: string) => void,
@@ -186,60 +332,73 @@ export async function readRecountPhotos(
   try {
     for (let i = 0; i < images.length; i++) {
       signal?.throwIfAborted();
-      if (readVision) {
-        onProgress(`Leyendo página ${i + 1} de ${images.length}…`);
-        let rows: Omit<RecountItem, "id">[] | null = null;
-        try {
-          rows = await readVision(images[i]);
-        } catch {
-          // A provider or network failure falls back to the local reader for this page.
-        }
-        signal?.throwIfAborted();
-        if (rows?.length) {
-          const items = rows.map((row) => ({ ...row, id: crypto.randomUUID() }));
-          await onPage({
-            text: items.map((row) => [row.raw, row.notes].filter(Boolean).join(" · Nota: ")).join("\n"),
-            words: [], items,
-          }, i);
-          continue;
-        }
-      }
+      const photo = images[i];
       onProgress(`Leyendo página ${i + 1} de ${images.length}…`);
-      const worker = localWorker ??= await createWorker("spa", 1, {
-        workerPath: base + "worker.min.js",
-        corePath: base,
-        langPath: base,
-      });
-      const bitmap = await createImageBitmap(await (await fetch(images[i])).blob());
+      const visionPromise = readVision?.(photo).catch(() => null);
+      let local: ScannedPage = { items: [], text: "", failed: true };
       const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
       try {
-        await worker.setParameters({
-          tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-          tessedit_char_whitelist: "",
-          preserve_interword_spaces: "1",
-        });
-        const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
-        const words =
-          data.blocks?.flatMap((b) =>
-            b.paragraphs.flatMap((p) =>
-              p.lines.flatMap((l) => l.words.map((w) => ({ text: w.text, bbox: w.bbox }))),
-            ),
-          ) ?? [];
-        const items = await readGrid(
-          worker,
-          ctx.getImageData(0, 0, canvas.width, canvas.height),
-          words,
-          onProgress,
-          signal,
-        );
-        await onPage({ text: data.text, words, items }, i);
+        const worker = (localWorker ??= await createWorker("spa", 1, {
+          workerPath: base + "worker.min.js",
+          corePath: base,
+          langPath: base,
+        }));
+        const bitmap = await createImageBitmap(await (await fetch(photo, { signal })).blob());
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        try {
+          if (!ctx) throw new Error("No se pudo preparar la imagen para leerla.");
+          ctx.drawImage(bitmap, 0, 0);
+        } finally {
+          bitmap.close();
+        }
+        const page = await readPageWords(worker, canvas, PSM.SPARSE_TEXT);
+        signal?.throwIfAborted();
+        const table = readDocumentTable(page.words);
+        local = { text: page.text, items: table.items };
+        await readPrintedCells(worker, canvas, table.cells, signal);
+        const vision = await visionPromise;
+        signal?.throwIfAborted();
+        if (
+          !vision?.length ||
+          vision.some((item) => !item.system || item.name === "Descripción pendiente")
+        ) {
+          if (needsDetail(local.items)) {
+            const grid = await readGrid(
+              worker,
+              ctx.getImageData(0, 0, canvas.width, canvas.height),
+              page.words,
+              onProgress,
+              signal,
+            );
+            if (grid?.length) local.items = mergeDocumentRows(grid, local.items);
+          }
+          if (!local.items.length || local.items.every((item) => !item.system)) {
+            signal?.throwIfAborted();
+            const alternate = await readPageWords(worker, canvas, PSM.SINGLE_BLOCK);
+            local.items = mergeDocumentRows(local.items, readDocumentRows(alternate.words));
+            if (!local.text.trim()) local.text = alternate.text;
+          }
+        }
+      } catch {
+        signal?.throwIfAborted();
       } finally {
         canvas.width = canvas.height = 0;
+      }
+      const vision = await visionPromise;
+      signal?.throwIfAborted();
+      if (vision?.length) {
+        const items = mergeDocumentRows(
+          vision.map((row) => ({ ...row, id: crypto.randomUUID() })),
+          local.items,
+        );
+        const visionText = items
+          .map((row) => [row.raw, row.notes].filter(Boolean).join(" · Nota: "))
+          .join("\n");
+        await onPage({ items, text: local.text.trim() || visionText }, i);
+      } else {
+        await onPage(local, i);
       }
     }
   } finally {
@@ -254,7 +413,7 @@ export async function prepareRecountPhoto(file: Blob): Promise<string> {
   const image = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   try {
-    const ratio = Math.min(1, 1800 / Math.max(image.width, image.height));
+    const ratio = Math.min(1, 2200 / Math.max(image.width, image.height));
     canvas.width = Math.round(image.width * ratio);
     canvas.height = Math.round(image.height * ratio);
     const ctx = canvas.getContext("2d");
@@ -262,7 +421,9 @@ export async function prepareRecountPhoto(file: Blob): Promise<string> {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.9);
+    let photo = canvas.toDataURL("image/jpeg", 0.9);
+    if (photo.length > 2_600_000) photo = canvas.toDataURL("image/jpeg", 0.76);
+    return photo;
   } finally {
     image.close();
     canvas.width = canvas.height = 0;

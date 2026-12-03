@@ -37,7 +37,6 @@ export function RecountCounter({
           variant="outline"
           className="min-h-11 px-1"
           aria-label={`Restar 1 a ${name}`}
-          disabled={(quantity(physical) ?? 0) <= 0}
           onClick={() => onChange("-1", true)}
         >
           <Minus className="size-4" />1
@@ -68,11 +67,11 @@ export function RecountCounter({
         <DialogTrigger asChild>
           <Button type="button" variant="outline" className="min-h-11 w-full">
             <Plus className="size-4" />
-            Sumar por área
+            Ingresar cantidad
           </Button>
         </DialogTrigger>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
-          <DialogTitle>{replace ? "Ajustar total físico" : "Sumar por área"}</DialogTitle>
+          <DialogTitle>{replace ? "Ajustar total físico" : "Ingresar cantidad"}</DialogTitle>
           <DialogDescription className="break-words">
             {name} · Total actual: {physical || "sin contar"}
           </DialogDescription>
@@ -85,56 +84,58 @@ export function RecountCounter({
                 setDraft("");
               }}
             >
-              Sumar
+              Agregar al total
             </Button>
             <Button
               type="button"
               variant={replace ? "secondary" : "outline"}
               onClick={() => {
                 setReplace(true);
-                setDraft(physical);
+                setDraft(physical.replace(",", "."));
               }}
             >
               Ajustar total
             </Button>
           </div>
-          <output
-            className="rounded-xl bg-muted p-3 text-right text-3xl font-semibold tabular-nums"
-            aria-label="Cantidad por ingresar"
-          >
-            {draft || "0"}
-          </output>
-          <div className="grid grid-cols-3 gap-2">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0"].map((key) => (
-              <Button
-                type="button"
-                variant="secondary"
-                className="min-h-11 text-lg"
-                key={key}
-                onClick={() =>
-                  setDraft((value) =>
-                    value.length >= 12 || (key === "." && value.includes("."))
-                      ? value
-                      : key === "." && !value
-                        ? "0."
-                        : value === "0" && key !== "."
-                          ? key
-                          : value + key,
-                  )
-                }
-              >
-                {key}
-              </Button>
-            ))}
+          <div className="flex items-center gap-2 rounded-xl bg-muted p-2">
+            <output
+              className="min-w-0 flex-1 px-2 text-right text-3xl font-semibold tabular-nums"
+              aria-label="Cantidad por ingresar"
+            >
+              {draft || "0"}
+            </output>
             <Button
               type="button"
-              variant="secondary"
-              className="min-h-11"
+              variant="ghost"
+              className="min-h-11 min-w-11"
               aria-label="Borrar último dígito"
               onClick={() => setDraft((value) => value.slice(0, -1))}
             >
               <Delete className="size-5" />
             </Button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "±", "0", "."].map((key) => (
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-11 text-lg"
+                key={key}
+                aria-label={key === "±" ? "Cambiar signo" : key}
+                onClick={() =>
+                  setDraft((value) => {
+                    const sign = value.startsWith("-") ? "-" : "";
+                    const digits = sign ? value.slice(1) : value;
+                    if (key === "±") return sign ? digits : `-${digits}`;
+                    if (digits.length >= 12 || (key === "." && digits.includes("."))) return value;
+                    if (digits === "0" && key !== ".") return sign + key;
+                    return sign + (!digits && key === "." ? "0." : digits + key);
+                  })
+                }
+              >
+                {key}
+              </Button>
+            ))}
           </div>
           <Button
             type="button"
