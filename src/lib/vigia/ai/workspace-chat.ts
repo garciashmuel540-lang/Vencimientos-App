@@ -45,7 +45,7 @@ export function workspaceChatScope(
   const explicitlyWorkspace = /\b(workspace|semaforos?|pizarra)\b/.test(text);
   const followUp =
     Boolean(previous) &&
-    (/^(y\b|tambien\b|mostrame\b|que dice\b|dame mas\b)/.test(text) ||
+    (/^(y\b|tambien\b|mostrame\b|que dice\b|dame mas\b|mas detalles\b|en detalle\b)/.test(text) ||
       (previous === "semaforo" && /\b(negros?|quienes|en cero|0%)\b/.test(text)) ||
       (previous === "inventario" && /\b(faltan|pendientes|atrasad[oa]s)\b/.test(text)));
   if (!explicitlyWorkspace && !followUp) return null;
@@ -57,6 +57,23 @@ export function workspaceChatScope(
 
 function excerpt(value: unknown, max = 220) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
+}
+
+function noticeExcerpt(value: unknown, limit: number) {
+  if (typeof value !== "string") return "";
+  const text = value
+    .replace(/[^\S\r\n]+(?=[•▪]\s)/g, "\n")
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/[^\S\n]+/g, " "))
+    .filter(Boolean)
+    .join("\n");
+  if (text.length <= limit) return text;
+  const prefix = text.slice(0, limit);
+  const sentence = [...prefix.matchAll(/[.!?](?=\s|$)/g)].at(-1)?.index;
+  const cut = sentence !== undefined && sentence >= limit / 2
+    ? sentence + 1
+    : Math.max(prefix.lastIndexOf(" "), prefix.lastIndexOf("\n"));
+  return `${prefix.slice(0, cut > 0 ? cut : limit).trimEnd()}…`;
 }
 
 function chooseRows<T>(rows: T[], question: string, fields: (row: T) => string[]) {
@@ -108,6 +125,8 @@ export async function* streamWorkspaceChat(topic: WorkspaceTopic, question: stri
   const weekEnd = format(addDays(monday, 6), "yyyy-MM-dd");
   const weekday = Math.min((date.getDay() + 6) % 7, 5);
   const wording = normalize(question);
+  const detailed = /\b(detalles?|complet[oa]s?|tod[oa]s?|mas avisos|mas mensajes|dame mas)\b/.test(wording);
+  const complete = /\bcomplet[oa]s?\b/.test(wording);
   const week = `${getISOWeekYear(date)}-W${String(getISOWeek(date)).padStart(2, "0")}`;
   const storeFilter = `eq.${store.id}`;
   const zoneFilter = store.zona_id ? `eq.${store.zona_id}` : null;
@@ -150,14 +169,14 @@ export async function* streamWorkspaceChat(topic: WorkspaceTopic, question: stri
                 timeZone: "America/Managua",
               }) === day),
         );
-        const picked = /\b(ultim[oa]s?|recientes?)\b/.test(wording)
-          ? textEntries.slice(0, 6)
+        const picked = (/\b(ultim[oa]s?|recientes?)\b/.test(wording)
+          ? textEntries
           : chooseRows(textEntries, question, (entry) => [
               excerpt(entry[field]),
               entry.nombre ?? "",
-            ]);
+            ])).slice(0, detailed ? 6 : 2);
         return picked.length
-          ? `${label} · ${day ?? "mensajes recientes con texto"}\n${picked
+          ? `${label}${day ? ` · ${day}` : ""}\n\n${picked
               .map((row) => {
                 const when = new Date(row.created_at).toLocaleString("es-NI", {
                   timeZone: "America/Managua",
@@ -167,9 +186,9 @@ export async function* streamWorkspaceChat(topic: WorkspaceTopic, question: stri
                   minute: "2-digit",
                 });
                 const author = excerpt(row.nombre, 70);
-                return `• ${when}${author ? ` · ${author}` : ""}: ${excerpt(row[field], 340)}`;
+                return `• ${when}${author ? ` · ${author}` : ""}\n${noticeExcerpt(row[field], complete ? Infinity : detailed ? 650 : 180)}`;
               })
-              .join("\n")}`
+              .join("\n\n")}`
           : `${label}: sin mensajes con texto${day ? ` el ${day}` : " en las entradas recientes"}.`;
       }
       case "precios": {
@@ -405,7 +424,7 @@ export async function* streamWorkspaceChat(topic: WorkspaceTopic, question: stri
         const ordered = status
           .filter((agent) => agent.progress < 100)
           .sort((a, b) => a.progress - b.progress);
-        if (ordered.length && topic !== "general") {
+        if (ordered.length && topic !== "general" && (detailed || /\b(quienes|agentes|pendientes|falta)\b/.test(wording))) {
           const picked = chooseRows(ordered, question, (agent) => [agent.nombre]);
           summary.push(
             "Pendientes por agente:",
