@@ -131,7 +131,7 @@ public final class WorkspaceActivity extends Activity {
 
     private String readMobileStyles() {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("workspace-mobile-report.css"), StandardCharsets.UTF_8))) {
+                getAssets().open("workspace-mobile.css"), StandardCharsets.UTF_8))) {
             StringBuilder css = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) css.append(line).append(' ');
@@ -146,8 +146,8 @@ public final class WorkspaceActivity extends Activity {
         view.evaluateJavascript("(function(){"
                 + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
                 + "document.documentElement.setAttribute('data-vigia-workspace-route',location.pathname);"
-                + "if(document.getElementById('vigia-mobile-report-css'))return;"
-                + "var style=document.createElement('style');style.id='vigia-mobile-report-css';"
+                + "if(document.getElementById('vigia-mobile-css'))return;"
+                + "var style=document.createElement('style');style.id='vigia-mobile-css';"
                 + "style.textContent=" + JSONObject.quote(css) + ";"
                 + "(document.head||document.documentElement).appendChild(style);"
                 + "})();", null);
