@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
+import { disconnectRitmoSession } from "@/lib/vigia/ritmo-session";
 import { disconnectWorkspacePrices } from "@/lib/vigia/workspace-session";
 import { supabase } from "@/lib/supabase";
 
@@ -62,6 +63,7 @@ export async function signInWithEmail(email: string, password: string) {
 }
 
 export async function signOutSupabase() {
+  disconnectRitmoSession();
   disconnectWorkspacePrices();
   if (!supabase) return;
   await supabase.auth.signOut();

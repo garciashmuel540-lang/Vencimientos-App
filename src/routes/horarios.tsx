@@ -6,5 +6,5 @@ export const Route = createFileRoute("/horarios")({ component: ScheduleRoute });
 
 function ScheduleRoute() {
   const { user } = useSupabaseAuth();
-  return user ? <RitmoSchedulePage key={user.id} /> : null;
+  return user ? <RitmoSchedulePage key={user.id} owner={user.id} /> : null;
 }
