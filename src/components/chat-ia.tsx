@@ -1,4 +1,4 @@
-import { answerWorkspaceChat, workspaceChatScope, type WorkspaceTopic } from "@/lib/vigia/ai/workspace-chat";
+import { streamWorkspaceChat, workspaceChatScope, type WorkspaceTopic } from "@/lib/vigia/ai/workspace-chat";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
 import { useEffect, useRef, useState } from "react";
@@ -52,6 +52,7 @@ interface Message {
   text: string;
   localSchedule?: boolean;
   workspaceTopic?: WorkspaceTopic;
+  workspaceTurn?: string;
   privateOwner?: string;
 }
 
@@ -149,6 +150,7 @@ export function ChatIA() {
   const soonWithin = Math.max(...settings.days, 30);
   const hasDraft = Boolean(input.trim());
   const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceTopic);
+  const workspaceRead = useRef<AbortController | null>(null);
   let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
   if (activeVoice?.status === "playing") mascotMood = "speaking";
   if (loading) mascotMood = streaming ? "replying" : "thinking";
@@ -170,6 +172,7 @@ export function ChatIA() {
   }, [auto, completedTurn, messages, open, pendingAction, playVoice]);
 
   useEffect(() => {
+    workspaceRead.current?.abort();
     ritmoPending.current = null;
     ritmoSelection.current = null;
     setMessages((previous) => previous.some(isPrivate)
@@ -223,7 +226,10 @@ export function ChatIA() {
     setMessages((prev) => {
       const updated = [...prev];
       const last = updated[updated.length - 1];
-      if (last && last.role === "model" && (!expected || last === expected)) {
+      const matches = !expected || (expected.workspaceTurn
+        ? last?.workspaceTurn === expected.workspaceTurn
+        : last === expected);
+      if (last && last.role === "model" && matches) {
         updated[updated.length - 1] = { ...last, text: last.text + text };
       }
       return updated;
@@ -653,14 +659,33 @@ export function ChatIA() {
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
-    const placeholder: Message = { role: "model", text: "", ...privateContext };
+    const placeholder: Message = {
+      role: "model", text: "", ...privateContext,
+      ...(workspaceTopic && { workspaceTurn: crypto.randomUUID() }),
+    };
     setMessages([...nextMessages, placeholder]);
 
     try {
       if (workspaceTopic) {
-        const answer = user ? await answerWorkspaceChat(workspaceTopic, q) :
-          "Iniciá sesión en Vigía para consultar Workspace.";
-        appendToLastModel(answer, placeholder);
+        if (!user) {
+          appendToLastModel("Iniciá sesión en Vigía para consultar Workspace.", placeholder);
+          return;
+        }
+        const controller = new AbortController();
+        workspaceRead.current = controller;
+        try {
+          for await (const text of streamWorkspaceChat(workspaceTopic, q)) {
+            const chunks = text.match(/(?:\s*\S+){1,4}\s*/gu) ?? [text];
+            for (const chunk of chunks) {
+              if (controller.signal.aborted) return;
+              setStreaming(true);
+              appendToLastModel(chunk, placeholder);
+              if (chunks.length > 1) await new Promise((resolve) => setTimeout(resolve, 24));
+            }
+          }
+        } finally {
+          if (workspaceRead.current === controller) workspaceRead.current = null;
+        }
         return;
       }
       if (scheduleScope) {
