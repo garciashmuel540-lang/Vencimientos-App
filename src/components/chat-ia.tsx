@@ -1,3 +1,5 @@
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
+import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
 import { useEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -47,6 +49,8 @@ import { calcFSItem } from "@/lib/vigia/food-service-calc";
 interface Message {
   role: "user" | "model";
   text: string;
+  localSchedule?: boolean;
+  scheduleOwner?: string;
 }
 
 const STOP_WORDS = new Set([
@@ -115,6 +119,9 @@ export function ChatIA() {
   const open = useChatFocus((s) => s.autoOpen);
   const openChat = useChatFocus((s) => s.openChat);
   const [input, setInput] = useState("");
+  const { user } = useSupabaseAuth();
+  const ritmoSelection = useRef<{ owner: string; store: string; personId: string } | null>(null);
+  const ritmoPending = useRef<{ owner: string; scope: NonNullable<ReturnType<typeof ritmoChatScope>> } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -150,10 +157,18 @@ export function ChatIA() {
     if (observedTurn.current === completedTurn) return;
     observedTurn.current = completedTurn;
     if (!auto || !open || pendingAction || messages.at(-1)?.role !== "model") return;
+    if (messages.at(-1)?.localSchedule) return;
     const index = messages.length - 1;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
     if (answer) void playVoice(index, answer);
   }, [auto, completedTurn, messages, open, pendingAction, playVoice]);
+
+  useEffect(() => {
+    ritmoPending.current = null;
+    ritmoSelection.current = null;
+    setMessages((previous) => previous.some((m) => m.localSchedule)
+      ? previous.filter((m) => !m.localSchedule) : previous);
+  }, [open, user?.id]);
 
   // Los conteos se consultan cuando la pregunta los necesita.
   useEffect(() => {
@@ -619,14 +634,35 @@ export function ChatIA() {
     const q = question.trim();
     if (!q || loading) return;
     stopVoice();
-    const userMsg: Message = { role: "user", text: q };
+    const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
+    const replyName = pending ? ritmoNameAnswer(q) : null;
+    const scheduleScope = ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
+    ritmoPending.current = null;
+    const privateContext = scheduleScope ? { localSchedule: true, scheduleOwner: user?.id } : {};
+    const userMsg: Message = { role: "user", text: q, ...privateContext };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
-    setMessages([...nextMessages, { role: "model", text: "" }]);
+    setMessages([...nextMessages, { role: "model", text: "", ...privateContext }]);
 
     try {
+      if (scheduleScope) {
+        if (!user) {
+          appendToLastModel("Iniciá sesión en Vigía para consultar tu horario.");
+          return;
+        }
+        const context = readRitmoChat(user.id);
+        const store = context?.schedule?.store;
+        const selected = ritmoSelection.current;
+        const personId = !replyName && selected?.owner === user.id && selected.store === store
+          ? selected.personId : undefined;
+        const answer = answerRitmoChat(scheduleScope, context, replyName ?? user.name, personId);
+        if (answer.needsName) ritmoPending.current = { owner: user.id, scope: scheduleScope };
+        if (store && answer.personId) ritmoSelection.current = { owner: user.id, store, personId: answer.personId };
+        appendToLastModel(answer.text);
+        return;
+      }
       const direct = localIntent(q);
       if (direct?.reply) {
         appendToLastModel(direct.reply);
@@ -646,7 +682,7 @@ export function ChatIA() {
       const dayOfWeek = new Intl.DateTimeFormat("es-NI", { ...localTime, weekday: "long" }).format(now);
       const keywords = q.toLowerCase().match(/[\p{L}\p{N}]+/gu)
         ?.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)) ?? [];
-      const previousQuestion = [...messages].reverse().find((message) => message.role === "user")?.text ?? "";
+      const previousQuestion = [...messages].reverse().find((message) => message.role === "user" && !message.localSchedule)?.text ?? "";
       const previousWords = previousQuestion.toLowerCase().match(/[\p{L}\p{N}]+/gu)
         ?.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)) ?? [];
       const score = (...fields: (string | undefined)[]) =>
@@ -745,7 +781,7 @@ export function ChatIA() {
           context: {
             storeName: settings.storeName, today, nowISO: now.toISOString(), dayOfWeek, question: q,
             products: ranked(chatProducts, (p) => score(p.name, p.brand, p.barcode, p.category, p.location), 60),
-            history: messages.filter((m) => m.text).slice(-12),
+            history: messages.filter((m) => m.text && !m.localSchedule).slice(-12).map(({ role, text }) => ({ role, text })),
             catalogMatches,
             focusedProduct: focus ? {
               name: focus.name, quantity: focus.quantity, expiresAt: focus.expiresAt,
@@ -877,6 +913,7 @@ export function ChatIA() {
               </div>
             )}
             {messages.map((m, i) => {
+              if (m.localSchedule && m.scheduleOwner !== user?.id) return null;
               const isLast = i === messages.length - 1;
               if (isLast && m.role === "model" && !m.text) return null;
               const voice = activeVoice?.index === i ? activeVoice.status : null;
@@ -893,7 +930,7 @@ export function ChatIA() {
                   {m.role === "model" ? (
                     <>
                       <div data-som-answer={i}>
-                        <ReactMarkdown
+                        {m.localSchedule ? <p className="whitespace-pre-wrap">{m.text}</p> : <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
                         table: ({ children }) => (
@@ -905,9 +942,9 @@ export function ChatIA() {
                       }}
                     >
                       {m.text}
-                        </ReactMarkdown>
+                        </ReactMarkdown>}
                       </div>
-                      {(!loading || !isLast) && m.text && (
+                      {!m.localSchedule && (!loading || !isLast) && m.text && (
                         <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
                           onClick={(event) => {
                             if (voice === "playing" || voice === "preparing") { stopVoice(); return; }

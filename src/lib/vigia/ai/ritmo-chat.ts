@@ -1,0 +1,168 @@
+import type { RitmoSchedule } from "../ritmo";
+import { ritmoToday, ritmoWeekStart } from "../ritmo-schedule";
+
+type Scope = "week" | "today" | "tomorrow" | "next" | "last";
+type Context = {
+  status: "connect" | "choose-store" | "loading" | "ready";
+  schedule: RitmoSchedule | null;
+};
+type Reader = { owner: string; read: () => Context };
+
+// Only the authenticated Horario semanal screen registers a reader. It is
+// removed on navigation; there is no second login, cache or remote AI call.
+let active: Reader | undefined;
+export function registerRitmoChat(owner: string, read: Reader["read"]) {
+  const entry = { owner, read };
+  active = entry;
+  return () => {
+    if (active === entry) active = undefined;
+  };
+}
+
+export function readRitmoChat(owner: string) {
+  return active?.owner === owner ? active.read() : undefined;
+}
+
+function normalize(text: string) {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+export function ritmoChatScope(
+  question: string,
+  afterSchedule = false,
+): Scope | "unsupported" | null {
+  const text = normalize(question);
+  const asksSchedule =
+    /\b(horarios?|turnos?)\b/.test(text) ||
+    /\b(a que hora|cuando) (me toca|entro|salgo|trabajo|me toca entrar|me toca salir)\b/.test(
+      text,
+    ) ||
+    /\b(que dias?|cuales dias?) trabajo\b/.test(text);
+  const followUp =
+    afterSchedule &&
+    /^(?:y )?(?:hoy|manana|esta semana|la proxima semana|la semana pasada)$/.test(text);
+  if (!asksSchedule && !followUp) return null;
+  if (
+    /\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|ayer|anteayer|mes|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/.test(
+      text,
+    ) ||
+    /\d/.test(question)
+  )
+    return "unsupported";
+  if (/\bmanana\b/.test(text)) return "tomorrow";
+  if (/\bhoy\b/.test(text)) return "today";
+  if (/\b(semana pasada|anterior semana|semana anterior)\b/.test(text)) return "last";
+  if (/\b(proxima semana|semana proxima|siguiente semana|semana que viene)\b/.test(text))
+    return "next";
+  return "week";
+}
+
+export function ritmoNameAnswer(text: string) {
+  const name = text.trim().replace(/[.!]$/, "");
+  return /^(?:[\p{L}][\p{L}\p{M}'’-]*\s+){1,6}[\p{L}][\p{L}\p{M}'’-]*$/u.test(name) &&
+    !/\b(?:busca|buscame|compara|dame|dime|decime|mostrame|muestra|cual|quiero|gracias|precio|inventario|vence)\b/.test(
+      normalize(name),
+    )
+    ? name
+    : null;
+}
+
+const dayFormat = new Intl.DateTimeFormat("es-NI", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+});
+const dayLabel = (date: string) => dayFormat.format(new Date(date + "T00:00:00Z"));
+function move(date: string, days: number) {
+  const result = new Date(date + "T00:00:00Z");
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().slice(0, 10);
+}
+
+export function answerRitmoChat(
+  scope: Scope | "unsupported",
+  context: Context | undefined,
+  name?: string | null,
+  personId?: string,
+  now = new Date(),
+): { text: string; needsName?: boolean; personId?: string } {
+  if (scope === "unsupported") {
+    return {
+      text: "En Sôm puedo mostrar tus turnos de hoy, mañana, esta semana, la próxima o la anterior. Para otra fecha, abrí Horario semanal y elegí el día.",
+    };
+  }
+  if (!context)
+    return {
+      text: "Abrí Horario semanal en Vigía y preguntame desde esa pantalla; ahí puedo consultar el horario de RITMO sin volver a pedirte la contraseña.",
+    };
+  if (context.status === "connect")
+    return {
+      text: "Primero conectá tu cuenta de RITMO en Horario semanal. Cuando se cargue el horario, volvé a preguntarme.",
+    };
+  if (context.status === "choose-store")
+    return { text: "Elegí tu tienda en Horario semanal para consultar tus turnos." };
+  const schedule = context.schedule;
+  if (context.status === "loading" || !schedule)
+    return {
+      text: "No tengo un horario cargado. Esperá que aparezca en Horario semanal o tocá Actualizar y volvé a preguntarme.",
+    };
+
+  const today = ritmoToday(now);
+  const single = scope === "today" ? today : scope === "tomorrow" ? move(today, 1) : undefined;
+  const weekStart = ritmoWeekStart(
+    single ?? move(today, scope === "next" ? 7 : scope === "last" ? -7 : 0),
+  );
+  const week = schedule.weeks.find((item) => item.start === weekStart);
+  if (!week)
+    return {
+      text: `RITMO no muestra un horario publicado para la semana que empieza el ${dayLabel(weekStart)}. No puedo confirmar tus turnos.`,
+    };
+
+  const candidate = normalize(name ?? "");
+  const tokens = candidate.split(" ").filter(Boolean);
+  const exact =
+    tokens.length < 2 ? [] : schedule.staff.filter((p) => normalize(p.name) === candidate);
+  const matches = personId
+    ? schedule.staff.filter((person) => person.id === personId)
+    : exact.length || tokens.length < 2
+      ? exact
+      : schedule.staff.filter((person) => {
+          const words = new Set(normalize(person.name).split(" "));
+          return tokens.every((word) => words.has(word));
+        });
+  if (matches.length !== 1)
+    return {
+      needsName: true,
+      text:
+        matches.length > 1
+          ? "Hay más de una persona con ese nombre. Escribí tu nombre completo tal como aparece en RITMO."
+          : "Para darte tu horario sin confundirte con otra persona, escribí tu nombre completo tal como aparece en RITMO.",
+    };
+
+  const person = matches[0];
+  const days = single ? week.days.filter((day) => day.date === single) : week.days;
+  const lines = days.map((day) => {
+    const entry = day.people.find((item) => item.id === person.id);
+    const detail = !entry
+      ? "Sin registro"
+      : !entry.shifts.length
+        ? "Sin turno programado"
+        : entry.shifts
+            .map(
+              (shift) =>
+                `${shift.area.trim().replace(/[\r\n]+/g, " ") || "Turno"}: ${shift.start && shift.end ? `${shift.start} a ${shift.end}${shift.overnight ? " del día siguiente" : ""}` : "hora sin confirmar"}`,
+            )
+            .join(" · ");
+    return `${dayLabel(day.date)}: ${detail}`;
+  });
+  return {
+    text: `Horario de ${person.name} en ${schedule.storeName} (RITMO)\n\n${lines.join("\n")}`,
+    personId: person.id,
+  };
+}
