@@ -6,6 +6,7 @@ export const RITMO_PANEL = "https://juliocesargutierrezolivas-cloud.github.io/RI
 // Public web client identifier from RITMO's published js/firebase-config.js.
 const apiKey = "AIzaSyB90skP4IQZ7881nMQsO9xc8GeedxlMjQU";
 const signInUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}`;
+const refreshUrl = `https://securetoken.googleapis.com/v1/token?key=${apiKey}`;
 const documents =
   "https://firestore.googleapis.com/v1/projects/ritmo-ampm/databases/(default)/documents";
 const passwordLifetime = 60 * 24 * 60 * 60 * 1000;
@@ -29,12 +30,34 @@ const work = z.object({
 
 const authResponse = z.object({
   idToken: z.string().min(1),
+  refreshToken: z.string().min(1),
   expiresIn: z.coerce.number().positive().finite(),
 });
 
+const renewalResponse = z.object({
+  id_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+  expires_in: z.coerce.number().positive().finite(),
+});
+
+const expiredSessionCodes = new Set([
+  "INVALID_REFRESH_TOKEN",
+  "TOKEN_EXPIRED",
+  "USER_DISABLED",
+  "USER_NOT_FOUND",
+  "INVALID_GRANT",
+]);
+
 export class RitmoAccessError extends Error {}
 
-export interface RitmoSession {
+export class RitmoSessionExpiredError extends RitmoAccessError {}
+
+export interface RitmoConnection {
+  email: string;
+  refreshToken: string;
+}
+
+export interface RitmoSession extends RitmoConnection {
   token: string;
   expiresAt: number;
   stores: string[];
@@ -78,7 +101,7 @@ async function getDocument(
   );
   if (response.status === 404) return null;
   if (response.status === 401)
-    throw new RitmoAccessError("La sesión de RITMO venció. Volvé a conectarte.");
+    throw new RitmoSessionExpiredError("La sesión de RITMO venció. Volvé a conectarte.");
   if (response.status === 403)
     throw new RitmoAccessError("Esta cuenta no tiene permiso para consultar el horario en RITMO.");
   if (!response.ok) throw new Error("RITMO no pudo entregar el horario. Volvé a intentar.");
@@ -117,12 +140,55 @@ export async function connectRitmo(
 
   const auth = authResponse.safeParse(await response.json());
   if (!auth.success) throw new Error("RITMO no devolvió una sesión válida.");
-  const { idToken, expiresIn } = auth.data;
+  return readSession(account, auth.data, signal);
+}
+
+export async function renewRitmo(
+  connection: RitmoConnection,
+  signal: AbortSignal,
+): Promise<RitmoSession> {
+  const response = await request(
+    refreshUrl,
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: connection.refreshToken,
+      }),
+    },
+    signal,
+  );
+  if (!response.ok) {
+    const result = await response.json().catch(() => null);
+    if (response.status === 401 || expiredSessionCodes.has(result?.error?.message)) {
+      throw new RitmoAccessError("RITMO cerró la sesión guardada. Volvé a conectarte.");
+    }
+    throw new Error("No se pudo renovar la conexión con RITMO. Volvé a intentar.");
+  }
+
+  const auth = renewalResponse.safeParse(await response.json());
+  if (!auth.success) throw new Error("RITMO no pudo renovar la sesión. Volvé a intentar.");
+  return readSession(
+    connection.email,
+    {
+      idToken: auth.data.id_token,
+      refreshToken: auth.data.refresh_token,
+      expiresIn: auth.data.expires_in,
+    },
+    signal,
+  );
+}
+
+async function readSession(
+  email: string,
+  { idToken, refreshToken, expiresIn }: z.infer<typeof authResponse>,
+  signal: AbortSignal,
+): Promise<RitmoSession> {
   const now = Date.now();
   const assigned = profile.safeParse(
     await getDocument(
       "usuarios",
-      account,
+      email,
       ["activo", "tiendas", "claveCambiada", "primerLogin"],
       idToken,
       signal,
@@ -150,6 +216,8 @@ export async function connectRitmo(
   if (!stores.length)
     throw new RitmoAccessError("Esta cuenta no tiene una tienda asignada en RITMO.");
   return {
+    email,
+    refreshToken,
     token: idToken,
     expiresAt: Math.min(
       now + expiresIn * 1000,
@@ -165,7 +233,7 @@ export async function loadRitmoSchedule(
   signal: AbortSignal,
 ): Promise<RitmoSchedule> {
   if (session.expiresAt <= Date.now()) {
-    throw new RitmoAccessError("La sesión de RITMO venció. Volvé a conectarte.");
+    throw new RitmoSessionExpiredError("La sesión de RITMO venció. Volvé a conectarte.");
   }
   if (!session.stores.includes(store)) {
     throw new RitmoAccessError("La tienda seleccionada no está asignada a esta cuenta.");
