@@ -88,7 +88,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
   const scannedProduct = useRef<HTMLElement | null>(null);
   const focusScannedProduct = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
   const [saveError, setSaveError] = useState(false);
 
   async function loadDocument(id: string) {
@@ -234,11 +234,11 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     sessionStorage.removeItem(resumeKey);
   }
   async function removeRecount() {
-    const target = current.current;
+    const target = confirmDelete;
     if (!target || lock.current) return;
     lock.current = true;
     setBusy("Borrando recuento…");
-    setConfirmDelete(false);
+    setConfirmDelete(null);
     try {
       await writeQueue.current;
       pending.current = null;
@@ -246,7 +246,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       await getDb().recounts.delete(target.id);
       versions.current.delete(target.id);
       setHistory((old) => old.filter((row) => row.id !== target.id));
-      closeRecount();
+      if (current.current?.id === target.id) closeRecount();
       void playInterfaceSound("removed");
       toast.success("Recuento borrado.");
     } catch {
@@ -479,6 +479,9 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
         ? i.id === selectedId
         : `${i.name} ${i.code}`.toLowerCase().includes(search.toLowerCase()),
     ) ?? [];
+  const suggestedCount = doc?.items.filter(
+    (item) => !item.physical.trim() && quantity(item.suggestedPhysical ?? "") !== null,
+  ).length ?? 0;
   const canConfirm = Boolean(doc?.items.length) && doc!.items.every((i) => i.name.trim());
   return (
     <main className="pb-28">
@@ -489,6 +492,22 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
         onMenuClick={() => openMenu(true)}
       />
       <div className="mx-auto max-w-3xl space-y-4 px-4">
+            <Dialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }}>
+              <DialogContent>
+                <DialogTitle>¿Borrar todo el recuento?</DialogTitle>
+                <DialogDescription>
+                  Se eliminarán los ítems, los conteos y las fotos de «{confirmDelete?.title}».
+                </DialogDescription>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="outline" data-ui-sound="close" onClick={() => setConfirmDelete(null)}>
+                    Cancelar
+                  </Button>
+                  <Button variant="destructive" data-own-feedback onClick={() => void removeRecount()}>
+                    Borrar recuento
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
         {!doc ? (
           <>
             <Button
@@ -520,18 +539,31 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
               </div>
             ) : (
               history.map((d) => (
-                <button
-                  key={d.id}
-                  className="w-full neu-panel rounded-xl p-4 text-left"
-                  disabled={!!busy}
-                  onClick={() => void openRecount(d.id)}
-                >
-                  <span className="block font-semibold">{d.title}</span>
-                  <span className="text-sm text-muted-foreground">
-                    {d.date} · {d.measuredCount}/{d.itemCount} contados ·{" "}
-                    {d.reviewed ? "En conteo" : "Por revisar"}
-                  </span>
-                </button>
+                <div key={d.id} className="neu-panel flex items-center gap-1 rounded-xl pr-2">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 rounded-xl p-4 text-left"
+                    disabled={!!busy}
+                    onClick={() => void openRecount(d.id)}
+                  >
+                    <span className="block font-semibold">{d.title}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {d.date} · {d.measuredCount}/{d.itemCount} contados ·{" "}
+                      {d.reviewed ? "En conteo" : "Por revisar"}
+                    </span>
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0 text-destructive"
+                    disabled={!!busy}
+                    aria-label={`Borrar ${d.title} del ${d.date}`}
+                    onClick={() => setConfirmDelete(d)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
               ))
             )}
           </>
@@ -552,28 +584,12 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 variant="ghost"
                 className="text-destructive"
                 disabled={!!busy}
-                data-ui-sound="open" onClick={() => setConfirmDelete(true)}
+                data-ui-sound="open" onClick={() => setConfirmDelete(doc)}
               >
                 <Trash2 className="mr-2 size-4" />
                 Borrar recuento
               </Button>
             </div>
-            <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-              <DialogContent>
-                <DialogTitle>¿Borrar todo el recuento?</DialogTitle>
-                <DialogDescription>
-                  Se eliminarán los ítems, los conteos y las fotos de «{doc.title}».
-                </DialogDescription>
-                <div className="flex flex-wrap justify-end gap-2">
-                  <Button variant="outline" data-ui-sound="close" onClick={() => setConfirmDelete(false)}>
-                    Cancelar
-                  </Button>
-                  <Button variant="destructive" data-own-feedback onClick={() => void removeRecount()}>
-                    Borrar recuento
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
             {doc.reviewed && doc.items.length > 0 && (
               <button
                 type="button"
@@ -753,6 +769,27 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                   Las existencias del sistema vienen de tu hoja. Ingresá solo lo que contaste; cero
                   también es un conteo.
                 </p>
+              )}
+              {suggestedCount > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!!busy}
+                  onClick={() => {
+                    const latest = current.current;
+                    if (!latest) return;
+                    persist({
+                      ...latest,
+                      items: latest.items.map((item) =>
+                        !item.physical.trim() && quantity(item.suggestedPhysical ?? "") !== null
+                          ? { ...item, physical: item.suggestedPhysical! }
+                          : item,
+                      ),
+                    });
+                  }}
+                >
+                  {suggestedCount === 1 ? "Usar conteo leído" : `Usar ${suggestedCount} conteos leídos`}
+                </Button>
               )}
               {visible.map((item) => {
                 const result = compareRecount(item);

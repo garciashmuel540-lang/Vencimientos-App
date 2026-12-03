@@ -20,6 +20,7 @@ interface ScannerProps {
   paused?: boolean;
   recount?: boolean;
   showSamples?: boolean;
+  compact?: boolean;
   continuous?: boolean;
   onContinuousChange?: (enabled: boolean) => void;
 }
@@ -29,6 +30,7 @@ export function Scanner({
   paused,
   recount = false,
   showSamples = true,
+  compact = false,
   continuous,
   onContinuousChange,
 }: ScannerProps) {
@@ -51,8 +53,8 @@ export function Scanner({
     void playInterfaceSound("scan");
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     scanFrame.current?.animate(
-      [{ opacity: 1, transform: "scale(.97)" }, { opacity: 0, transform: "scale(1)" }],
-      { duration: 230, easing: "ease-out" },
+      [{ opacity: 0.9, transform: "scale(.96)" }, { opacity: 0, transform: "scale(1.02)" }],
+      { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" },
     );
   }
 
@@ -97,7 +99,13 @@ export function Scanner({
         }) as unknown as Html5QrcodeLike;
         await scanner.start(
           { facingMode: facing } as never,
-          { fps: 8, qrbox: { width: 280, height: 140 } } as never,
+          {
+            fps: 8,
+            qrbox: (width: number, height: number) => ({
+              width: Math.min(280, Math.floor(width * 0.8)),
+              height: Math.min(compact ? 96 : 140, Math.floor(height * 0.7)),
+            }),
+          } as never,
           ((decoded: string) => {
             const code = decoded.replace(/\s/g, "");
             if (!active || singleRead || !code) return;
@@ -123,7 +131,7 @@ export function Scanner({
         setCameraError(
           /permission|notallowed|denied/i.test(message)
             ? "Necesitamos permiso de cámara. También puedes escribir el código a mano."
-            : "La cámara no está disponible aquí. Escribe el código o usa un ejemplo.",
+            : "La cámara no está disponible aquí. También podés escribir el código.",
         );
       }
     });
@@ -131,7 +139,7 @@ export function Scanner({
       active = false;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
-  }, [facing, paused]);
+  }, [compact, facing, paused]);
 
   function submitManual(code: string) {
     const clean =
@@ -146,14 +154,22 @@ export function Scanner({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cn("flex flex-col", compact ? "gap-2" : "gap-4")}>
       <div className="relative overflow-hidden rounded-xl bg-foreground">
         <div
           id={hostId}
-          className="aspect-[4/3] w-full overflow-hidden [&_video]:h-full [&_video]:w-full [&_video]:object-cover"
+          className={cn(
+            "w-full overflow-hidden [&_video]:h-full [&_video]:w-full [&_video]:object-cover",
+            compact ? "h-36 sm:h-44" : "aspect-[4/3]",
+          )}
         />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="relative h-28 w-[80%] max-w-72">
+          <div className={cn("relative w-4/5 max-w-[280px]", compact ? "h-24" : "h-28")}>
+            {compact && running && (
+              <span aria-hidden="true" className="absolute inset-x-3 inset-y-2 overflow-hidden">
+                <span className="vigia-price-scan-line absolute inset-x-0 top-0 h-px bg-primary-foreground shadow-[0_0_12px_currentColor] motion-reduce:hidden" />
+              </span>
+            )}
             <div ref={scanFrame} aria-hidden="true" className="absolute inset-0 rounded-lg border-2 border-primary bg-primary/10 opacity-0" />
             <span className="absolute left-0 top-0 size-6 rounded-tl-md border-l-2 border-t-2 border-primary-foreground" />
             <span className="absolute right-0 top-0 size-6 rounded-tr-md border-r-2 border-t-2 border-primary-foreground" />

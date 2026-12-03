@@ -9,7 +9,6 @@ import {
 import {
   mergeDocumentRows,
   quantity,
-  readDocumentRows,
   readDocumentTable,
   type OCRWord,
   type RecountCell,
@@ -374,10 +373,13 @@ export async function readRecountPhotos(
             );
             if (grid?.length) local.items = mergeDocumentRows(grid, local.items);
           }
-          if (!local.items.length || local.items.every((item) => !item.system)) {
+          if (needsDetail(local.items)) {
             signal?.throwIfAborted();
+            onProgress("Revisando columnas y cantidades pendientes…");
             const alternate = await readPageWords(worker, canvas, PSM.SINGLE_BLOCK);
-            local.items = mergeDocumentRows(local.items, readDocumentRows(alternate.words));
+            const table = readDocumentTable(alternate.words);
+            await readPrintedCells(worker, canvas, table.cells, signal);
+            local.items = mergeDocumentRows(local.items, table.items);
             if (!local.text.trim()) local.text = alternate.text;
           }
         }
