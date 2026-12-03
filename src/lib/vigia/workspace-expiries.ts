@@ -1,7 +1,11 @@
 import { format, getISOWeek, getISOWeekYear } from "date-fns";
 import { parseDate } from "./dates";
 import type { Product } from "./types";
-import { requestWorkspaceTable, workspacePriceBarcode } from "./workspace-prices";
+import {
+  authenticateWorkspace,
+  requestWorkspaceTable,
+  workspacePriceBarcode,
+} from "./workspace-prices";
 import { workspacePriceSession } from "./workspace-session";
 
 export type WorkspaceAgent = { id: string; nombre: string; turno: string | null };
@@ -17,10 +21,31 @@ type UploadRow = ExpiryRecord & {
   agente_id: string;
   semana: string;
   cantidad: number;
-  agregado_por_gerente: true;
+  agregado_por_gerente?: true;
 };
 
-const storeCode = "AMPM74";
+const adminStoreCode = "AMPM74";
+
+export type WorkspaceExpiryAgentSession = {
+  token: string;
+  storeCode: string;
+};
+
+export async function connectExpiryAgent(username: string, password: string) {
+  const login = await authenticateWorkspace(username, password);
+  if (login.role !== "turno_pm") {
+    throw new Error("Usá la cuenta de turno PM que abre el Semáforo de Agentes.");
+  }
+  // The Workspace agent view derives the store from the authenticated account.
+  const storeCode = login.username
+    .trim()
+    .toUpperCase()
+    .replace(/^PM(?=\d)/, "AMPM");
+  if (!/^AMPM\d+$/.test(storeCode)) {
+    throw new Error("Workspace no identificó la tienda de esta cuenta de agente.");
+  }
+  return { token: login.token, storeCode };
+}
 
 function session() {
   const token = workspacePriceSession();
@@ -28,7 +53,9 @@ function session() {
   return token;
 }
 
-async function getDestination(token: string) {
+async function getDestination(token: string, agentSession?: WorkspaceExpiryAgentSession) {
+  const storeCode = agentSession?.storeCode ?? adminStoreCode;
+  const mode = agentSession ? "agent" : "administrator";
   const stores = await requestWorkspaceTable<Store[]>(
     "tiendas",
     new URLSearchParams({
@@ -36,8 +63,10 @@ async function getDestination(token: string) {
       codigo: `ilike.${storeCode}`,
     }),
     token,
+    undefined,
+    mode,
   );
-  if (stores.length !== 1) throw new Error("No pudimos localizar la tienda AMPM74.");
+  if (stores.length !== 1) throw new Error(`No pudimos localizar la tienda ${storeCode}.`);
   const store = stores[0];
   const agents = await requestWorkspaceTable<WorkspaceAgent[]>(
     "semaforo_agentes",
@@ -48,12 +77,14 @@ async function getDestination(token: string) {
       order: "nombre.asc",
     }),
     token,
+    undefined,
+    mode,
   );
-  return { store, agents };
+  return { store, agents, storeCode };
 }
 
-export function listExpiryDestination() {
-  return getDestination(session());
+export function listExpiryDestination(agentSession?: WorkspaceExpiryAgentSession) {
+  return getDestination(agentSession?.token ?? session(), agentSession);
 }
 
 function lookupCodes(code: string) {
@@ -64,7 +95,7 @@ function lookupCodes(code: string) {
   );
 }
 
-async function resolveCatalog(codes: string[], token: string) {
+async function resolveCatalog(codes: string[], token: string, mode: "agent" | "administrator") {
   const variants = [...new Set(codes.flatMap(lookupCodes))];
   const resolved = new Map<string, CatalogRow>();
   for (let i = 0; i < variants.length; i += 80) {
@@ -73,8 +104,11 @@ async function resolveCatalog(codes: string[], token: string) {
       new URLSearchParams({
         select: "id,codigo",
         codigo: `in.(${variants.slice(i, i + 80).join(",")})`,
+        ...(mode === "agent" && { activo: "eq.true" }),
       }),
       token,
+      undefined,
+      mode,
     );
     for (const product of products) resolved.set(product.codigo, product);
   }
@@ -88,10 +122,16 @@ async function resolveCatalog(codes: string[], token: string) {
 
 const recordKey = (row: ExpiryRecord) => `${row.producto_id}:${row.fecha_vencimiento}:${row.tipo}`;
 
-async function submit(products: Product[], agentId: string, token: string) {
-  const { store, agents } = await getDestination(token);
+async function submit(
+  products: Product[],
+  agentId: string,
+  token: string,
+  agentSession?: WorkspaceExpiryAgentSession,
+) {
+  const mode = agentSession ? "agent" : "administrator";
+  const { store, agents, storeCode } = await getDestination(token, agentSession);
   if (!agents.some((agent) => agent.id === agentId))
-    throw new Error("Elegí un agente activo de AMPM74.");
+    throw new Error(`Elegí un agente activo de ${storeCode}.`);
 
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Managua" });
   const localDate = parseDate(today)!;
@@ -122,6 +162,7 @@ async function submit(products: Product[], agentId: string, token: string) {
   const resolve = await resolveCatalog(
     valid.map(({ code }) => code),
     token,
+    mode,
   );
   const grouped = new Map<string, { row: UploadRow; name: string; count: number }>();
   for (const { product, code, expiry } of valid) {
@@ -138,7 +179,7 @@ async function submit(products: Product[], agentId: string, token: string) {
       agente_id: agentId,
       semana: week,
       cantidad: product.quantity,
-      agregado_por_gerente: true,
+      ...(!agentSession && { agregado_por_gerente: true as const }),
     };
     const key = recordKey(row);
     const group = grouped.get(key);
@@ -155,17 +196,20 @@ async function submit(products: Product[], agentId: string, token: string) {
       new URLSearchParams({
         select: "producto_id,fecha_vencimiento,tipo,cantidad",
         tienda_id: `eq.${store.id}`,
-        agente_id: `eq.${agentId}`,
+        ...(mode === "administrator" && { agente_id: `eq.${agentId}` }),
         semana: `eq.${week}`,
         order: "id.asc",
         offset: String(offset),
         limit: "500",
       }),
       token,
+      undefined,
+      mode,
     );
     for (const row of page) {
-      const key = recordKey(row);
-      existing.set(key, (existing.get(key) ?? 0) + Number(row.cantidad));
+      const key = mode === "agent" ? `${recordKey(row)}:${row.cantidad}` : recordKey(row);
+      const amount = Number(row.cantidad);
+      existing.set(key, mode === "agent" ? amount : (existing.get(key) ?? 0) + amount);
     }
     if (page.length < 500) break;
   }
@@ -173,7 +217,7 @@ async function submit(products: Product[], agentId: string, token: string) {
   let alreadySent = 0;
   const rows: UploadRow[] = [];
   for (const [key, { row, name, count }] of grouped) {
-    const prior = existing.get(key);
+    const prior = existing.get(mode === "agent" ? `${key}:${row.cantidad}` : key);
     if (prior !== undefined) {
       alreadySent += count;
       if (prior !== row.cantidad)
@@ -191,6 +235,7 @@ async function submit(products: Product[], agentId: string, token: string) {
         new URLSearchParams(),
         token,
         rows,
+        mode,
       );
     } catch (error) {
       if (error instanceof Error && ["TimeoutError", "TypeError"].includes(error.name)) {
@@ -204,8 +249,12 @@ async function submit(products: Product[], agentId: string, token: string) {
   return { sent: rows.length, existing: alreadySent, issues };
 }
 
-export function uploadWorkspaceExpiries(products: Product[], agentId: string) {
-  const token = session();
-  const run = () => submit(products, agentId, token);
+export function uploadWorkspaceExpiries(
+  products: Product[],
+  agentId: string,
+  agentSession?: WorkspaceExpiryAgentSession,
+) {
+  const token = agentSession?.token ?? session();
+  const run = () => submit(products, agentId, token, agentSession);
   return navigator.locks ? navigator.locks.request("vigia-workspace-expiries", run) : run();
 }
