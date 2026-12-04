@@ -17,7 +17,7 @@ const hook = registerHooks({
     return next(specifier, context);
   },
 });
-const { streamWorkspaceChat, workspaceChatScope } =
+const { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope } =
   await import("../../src/lib/vigia/ai/workspace-chat.ts");
 hook.deregister();
 
@@ -41,26 +41,57 @@ const fixtures = {
   ],
   pizarra: [{ texto: "Aviso de ejemplo", created_at: "2026-12-04T13:00:00Z" }],
   pagina_datos_ver: { ofertas: [], qd: [] },
+  semaforo_agentes: [{ id: "agent", nombre: "Agente de prueba", turno: "AM" }],
+  semaforo_registros_gondola: [{ agente_id: "agent", actividad: "limpieza" }],
+  "arranque-api": {
+    filas: [
+      { tienda: "AMPM99", tarea: "semaforo", data: { inicio: { n: 0, h: "08:00" } } },
+      { tienda: "AMPM74", tarea: "rop", data: { completo: true } },
+      {
+        tienda: "AMPM74",
+        tarea: "semaforo",
+        data: {
+          inicio: { n: 5, h: "08:00" },
+          ultimo: { n: 9, h: "18:00" },
+          cierre: { n: 3, h: "17:00" },
+          corregidos: 3,
+          nuevos: 1,
+          items: [
+            ["001", "Café de prueba", -3],
+            ["002", "Pan de prueba", -1],
+          ],
+        },
+      },
+    ],
+  },
 };
 
-function mockWorkspace(t) {
+function mockWorkspace(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T15:00:00Z") });
   const calls = [];
   const storage = { getItem: () => "session-test" };
   globalThis.window = { sessionStorage: storage };
   t.after(() => delete globalThis.window);
-  t.mock.method(globalThis, "fetch", async (input) => {
+  t.mock.method(globalThis, "fetch", async (input, init) => {
     const table = new URL(input).pathname.split("/").at(-1);
     calls.push(table);
-    return Response.json(fixtures[table] ?? []);
+    if (table === "arranque-api") {
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["x-sesion"], "session-test");
+      const payload = JSON.parse(init.body);
+      assert.deepEqual(payload.tiendas, ["AMPM74"]);
+      assert.equal(payload.action, "chk_dia");
+      calls.day = payload.dia;
+    }
+    return Response.json(overrides[table] ?? fixtures[table] ?? []);
   });
   return calls;
 }
 
-async function answer(question, previous) {
+async function answer(question, previous, day) {
   const scope = workspaceChatScope(question, previous);
   assert.ok(scope);
-  return (await Array.fromAsync(streamWorkspaceChat(scope, question))).join("");
+  return (await Array.fromAsync(streamWorkspaceChat(scope, question, day))).join("");
 }
 
 test("reconoce los temas en el orden pedido y deja pasar las preguntas de Vigía", () => {
@@ -115,6 +146,80 @@ test("las preguntas de varios temas mantienen su orden y el resumen general solo
     /- \*\*Inventario\*\* · \*\*1 de 1\*\* categorías pendientes de hoy\. \*\*3\*\* categorías atrasadas\./,
   );
   assert.deepEqual(overview.match(/^### .+$/gm), ["### Resumen de Workspace"]);
-  assert.equal(overview.match(/^- /gm).length, 7);
-  assert.doesNotMatch(overview, /Jugo de naranja|Alimentos|Aviso de ejemplo/);
+  assert.equal(overview.match(/^- /gm).length, 8);
+  assert.match(overview, /Semáforo negro del Checklist\*\* · \*\*3 productos en negro/);
+  assert.doesNotMatch(overview, /Jugo de naranja|Alimentos|Aviso de ejemplo|Café de prueba/);
+});
+
+test("la pregunta de la captura lee el Semáforo negro de RMH y usa el corte del Checklist", async (t) => {
+  const calls = mockWorkspace(t);
+  assert.deepEqual(workspaceChatScope("¿Cómo va el check-list?"), ["checklist"]);
+  assert.deepEqual(
+    workspaceChatScope("Semáforo de agentes en cero y Semáforo negro de Workspace"),
+    ["semaforo", "semaforo-negro"],
+  );
+  const output = await answer("En semáforo negro en el check list como estamos ?");
+  assert.match(
+    output,
+    /^### Semáforo negro del Checklist\n\n\*\*3 productos en negro\*\* en RMH · cierre de las 17:00 del 2026-12-04/,
+  );
+  assert.match(output, /Inicio: 5 · Corregidos: 3 · Nuevos: 1/);
+  assert.match(output, /Checklist al cierre:\*\* meta cumplida/);
+  assert.doesNotMatch(output, /agentes|Café de prueba|9 productos/);
+  assert.deepEqual([...calls], ["tiendas", "arranque-api"]);
+  assert.equal(calls.day, "2026-12-04");
+
+  const both = await answer("¿Cómo van el Semáforo de agentes y el Semáforo negro?");
+  assert.match(both, /### Semáforo de agentes\n\n\*\*20% de cumplimiento\*\*/);
+  assert.match(both, /### Semáforo negro del Checklist\n\n\*\*3 productos en negro\*\*/);
+});
+
+test("los seguimientos conservan el día y muestran únicamente el detalle respaldado por Workspace", async (t) => {
+  const calls = mockWorkspace(t);
+  const previous = workspaceChatScope("Semáforo negro de ayer");
+  const earlier = workspaceBlackDay("Semáforo negro de ayer");
+  assert.deepEqual(earlier, { date: "2026-12-03" });
+  const output = await answer(
+    "¿Y cuáles son?",
+    previous,
+    workspaceBlackDay("¿Y cuáles son?", earlier.date),
+  );
+  assert.match(
+    output,
+    /Productos que siguen en negro\n\n- \*\*Café de prueba\*\* · Disponible: -3/,
+  );
+  assert.match(output, /Se muestran 2 de 3 productos en negro/);
+  assert.equal(calls.day, "2026-12-03");
+  const corrections = await answer("¿Cuántos se corrigieron?", previous, earlier);
+  assert.match(corrections, /\*\*Corregidos: 3\.\*\*/);
+  assert.doesNotMatch(corrections, /Café de prueba/);
+});
+
+test("distingue una lectura faltante de una medición en cero", async (t) => {
+  mockWorkspace(t, { "arranque-api": { filas: [] } });
+  const output = await answer("¿Cuántos productos están en negro?");
+  assert.match(output, /no muestra una medición de RMH/);
+  assert.doesNotMatch(output, /0 productos|meta cumplida/);
+});
+
+test("una medición en cero antes del cierre informa el dato provisional", async (t) => {
+  mockWorkspace(t, {
+    "arranque-api": {
+      filas: [
+        {
+          tienda: "AMPM74",
+          tarea: "semaforo",
+          data: {
+            inicio: { n: 0, h: "08:00" },
+            ultimo: { n: 0, h: "12:00" },
+            corregidos: 0,
+            nuevos: 0,
+          },
+        },
+      ],
+    },
+  });
+  const output = await answer("¿Cómo va el Semáforo negro?");
+  assert.match(output, /0 productos en negro.*última lectura a las 12:00/);
+  assert.match(output, /Falta la confirmación del cierre/);
 });

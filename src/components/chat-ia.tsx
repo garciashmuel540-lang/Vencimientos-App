@@ -1,4 +1,4 @@
-import { streamWorkspaceChat, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
+import { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -52,6 +52,7 @@ interface Message {
   text: string;
   localSchedule?: boolean;
   workspaceScope?: WorkspaceScope;
+  workspaceBlackDate?: string;
   workspaceTurn?: string;
   privateOwner?: string;
 }
@@ -659,11 +660,19 @@ export function ChatIA() {
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
-    const workspaceScope = workspaceChatScope(q, messages.at(-1)?.workspaceScope);
+    const previous = messages.at(-1);
+    const workspaceScope = workspaceChatScope(q, previous?.workspaceScope);
+    const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
+      ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
+      : undefined;
     const scheduleScope = workspaceScope ? null :
       ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
     ritmoPending.current = null;
-    const privateContext = workspaceScope ? { workspaceScope, privateOwner: user?.id } :
+    const privateContext = workspaceScope ? {
+      workspaceScope,
+      workspaceBlackDate: blackDay && "date" in blackDay ? blackDay.date : undefined,
+      privateOwner: user?.id,
+    } :
       scheduleScope ? { localSchedule: true, privateOwner: user?.id } : {};
     const userMsg: Message = { role: "user", text: q, ...privateContext };
     const nextMessages = [...messages, userMsg];
@@ -685,7 +694,7 @@ export function ChatIA() {
         const controller = new AbortController();
         workspaceRead.current = controller;
         try {
-          for await (const text of streamWorkspaceChat(workspaceScope, q)) {
+          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay)) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);

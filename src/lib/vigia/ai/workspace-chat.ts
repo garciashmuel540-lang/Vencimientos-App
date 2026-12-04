@@ -1,6 +1,8 @@
 import { addDays, format, getISOWeek, getISOWeekYear, startOfISOWeek } from "date-fns";
+import { z } from "zod";
 import { parseDate } from "../dates";
 import {
+  readWorkspaceChecklistDay,
   readWorkspaceComplaintCounts,
   readWorkspacePriceHistory,
   readWorkspacePromotionsPage,
@@ -17,12 +19,20 @@ type WorkspaceTopic =
   | "checklist"
   | "inventario"
   | "semaforo"
+  | "semaforo-negro"
   | "food-service"
   | "quejas"
   | "comprobantes"
   | "planimetria";
 
 export type WorkspaceScope = "overview" | "clarify" | WorkspaceTopic[];
+type BlackChecklistDay = { date: string } | { message: string };
+
+const checklist = /\bcheck[\s-]*list\b/;
+const blackChecklist =
+  /\b(?:semaforos?[\s-]+negros?|(?:productos?|articulos?|inventario|existencias?)\s+(?:(?:que\s+)?(?:estan|siguen)\s+)?en negro|inventario negativo)\b/;
+const blackFollowUp =
+  /^(?:y )?(?:hoy|ayer|anteayer|cual(?:es)?(?: son)?|(?:cuantos|que|cuales) (?:se corrigieron|siguen en negro)|(?:cuantos|que|cuales) (?:son )?(?:los )?nuevos)$/;
 
 const topics: [WorkspaceTopic, RegExp][] = [
   ["quejas", /\b(quejas?|reclamos?)\b/],
@@ -33,9 +43,10 @@ const topics: [WorkspaceTopic, RegExp][] = [
   ["promos", /\b(promos?|promociones?|ofertas?)\b/],
   ["precios", /\b(precios?|subidas?|rebajas?)\b/],
   ["semaforo", /\bsemaforos?\b/],
+  ["semaforo-negro", blackChecklist],
   ["food-service", /\b(food service|hot dog)\b/],
   ["inventario", /\binventarios?\b(?!\s+(?:de|del)\s+food service\b)/],
-  ["checklist", /\b(checklist|tareas)\b/],
+  ["checklist", /\b(check[\s-]*list|tareas)\b/],
 ];
 
 const titles: Record<WorkspaceTopic, string> = {
@@ -45,7 +56,8 @@ const titles: Record<WorkspaceTopic, string> = {
   promos: "Promociones",
   checklist: "Checklist",
   inventario: "Inventario",
-  semaforo: "Semáforo",
+  semaforo: "Semáforo de agentes",
+  "semaforo-negro": "Semáforo negro del Checklist",
   "food-service": "Food Service",
   quejas: "Quejas",
   comprobantes: "Comprobantes",
@@ -53,6 +65,7 @@ const titles: Record<WorkspaceTopic, string> = {
 };
 const overviewTopics: WorkspaceTopic[] = [
   "checklist",
+  "semaforo-negro",
   "inventario",
   "semaforo",
   "pizarra",
@@ -67,11 +80,20 @@ export function workspaceChatScope(
 ): WorkspaceScope | null {
   const text = normalize(question)
     .replace(/[¿?¡!.,]/g, "")
+    .replace(/\s+/g, " ")
     .trim();
-  const explicitlyWorkspace = /\b(workspace|semaforos?|pizarra)\b/.test(text);
+  const asksBlackChecklist = blackChecklist.test(text);
+  const otherTopics = text.replace(blackChecklist, (name) => " ".repeat(name.length));
+  const asksGeneralChecklist =
+    /\b(y|tambien|ademas|junto con)\s+(?:el\s+)?check[\s-]*list\b|\bcheck[\s-]*list\s+(general|de actividades)\b/.test(
+      text,
+    );
+  const explicitlyWorkspace =
+    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra)\b/.test(text);
   const mentioned = topics
     .flatMap(([topic, pattern]) => {
-      const index = text.search(pattern);
+      if (topic === "checklist" && asksBlackChecklist && !asksGeneralChecklist) return [];
+      const index = (topic === "semaforo-negro" ? text : otherTopics).search(pattern);
       return index < 0 ? [] : [{ topic, index }];
     })
     .sort((a, b) => a.index - b.index)
@@ -91,6 +113,7 @@ export function workspaceChatScope(
         /^(?:y )?(?:quienes|(?:quienes (?:estan|quedaron) )?(?:negros?|en cero|(?:en )?0\s*%))$/.test(
           text,
         )) ||
+      (last === "semaforo-negro" && blackFollowUp.test(text)) ||
       (last === "inventario" &&
         /^(?:(?:que|cuales) )?(?:estan )?(?:faltan|pendientes|atrasad[oa]s)$/.test(topicOnly))
     )
@@ -156,8 +179,149 @@ function chooseRows<T>(rows: T[], question: string, fields: (row: T) => string[]
 
 type Store = { id: string; zona_id: string | null; nombre: string; formato_tienda: string | null };
 type Offer = { cod?: string; desc?: string; desde?: string; hasta?: string; lleva?: number };
+const storeCode = "AMPM74";
 
-export async function* streamWorkspaceChat(scope: WorkspaceScope, question: string) {
+const managuaDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Managua",
+  dateStyle: "short",
+});
+
+export function workspaceBlackDay(
+  question: string,
+  previousDay?: string,
+  now = new Date(),
+): BlackChecklistDay {
+  const wording = normalize(question)
+    .replace(/[¿?¡!,]/g, "")
+    .trim();
+  const today = managuaDate.format(now);
+  const date = parseDate(today)!;
+  const explicitDay = wording.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  if (explicitDay) {
+    const parsed = parseDate(explicitDay);
+    if (!parsed || format(parsed, "yyyy-MM-dd") !== explicitDay)
+      return { message: "Esa fecha no es válida. ¿Qué día querés revisar?" };
+    return explicitDay > today
+      ? { message: "Todavía no hay medición del Semáforo negro para esa fecha." }
+      : { date: explicitDay };
+  }
+  if (
+    /\b(semana|semanal|mes|mensual|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(
+      wording,
+    )
+  )
+    return {
+      message:
+        "El Checklist muestra el Semáforo negro por día. ¿Querés ver hoy, ayer o una fecha específica?",
+    };
+  if (/\bmanana\b/.test(wording) && !/\b(?:de|en|por) la manana\b/.test(wording))
+    return { message: "Todavía no hay medición de mañana en el Semáforo negro." };
+  if (/\banteayer\b/.test(wording)) return { date: format(addDays(date, -2), "yyyy-MM-dd") };
+  if (/\bayer\b/.test(wording)) return { date: format(addDays(date, -1), "yyyy-MM-dd") };
+  if (previousDay && blackFollowUp.test(wording) && !/\bhoy\b/.test(wording))
+    return { date: previousDay };
+  return { date: today };
+}
+
+const blackReading = z.object({ n: z.number().int().nonnegative(), h: z.string().trim().min(1) });
+const blackChecklistData = z.object({
+  inicio: blackReading,
+  ultimo: blackReading.nullish(),
+  cierre: blackReading.nullish(),
+  corregidos: z.number().int().nonnegative(),
+  nuevos: z.number().int().nonnegative(),
+  items: z.unknown().optional(),
+});
+const negativeItem = z.tuple([
+  z.union([z.string(), z.number()]),
+  z.string(),
+  z.number().negative(),
+]);
+const checklistDay = z.object({
+  filas: z.array(z.object({ tienda: z.string(), tarea: z.string(), data: z.unknown().optional() })),
+});
+
+async function showBlackChecklist(
+  token: string,
+  day: string,
+  wording: string,
+  detailed: boolean,
+  overview: boolean,
+) {
+  const { filas } = checklistDay.parse(await readWorkspaceChecklistDay(token, storeCode, day));
+  const row = filas.find((entry) => entry.tienda === storeCode && entry.tarea === "semaforo");
+  const measurement = row?.data == null ? null : blackChecklistData.parse(row.data);
+  const current = measurement?.cierre ?? measurement?.ultimo;
+  if (!measurement || !current)
+    return `Workspace todavía no muestra una medición de RMH para el ${day}.`;
+
+  const { inicio, cierre, corregidos, nuevos, items } = measurement;
+  const met = corregidos > 0 || inicio.n === 0 || current.n === 0;
+  const time = literal(excerpt(current.h, 30));
+  const reading = cierre ? `cierre de las ${time}` : `última lectura a las ${time}`;
+  const total = current.n === 1 ? "1 producto" : `${current.n} productos`;
+  const headline = `**${total} en negro** en RMH · ${reading} del ${day}.`;
+  if (overview) return headline;
+  const wantsCorrections = /\b(corrig\w*|corregidos?|arregl\w*)\b/.test(wording);
+  const wantsNew = /\b(nuev[oa]s?|aparecieron)\b/.test(wording);
+  const asksWhich =
+    /\b(cual(?:es)?|lista|listame|mostrame|muestrame|detalles?|tod[oa]s|que (?:articulos?|productos?))\b/.test(
+      wording,
+    );
+  if (wantsCorrections || wantsNew) {
+    const summary = [
+      ...(wantsCorrections ? [`**Corregidos: ${corregidos}.**`] : []),
+      ...(wantsNew ? [`**Nuevos: ${nuevos}.**`] : []),
+      headline,
+    ];
+    if (asksWhich && ((wantsCorrections && corregidos > 0) || (wantsNew && nuevos > 0)))
+      summary.push("Workspace solo muestra el conteo de esos cambios en esta lectura.");
+    return summary.join("\n\n");
+  }
+  if (/\bcuant[oa]s?\b/.test(wording) && !asksWhich) return headline;
+  const summary = [
+    headline,
+    `Inicio: ${inicio.n} · Corregidos: ${corregidos} · Nuevos: ${nuevos}.`,
+    cierre
+      ? `**Checklist al cierre:** meta ${met ? "cumplida" : "no cumplida"}.`
+      : met
+        ? "**Meta alcanzada según la última lectura.** Falta la confirmación del cierre."
+        : "**Meta pendiente según la última lectura.** El Checklist confirma al cierre.",
+  ];
+  if (asksWhich && current.n > 0) {
+    const remaining = (Array.isArray(items) ? items : [])
+      .flatMap((item) => {
+        const parsed = negativeItem.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      })
+      .sort((a, b) => a[2] - b[2]);
+    const shown = remaining.slice(0, detailed ? current.n : Math.min(6, current.n));
+    if (shown.length) {
+      summary.push(
+        "#### Productos que siguen en negro",
+        bulletList(
+          shown.map(
+            ([code, name, quantity]) =>
+              `**${literal(excerpt(name) || String(code))}** · Disponible: ${quantity}`,
+          ),
+        ),
+      );
+    }
+    if (shown.length < current.n)
+      summary.push(
+        shown.length
+          ? `Se muestran ${shown.length} de ${current.n} productos en negro.`
+          : "La lectura incluye el total, pero Workspace no devolvió el detalle de productos.",
+      );
+  }
+  return summary.join("\n\n");
+}
+
+export async function* streamWorkspaceChat(
+  scope: WorkspaceScope,
+  question: string,
+  blackDay = workspaceBlackDay(question),
+) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
     return;
@@ -173,10 +337,10 @@ export async function* streamWorkspaceChat(scope: WorkspaceScope, question: stri
 
   const stores = await read<Store>("tiendas", {
     select: "id,zona_id,nombre,formato_tienda",
-    codigo: "ilike.AMPM74",
+    codigo: `ilike.${storeCode}`,
   });
   if (stores.length !== 1) {
-    yield "Workspace no devolvió acceso a la tienda AMPM74.";
+    yield `Workspace no devolvió acceso a la tienda ${storeCode}.`;
     return;
   }
   const store = stores[0];
@@ -202,7 +366,7 @@ export async function* streamWorkspaceChat(scope: WorkspaceScope, question: stri
   const storeFilter = `eq.${store.id}`;
   const zoneFilter = store.zona_id ? `eq.${store.zona_id}` : null;
 
-  async function show(section: Exclude<WorkspaceTopic, "general">): Promise<string> {
+  async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "pizarra":
       case "chat": {
@@ -442,7 +606,7 @@ export async function* streamWorkspaceChat(scope: WorkspaceScope, question: stri
         return `**${rows.length}** registros de inventario visibles esta semana.`;
       }
       case "quejas": {
-        const counts = await readWorkspaceComplaintCounts(token, "AMPM74");
+        const counts = await readWorkspaceComplaintCounts(token, storeCode);
         return `**${counts.open} abiertas** de ${counts.total} visibles en los últimos 60 días.`;
       }
       case "comprobantes": {
@@ -485,6 +649,11 @@ export async function* streamWorkspaceChat(scope: WorkspaceScope, question: stri
         ]
           .filter(Boolean)
           .join("\n\n");
+      }
+      case "semaforo-negro": {
+        if (overview) return showBlackChecklist(token, today, wording, false, true);
+        if ("message" in blackDay) return blackDay.message;
+        return showBlackChecklist(token, blackDay.date, wording, detailed, false);
       }
       case "semaforo": {
         const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "1000" };
@@ -549,7 +718,9 @@ export async function* streamWorkspaceChat(scope: WorkspaceScope, question: stri
         const progress = `**${average}% de cumplimiento** esta semana.`;
         if (overview) return `${progress} ${empty.length} de ${status.length} agentes en 0%.`;
         const counted = excludedCount ? `${excludedCount} agentes marcados «No contar».` : "";
-        if (/\b(negros?|sin actividad|en cero)\b|\b0\s*%/.test(wording)) {
+        if (
+          /\b(negros?|sin actividad|en cero)\b|\b0\s*%/.test(wording.replace(blackChecklist, ""))
+        ) {
           return [
             `**${empty.length} de ${status.length} agentes** en 0% esta semana.`,
             countOnly ? "" : bulletList(empty.map(formatAgent)),
