@@ -7,7 +7,8 @@ import {
   WorkspaceAgentSessionExpired,
 } from "./workspace-session";
 
-const api = "https://ezjofbioyuodoblrujmm.supabase.co/rest/v1";
+const origin = "https://ezjofbioyuodoblrujmm.supabase.co";
+const api = `${origin}/rest/v1`;
 // Publishable anonymous key used by the Workspace web client.
 const publicKey =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6am9mYmlveXVvZG9ibHJ1am1tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyMjI3MDQsImV4cCI6MjA5NTc5ODcwNH0.J67fPh1B6MSFQOx6WWMhIscbaRKMIbSltaFPT_OhOXE";
@@ -177,6 +178,24 @@ async function readWorkspaceRpc(
 
 export function readWorkspacePromotionsPage(token: string) {
   return readWorkspaceRpc(token, "pagina_datos_ver", { p_pagina: "promociones" });
+}
+
+export async function readWorkspaceChecklistDay(
+  token: string,
+  store: string,
+  date: string,
+): Promise<unknown> {
+  if (!token || workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  const response = await fetch(`${origin}/functions/v1/arranque-api`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-sesion": token },
+    body: JSON.stringify({ action: "chk_dia", dia: date, tiendas: [store] }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (response.status === 401) disconnectWorkspacePrices(token);
+  if (!response.ok) throw new Error("No se pudo leer el Semáforo negro de Workspace.");
+  return response.json();
 }
 
 export async function readWorkspaceComplaintCounts(token: string, store: string) {
