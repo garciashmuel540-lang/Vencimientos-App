@@ -274,3 +274,10 @@ test("no interpreta un fallo del servicio de hoy como ausencia de medición", as
   assert.doesNotMatch(output, /no muestra una medición|Última lectura disponible/);
   assert.deepEqual(calls.days, ["2026-12-04"]);
 });
+
+test("asistencia resume entradas y salidas del día solicitado", async t => {
+  const calls = mockWorkspace(t, {localizacion_registros: [{tipo:"entrada"}, {tipo:"entrada"}, {tipo:"salida"}]});
+  const response = await answer("¿Cómo está la asistencia de ayer?");
+  assert.match(response, /2026-12-03.*2 entradas.*1 salida/);
+  assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros"]);
+});

@@ -3,7 +3,16 @@ import { normalize } from "./context";
 export const SOM_IDENTITY =
   "Me llamo **Sôm** 🍊. Me creó **Samuel García** y mi nombre viene de **ส้ม** (sôm), que significa **naranja** en tailandés.";
 export const SOM_CAPABILITIES =
-  "Puedo consultar tus vencimientos e inventario por producto, ubicación o código. También puedo buscar precios y promociones, comparar el físico con el sistema en Recuentos y Food Service, y revisar reportes, historial y ajustes. Probá con **¿Qué vence esta semana?** o **¿Qué faltó en el último recuento?**";
+  "Puedo consultar tus vencimientos e inventario por producto, ubicación o código. Puedo retirar o mover juntos los lotes de la última lista. También puedo buscar precios y promociones, comparar el físico con el sistema en Recuentos y Food Service, y revisar reportes, historial y ajustes. Probá con **¿Qué vence esta semana?** o **¿Qué faltó en el último recuento?**";
+
+export function attendanceHelp(question: string) {
+  const q = normalize(question);
+  if (!/\b(asistencia|marcajes?|marcar (?:mi )?(?:entrada|salida))\b/.test(q)) return null;
+  if (/\b(donde|abre|abri|abrir|enlace|link)\b|\bcomo (?:puedo |hago para )?(?:marcar|registro|registrar|consultar|revisar|ver)\b/.test(q)) {
+    return "Para registrar entrada o salida, abrí [Marcaje AMPM](https://marcajeampm.vercel.app/). Para revisar los registros, abrí [Asistencia en Workspace](https://workspace-app-63o.pages.dev/localizacion). El tablero puede tardar unos cinco minutos en reflejar el marcaje.";
+  }
+  return null;
+}
 
 export function localIntent(question: string) {
   const q = normalize(question)
@@ -47,6 +56,8 @@ export function localIntent(question: string) {
       },
     };
   }
+  if (/^(?:que|cuales) productos (?:tengo (?:ya )?vencidos?|(?:estan|hay) vencidos?)$/.test(q))
+    return { action: "listarProductos", args: { status: "expired" } };
   if (/^(?:los )?productos por vencer$/.test(q))
     return { action: "listarProductos", args: { status: "soon" } };
   if (/^(?:el )?(?:inventario|vencimientos)$/.test(q))

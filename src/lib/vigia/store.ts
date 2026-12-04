@@ -54,6 +54,7 @@ export interface ProductDraft {
 
 interface VigiaState {
   ready: boolean;
+  inventorySync: Promise<void> | null;
   products: Product[];
   history: HistoryEntry[];
   settings: AlertSettings;
@@ -139,6 +140,7 @@ async function readAll() {
 
 export const useVigiaStore = create<VigiaState>((set, get) => ({
   ready: false,
+  inventorySync: null,
   products: [],
   history: [],
   settings: DEFAULT_SETTINGS,
@@ -234,30 +236,40 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     })();
     const data = await readAll();
     set({ ...data, ready: true });
-    void persistAlertSnapshot(computeAlerts(data.products, data.settings));
+    void persistAlertSnapshot(data.products, data.settings);
     void ensureServiceWorker().then(() => registerPeriodicSync());
   },
 
   refresh: async () => {
     const data = await readAll();
     set(data);
-    void persistAlertSnapshot(computeAlerts(data.products, data.settings));
+    await persistAlertSnapshot(data.products, data.settings);
+    if (data.settings.notifyOnOpen && typeof Notification !== "undefined" &&
+        Notification.permission === "granted" && "serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      reg?.active?.postMessage({type: "CHECK_ALERTS"});
+    }
   },
 
   syncInventory: async () => {
     if (typeof window === "undefined") return;
-    try {
-      const result = await syncOnLogin();
-      if (result.pulled > 0 || result.pushed > 0 || result.merged > 0) {
-        console.info(
-          `[vigia] sync inventario: pulled=${result.pulled} pushed=${result.pushed} merged=${result.merged}`,
-        );
-        await get().refresh();
+    const task = (async () => {
+      try {
+        const result = await syncOnLogin();
+        if (result.pulled > 0 || result.pushed > 0 || result.merged > 0 || result.errors.includes("cleared_on_user_change")) {
+          console.info(
+            `[vigia] sync inventario: pulled=${result.pulled} pushed=${result.pushed} merged=${result.merged}`,
+          );
+          await get().refresh();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Error desconocido";
+        console.warn("[vigia] syncInventory falló:", msg);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Error desconocido";
-      console.warn("[vigia] syncInventory falló:", msg);
-    }
+    })();
+    set({inventorySync: task});
+    try { await task; }
+    finally { if (get().inventorySync === task) set({inventorySync: null}); }
   },
 
   upsertProduct: async (draft, id) => {
@@ -644,7 +656,7 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     const next = { ...get().settings, ...patch };
     await saveSettings(next);
     set({ settings: next });
-    void persistAlertSnapshot(computeAlerts(get().products, next));
+    void persistAlertSnapshot(get().products, next);
   },
 
   clearDemo: async () => {
@@ -675,8 +687,8 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     const { products, settings } = get();
     if (!settings.notifyOnOpen) return;
     const alerts = computeAlerts(products, settings);
-    const urgent = alerts.filter((a) => a.level === "expired" || a.level === "today");
-    if (!urgent.length) return;
-    await dispatchAlerts(urgent, settings, { viaNotification: true });
+    if (!alerts.length) return;
+    await persistAlertSnapshot(products, settings);
+    await dispatchAlerts(alerts, settings, { viaNotification: true });
   },
 }));

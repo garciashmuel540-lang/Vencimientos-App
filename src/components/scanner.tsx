@@ -100,7 +100,8 @@ export function Scanner({
         await scanner.start(
           { facingMode: facing } as never,
           {
-            fps: 8,
+            fps: 12,
+            disableFlip: facing === "environment",
             qrbox: (width: number, height: number) => ({
               width: Math.min(280, Math.floor(width * 0.8)),
               height: Math.min(compact ? 96 : 140, Math.floor(height * 0.7)),
@@ -165,7 +166,7 @@ export function Scanner({
         />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className={cn("relative w-4/5 max-w-[280px]", compact ? "h-24" : "h-28")}>
-            {compact && running && (
+            {running && (
               <span aria-hidden="true" className="absolute inset-x-3 inset-y-2 overflow-hidden">
                 <span className="vigia-price-scan-line absolute inset-x-0 top-0 h-px bg-primary-foreground shadow-[0_0_12px_currentColor] motion-reduce:hidden" />
               </span>

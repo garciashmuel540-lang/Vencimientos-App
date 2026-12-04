@@ -47,7 +47,13 @@ import {
 } from "@/lib/data/food-service-supabase";
 import { calcFSItem } from "@/lib/vigia/food-service-calc";
 
+import { attendanceHelp } from "@/lib/vigia/ai/local-intent";
+import { inventoryBatchIntent, snapshotLot, type BatchLot, type BatchOperation } from "@/lib/vigia/ai/inventory-batch";
+import { applyInventoryBatch } from "@/lib/vigia/inventory-batch";
+
 interface Message {
+  listedLots?: BatchLot[];
+  listOwner?: string;
   role: "user" | "model";
   text: string;
   localSchedule?: boolean;
@@ -72,7 +78,7 @@ const SUGGESTIONS = [
   "¿Qué se vence esta semana?",
   "Agrega una Coca-Cola que vence el 30/11/2026, 5 unidades",
   "Dame un resumen del inventario en una tabla",
-  "¿Qué hago con los vencidos?",
+  "¿Cuántos marcajes de asistencia hay hoy?",
 ];
 
 const CATEGORIES: ProductCategory[] = [
@@ -139,6 +145,7 @@ export function ChatIA() {
     name: string;
     args: Record<string, unknown>;
     label: string;
+    batch?: {lots: BatchLot[]; owner: string; operation: BatchOperation};
   } | null>(null);
   const [userEmails, setUserEmails] = useState<Map<string, string>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -249,7 +256,11 @@ export function ChatIA() {
   }
 
   async function runAction(name: string, args: Record<string, unknown>, requestCounts?: FSCountRow[]) {
-    const local = await runSomQuery(name, args);
+    const local = await runSomQuery(name, args, (rows) => {
+      const listedLots = rows.map(snapshotLot);
+      setMessages(prev => prev.map((message, index) => index === prev.length - 1 && message.role === "model"
+        ? {...message, listedLots, listOwner: user?.id} : message));
+    });
     if (local !== undefined) return local;
     const store = useVigiaStore.getState();
 
@@ -661,7 +672,8 @@ export function ChatIA() {
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
     const previous = messages.at(-1);
-    const workspaceScope = workspaceChatScope(q, previous?.workspaceScope);
+    const attendance = attendanceHelp(q);
+    const workspaceScope = attendance ? null : workspaceChatScope(q, previous?.workspaceScope);
     const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
@@ -686,6 +698,31 @@ export function ChatIA() {
     setMessages([...nextMessages, placeholder]);
 
     try {
+      if (attendance) {
+        appendToLastModel(attendance);
+        return;
+      }
+      const retireExpired = /^(?:borr[aá]|elimin[aá]|retir[aá]|quit[aá]) todos los (?:productos |lotes )?vencidos[.!]?$/i.test(q);
+      const batch = retireExpired ? "remove" : inventoryBatchIntent(q);
+      if (batch) {
+        await useVigiaStore.getState().inventorySync;
+        const lots = retireExpired
+          ? useVigiaStore.getState().products.filter(p => p.quantity > 0 && (!p.userId || p.userId === user?.id) && productStatus(p, soonWithin) === "expired").map(snapshotLot)
+          : previous?.listedLots;
+        if (retireExpired && !lots?.length) {
+          appendToLastModel("No hay lotes vencidos para retirar.");
+          return;
+        }
+        if (batch === "clarify" || !user || (!retireExpired && previous?.listOwner !== user.id) || !lots?.length) {
+          appendToLastModel("Pedime primero la lista, por ejemplo «¿Qué productos tengo vencidos?». Después podés decir «Borrá todas esas unidades» o «Mové todos esos lotes a bodega».");
+          return;
+        }
+        const units = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+        const label = `${batch === "remove" ? "Retirar" : "Mover a " + batch} ${lots.length} lotes · ${units} unidades`;
+        appendToLastModel(label);
+        setPendingAction({name: "lista", args: {}, label, batch: {lots, operation: batch, owner: user.id}});
+        return;
+      }
       if (workspaceScope) {
         if (!user && workspaceScope !== "clarify") {
           appendToLastModel("Iniciá sesión en Vigía para consultar Workspace.", placeholder);
@@ -1084,7 +1121,8 @@ export function ChatIA() {
             <AlertDialogDescription>
               El asistente quiere: <strong>{pendingAction?.label}</strong>
               <br />
-              ¿Estás seguro?
+              {pendingAction?.batch ? <span className="mt-2 block max-h-48 overflow-y-auto">{pendingAction.batch.lots.map(lot =>
+                <span key={lot.id} className="block">{lot.name} · {lot.quantity} u. · {lot.expiresAt}</span>)}</span> : "¿Estás seguro?"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1103,7 +1141,10 @@ export function ChatIA() {
                 if (!action) return;
                 setLoading(true);
                 try {
-                  const result = await runAction(action.name, action.args);
+                  const result = action.batch
+                    ? await applyInventoryBatch(action.batch.lots, action.batch.operation, action.batch.owner)
+                    : await runAction(action.name, action.args);
+                  if (action.batch) await useVigiaStore.getState().refresh();
                   appendToLastModel(`\n\n${result}`);
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : "Error";

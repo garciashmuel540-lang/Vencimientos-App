@@ -88,13 +88,17 @@ export function buildDailySummary(products: Product[], storeName: string): strin
   return lines.join("\n");
 }
 
-export async function persistAlertSnapshot(alerts: DueAlert[]): Promise<void> {
+export async function persistAlertSnapshot(products: Product[], settings: AlertSettings): Promise<void> {
+  const counts: Record<string, number> = {};
+  for (const p of products) {
+    if (p.quantity > 0) counts[p.expiresAt] = (counts[p.expiresAt] ?? 0) + 1;
+  }
   if (typeof caches === "undefined") return;
   try {
     const cache = await caches.open(ALERTS_CACHE);
     await cache.put(
       ALERTS_URL,
-      new Response(JSON.stringify({ alerts, savedAt: Date.now() }), {
+      new Response(JSON.stringify({ counts, days: settings.days, savedAt: Date.now() }), {
         headers: { "Content-Type": "application/json" },
       }),
     );
@@ -149,30 +153,19 @@ export async function dispatchAlerts(
   if (!options.viaNotification) return;
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
 
-  const expired = alerts.filter((a) => a.level === "expired");
-  const rest = alerts.filter((a) => a.level !== "expired");
-  const title = expired.length
-    ? `${expired.length} producto(s) vencido(s)`
-    : `${alerts.length} aviso(s) de vencimiento`;
-  const body =
-    rest[0]?.body ??
-    expired[0]?.body ??
-    "Abre Vigía para revisar el inventario.";
-
-  const reg = await navigator.serviceWorker.getRegistration("/sw-vigia.js");
+  const reg = await ensureServiceWorker();
   if (reg) {
-    await reg.showNotification(title, {
-      body,
-      tag: "vigia-digest",
-      icon: "/vigia-som-192.png",
-    });
+    const ready = await navigator.serviceWorker.ready;
+    ready.active?.postMessage({ type: "CHECK_ALERTS" });
   } else {
-    new Notification(title, { body, tag: "vigia-digest" });
+    try { new Notification(alerts[0].title, { body: alerts[0].body, tag: "vigia-digest" }); }
+    catch { /* El resumen sigue disponible en Vigía. */ }
   }
 }
 
 export async function registerPeriodicSync(): Promise<void> {
-  const reg = await navigator.serviceWorker.getRegistration("/sw-vigia.js");
+  if (!("serviceWorker" in navigator)) return;
+  const reg = await navigator.serviceWorker.getRegistration();
   if (!reg) return;
   const periodic = (
     reg as ServiceWorkerRegistration & {

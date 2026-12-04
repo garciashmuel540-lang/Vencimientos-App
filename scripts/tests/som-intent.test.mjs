@@ -6,7 +6,7 @@ const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (
       specifier === "./context" &&
-      /\/ai\/(local-intent|chat-sources)\.ts$/.test(context.parentURL ?? "")
+      /\/ai\/(local-intent|chat-sources|inventory-batch)\.ts$/.test(context.parentURL ?? "")
     ) {
       return next("./context.ts", context);
     }
@@ -16,6 +16,7 @@ const hooks = registerHooks({
 const { chooseChatSources } = await import("../../src/lib/vigia/ai/chat-sources.ts");
 const { markdownTable } = await import("../../src/lib/vigia/ai/markdown-table.ts");
 const { localIntent } = await import("../../src/lib/vigia/ai/local-intent.ts");
+const { inventoryBatchIntent } = await import("../../src/lib/vigia/ai/inventory-batch.ts");
 hooks.deregister();
 
 test("Som responde los saludos y explica sus funciones con o sin tildes", () => {
@@ -85,4 +86,16 @@ test("las consultas concretas evitan cargas ajenas y las comparaciones conservan
     recounts: true,
     catalog: true,
   });
+});
+
+test("la pregunta de la captura consulta la lista de lotes vencidos", () => {
+  assert.deepEqual(localIntent("Que productos tengo vencido"), {action: "listarProductos", args: {status: "expired"}});
+});
+
+
+test("el pedido plural abarca la lista y conserva los filtros o excepciones ambiguos", () => {
+  assert.equal(inventoryBatchIntent("Borra todas esas unidades"), "remove");
+  assert.equal(inventoryBatchIntent("Mové todos esos lotes a la bodega"), "bodega");
+  assert.equal(inventoryBatchIntent("Borrá todos esos productos menos el pan"), "clarify");
+  assert.equal(inventoryBatchIntent("¿Qué productos tengo vencidos?"), null);
 });

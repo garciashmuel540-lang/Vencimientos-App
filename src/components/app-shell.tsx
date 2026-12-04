@@ -48,6 +48,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [ready, isLoginPage, fireOpenAlerts]);
 
   useEffect(() => {
+    if (!ready || isLoginPage || !("serviceWorker" in navigator)) return;
+    const check = async () => {
+      if (document.hidden) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      reg?.active?.postMessage({ type: useVigiaStore.getState().settings.notifyOnOpen ? "CHECK_ALL" : "CHECK_VERSION" });
+    };
+    void navigator.serviceWorker.ready.then(() => check());
+    const timer = window.setInterval(check, 15 * 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [ready, isLoginPage]);
+
+  useEffect(() => {
     if (ready && !isLoginPage) dismissBootSplash();
   }, [ready, isLoginPage]);
 
