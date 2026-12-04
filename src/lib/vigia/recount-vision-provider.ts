@@ -1,6 +1,6 @@
 import Groq from "groq-sdk";
 import { firstModelResult } from "./ai/fallback";
-import { geminiJson } from "./ai/gemini";
+import { GEMINI_FLASH_LITE, GEMINI_HYDROGEN, geminiJson, type GeminiModel } from "./ai/gemini";
 import { documentPrompt, parseDocumentVision } from "./recount-vision";
 
 async function groqDocument(photo: string) {
@@ -28,33 +28,30 @@ async function groqDocument(photo: string) {
   return rows.length ? rows : null;
 }
 
+async function geminiDocument(model: GeminiModel, photo: string) {
+  const data = photo.slice(photo.indexOf(",") + 1);
+  const output = await geminiJson(
+    [
+      {
+        role: "user",
+        parts: [{ text: documentPrompt }, { inlineData: { mimeType: "image/jpeg", data } }],
+      },
+    ],
+    { model, maxOutputTokens: model.id === GEMINI_HYDROGEN.id ? 10000 : 8000 },
+  );
+  if (!output) return null;
+  const rows = parseDocumentVision(output);
+  return rows.length ? rows : null;
+}
+
 export async function readInventoryDocument(photo: string) {
+  const gemini = (model: GeminiModel) =>
+    process.env.GEMINI_API_KEY
+      ? [{ name: model.name, run: () => geminiDocument(model, photo) }]
+      : [];
   return firstModelResult([
+    ...gemini(GEMINI_HYDROGEN),
     ...(process.env.GROQ_API_KEY ? [{ name: "Groq visión", run: () => groqDocument(photo) }] : []),
-    ...(process.env.GEMINI_API_KEY
-      ? [
-          {
-            name: "Gemini 3.1 Flash-Lite",
-            run: async () => {
-              const data = photo.slice(photo.indexOf(",") + 1);
-              const output = await geminiJson(
-                [
-                  {
-                    role: "user",
-                    parts: [
-                      { text: documentPrompt },
-                      { inlineData: { mimeType: "image/jpeg", data } },
-                    ],
-                  },
-                ],
-                8000,
-              );
-              if (!output) return null;
-              const rows = parseDocumentVision(output);
-              return rows.length ? rows : null;
-            },
-          },
-        ]
-      : []),
+    ...gemini(GEMINI_FLASH_LITE),
   ]);
 }
