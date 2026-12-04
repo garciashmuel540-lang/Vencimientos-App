@@ -1,7 +1,7 @@
 import { llamarGroq } from "./groq";
 import { INTERNAL_TOOLS, SYSTEM_PROMPT } from "./tools";
 import { firstModelStream } from "./fallback";
-import { geminiJson } from "./gemini";
+import { GEMINI_FLASH_LITE, GEMINI_HYDROGEN, geminiJson, type GeminiModel } from "./gemini";
 import { buildUserMessage } from "./context";
 import { buildConfirmationLabel, DESTRUCTIVE_ACTIONS } from "./types";
 import type { ChatChunk, ChatContext } from "./types";
@@ -24,18 +24,25 @@ function validChunk(chunk: ChatChunk): boolean {
   });
 }
 
-async function geminiAnswer(context: ChatContext, signal?: AbortSignal): Promise<ChatChunk[] | null> {
+async function* geminiAnswer(
+  model: GeminiModel,
+  context: ChatContext,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatChunk> {
   const output = await geminiJson(
     [
       ...context.history.map(({ role, text }) => ({ role, parts: [{ text }] })),
       { role: "user", parts: [{ text: buildUserMessage(context) }] },
     ],
-    2400,
-    `${SYSTEM_PROMPT}
+    {
+      model,
+      maxOutputTokens: model.id === GEMINI_HYDROGEN.id ? 4096 : 2400,
+      system: `${SYSTEM_PROMPT}
 Respondé exclusivamente con un JSON: {"text":"tu respuesta","action":null} o {"text":"","action":{"name":"nombre","args":{}}}. Solo una acción por respuesta. Herramientas: ${JSON.stringify(INTERNAL_TOOLS)}`,
-    signal,
+      signal,
+    },
   );
-  if (!output) return null;
+  if (!output) return;
   const parsed = JSON.parse(output) as {
     text?: unknown;
     action?: { name?: unknown; args?: unknown } | null;
@@ -57,28 +64,36 @@ Respondé exclusivamente con un JSON: {"text":"tu respuesta","action":null} o {"
       requiresConfirmation,
       confirmationLabel: requiresConfirmation ? buildConfirmationLabel(name, args) : undefined,
     };
-    return validChunk(chunk) ? [chunk] : null;
+    yield chunk;
+    return;
   }
-  return typeof parsed.text === "string" && parsed.text.trim()
-    ? [{ type: "text", content: parsed.text }]
-    : null;
+  if (typeof parsed.text === "string" && parsed.text.trim()) {
+    yield { type: "text", content: parsed.text };
+  }
 }
 
-export async function* streamSom(context: ChatContext, signal?: AbortSignal): AsyncGenerator<ChatChunk> {
-  const complete = yield* firstModelStream([
-    ...(process.env.GROQ_API_KEY
-      ? [{ name: "Groq 120B", run: () => llamarGroq(context, undefined, signal) }] : []),
-    ...(process.env.GEMINI_API_KEY
-      ? [{
-          name: "Gemini 3.1 Flash-Lite",
-          run: async function* () {
-            const chunks = await geminiAnswer(context, signal);
-            if (chunks) yield* chunks;
-          },
-        }] : []),
-    ...(process.env.GROQ_API_KEY
-      ? [{ name: "Groq 20B", run: () => llamarGroq(context, "openai/gpt-oss-20b", signal) }] : []),
-  ], validChunk, signal);
+export async function* streamSom(
+  context: ChatContext,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatChunk> {
+  const gemini = (model: GeminiModel) =>
+    process.env.GEMINI_API_KEY
+      ? [{ name: model.name, run: () => geminiAnswer(model, context, signal) }]
+      : [];
+  const complete = yield* firstModelStream(
+    [
+      ...gemini(GEMINI_HYDROGEN),
+      ...(process.env.GROQ_API_KEY
+        ? [{ name: "Groq 120B", run: () => llamarGroq(context, undefined, signal) }]
+        : []),
+      ...gemini(GEMINI_FLASH_LITE),
+      ...(process.env.GROQ_API_KEY
+        ? [{ name: "Groq 20B", run: () => llamarGroq(context, "openai/gpt-oss-20b", signal) }]
+        : []),
+    ],
+    validChunk,
+    signal,
+  );
   if (!complete && !signal?.aborted) {
     yield {
       type: "error",
