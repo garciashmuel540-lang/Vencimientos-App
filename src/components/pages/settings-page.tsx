@@ -38,6 +38,8 @@ import {
 import { getDb } from "@/lib/vigia/db";
 import {
   requestNotifyPermission,
+  ensureServiceWorker,
+  registerPeriodicSync,
   buildDailySummary,
 } from "@/lib/vigia/notifications";
 import { cn } from "@/lib/utils";
@@ -308,7 +310,14 @@ export function SettingsPage() {
             onClick={async () => {
               const p = await requestNotifyPermission();
               setPerm(p);
-              if (p === "granted") toast.success("Notificaciones activadas en este navegador.");
+              if (p === "granted") {
+                if (await ensureServiceWorker()) {
+                  const reg = await navigator.serviceWorker.ready;
+                  reg.active?.postMessage({type: "CHECK_ALL"});
+                  await registerPeriodicSync();
+                }
+                toast.success("Avisos de vencimientos y actualizaciones activados.");
+              }
               else
                 toast.message(
                   "El navegador no concedió permiso. Igual verás el aviso dentro de la app.",
@@ -318,7 +327,7 @@ export function SettingsPage() {
             {perm === "granted" ? "Permiso concedido" : "Activar notificaciones del sistema"}
           </Button>
           <p className="mt-2 text-xs text-muted-foreground">
-            Con la app cerrada, las alertas automáticas solo funcionan si instalas Vigía en el
+            Recibirás avisos de nuevas versiones y vencimientos. Con la app cerrada, las alertas automáticas solo funcionan si instalas Vigía en el
             celular y el navegador permite sincronización periódica. Si no, el resumen aparece
             cada vez que abres la app.
           </p>
@@ -346,7 +355,16 @@ export function SettingsPage() {
                 void playInterfaceSound(value ? "on" : "off");
               }}
             />
-            {settings.interfaceSounds && (
+            <Row
+              icon={<Volume2 className="size-4" />}
+              label="Sonido al escanear"
+              checked={settings.scanSound}
+              onChange={async (value) => {
+                await update({ scanSound: value });
+                if (value) void playInterfaceSound("scan", true);
+              }}
+            />
+            {(settings.interfaceSounds || settings.scanSound) && (
               <label className="flex items-center justify-between gap-2 text-sm">
                 Volumen de los efectos
                 <select
@@ -360,6 +378,7 @@ export function SettingsPage() {
                 </select>
               </label>
             )}
+            <p className="text-xs text-muted-foreground">El volumen multimedia del celular limita los efectos. La vibración también confirma las lecturas en silencio.</p>
             <Row
               icon={<Smartphone className="size-4" />}
               label="Vibración al tocar"
@@ -383,7 +402,7 @@ export function SettingsPage() {
             </label>
             <Button
               variant="secondary"
-              disabled={!settings.interfaceSounds && !settings.touchVibration}
+              disabled={!(previewCue === "scan" ? settings.scanSound : settings.interfaceSounds) && !settings.touchVibration}
               onClick={async () => {
                 const played = await playInterfaceSound(previewCue, true);
                 if (played === false) toast.message("El navegador no pudo reproducir el sonido. Volvé a probar.");

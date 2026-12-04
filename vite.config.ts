@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
@@ -158,6 +159,18 @@ export default defineConfig(({ command, isPreview }) => ({
   },
   resolve: { tsconfigPaths: true },
   plugins: [
+    {
+      name: "vigia-release-notification",
+      apply: "build",
+      generateBundle(_, bundle) {
+        if (this.environment.name !== "client") return;
+        // Client asset hashes change whenever a new web version ships.
+        const assets = Object.keys(bundle).filter(name => name.endsWith(".js")).sort();
+        this.emitFile({type: "asset", fileName: "vigia-version.json", source: JSON.stringify({
+          version: createHash("sha256").update(process.env.VERCEL_GIT_COMMIT_SHA || assets.join("\n")).digest("hex").slice(0, 20)
+        })});
+      },
+    },
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),

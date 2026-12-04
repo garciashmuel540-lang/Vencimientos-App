@@ -5,7 +5,7 @@ import { daysUntil, formatDate, productStatus } from "@/lib/vigia/dates";
 import { getDb } from "@/lib/vigia/db";
 import { compareRecount, quantity } from "@/lib/vigia/recounts";
 import { useVigiaStore } from "@/lib/vigia/store";
-import { LOCATION_LABEL } from "@/lib/vigia/types";
+import { LOCATION_LABEL, type Product } from "@/lib/vigia/types";
 import { normalize } from "./context";
 import { markdownTable } from "./markdown-table";
 
@@ -33,7 +33,8 @@ function matches(query: string, ...fields: (string | undefined)[]) {
     .every((term) => source.includes(term));
 }
 
-export async function runSomQuery(name: string, args: Record<string, unknown>) {
+export async function runSomQuery(name: string, args: Record<string, unknown>, onList?: (rows: Product[]) => void) {
+  await useVigiaStore.getState().inventorySync;
   const { products, settings } = useVigiaStore.getState();
   const soonWithin = Math.max(...settings.days, 30);
   const today = todayISO();
@@ -86,6 +87,7 @@ export async function runSomQuery(name: string, args: Record<string, unknown>) {
     }
     if (!list.length) return "No encontré productos con esos filtros en el inventario.";
     const shown = list.slice(0, limitOf(args.limit, 12));
+    onList?.(shown);
     return (
       markdownTable(
         ["Producto", "Unidades", "Vence", "Ubicación", "Código"],

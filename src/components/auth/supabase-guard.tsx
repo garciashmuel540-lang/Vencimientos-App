@@ -29,7 +29,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
 
   // Detectar logout y limpiar Dexie (para que el próximo usuario empiece limpio)
   useEffect(() => {
-    if (user) return;
+    if (user || loading) return;
     // Sin usuario → limpiar Dexie para no dejar rastros
     void (async () => {
       try {
@@ -37,11 +37,12 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
         const db = getDb();
         await db.products.clear();
         await db.history.clear();
+        if (typeof caches !== "undefined") await caches.delete("vigia-meta");
       } catch (err) {
         console.warn("[vigia] no se pudo limpiar Dexie al logout:", err);
       }
     })();
-  }, [user]);
+  }, [user, loading]);
 
   // Estamos en /login:
   // - si NO hay sesión, dejamos pasar (mostrar el formulario)

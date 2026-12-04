@@ -15,7 +15,7 @@ export const interfaceCues = {
 export type Cue = keyof typeof interfaceCues;
 
 function fileUrl(cue: Cue) {
-  return `/audio/${interfaceCues[cue].file}.wav?v=4`;
+  return `/audio/${interfaceCues[cue].file}.wav?v=5`;
 }
 
 function controlCue(control: HTMLElement): Cue {
@@ -33,7 +33,7 @@ const buffers = new Map<Cue, AudioBuffer>();
 const players = new Map<Cue, HTMLAudioElement>();
 let context: AudioContext | undefined;
 let lastTouch = -Infinity;
-let lastScan = -Infinity;
+
 
 function player(cue: Cue) {
   let audio = players.get(cue);
@@ -46,7 +46,8 @@ function player(cue: Cue) {
 }
 
 function primeAudio() {
-  if (!useVigiaStore.getState().settings.interfaceSounds || !window.AudioContext) return;
+  const { interfaceSounds, scanSound } = useVigiaStore.getState().settings;
+  if ((!interfaceSounds && !scanSound) || !window.AudioContext) return;
   try {
     if (!context) {
       const audio = new AudioContext({ latencyHint: "interactive" });
@@ -69,17 +70,14 @@ export async function playInterfaceSound(cue: Cue, preview = false) {
   const { ready, settings } = useVigiaStore.getState();
   if (typeof window === "undefined" || !ready || document.hidden || useChatFocus.getState().autoOpen) return;
   const now = performance.now();
-  if (cue === "scan") {
-    if (!preview && now - lastScan < 850) return;
-    lastScan = now;
-  } else if (cue !== "saved" && cue !== "removed" && !preview) {
+  if (cue !== "scan" && cue !== "saved" && cue !== "removed" && !preview) {
     if (now - lastTouch < 105) return;
     lastTouch = now;
   }
   if (settings.touchVibration) {
     try { navigator.vibrate?.(interfaceCues[cue].pulse); } catch { /* Some webviews disable haptics. */ }
   }
-  if (!settings.interfaceSounds) return;
+  if (!(cue === "scan" ? settings.scanSound : settings.interfaceSounds)) return;
   const level = Math.max(0, Math.min(1, settings.effectVolume / 100));
   try {
     const buffer = buffers.get(cue);

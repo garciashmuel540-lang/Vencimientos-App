@@ -39,6 +39,7 @@ const sections = [
       { path: "/checklist", label: "Checklist de actividades", icon: ClipboardCheck },
       { path: "/checklist-agentes", label: "Checklist de agentes AM-PM", icon: ClipboardList },
       { href: "https://marcajeampm.vercel.app/", label: "Marcaje AMPM", icon: Clock3 },
+      { path: "/localizacion", label: "Consultar asistencia", icon: ClipboardList },
       { path: "/quejas", label: "Quejas de clientes", icon: MessageCircle },
     ],
   },

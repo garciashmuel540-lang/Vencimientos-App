@@ -1,3 +1,4 @@
+import { flattenDocument } from "./document-perspective";
 import { createWorker, PSM, type Worker } from "tesseract.js";
 import { circledStockCell } from "./recount-circles";
 import { straightenInventoryPage } from "./recount-deskew";
@@ -394,16 +395,11 @@ export async function readRecountPhotos(
       signal?.throwIfAborted();
       const photo = images[i];
       onProgress(`Leyendo página ${i + 1} de ${images.length}…`);
-      const visionPromise = readVision?.(photo).catch(() => null);
+      let visionPromise: ReturnType<NonNullable<typeof readVision>> | undefined;
       let circles = new Map<string, string>();
       let local: ScannedPage = { items: [], text: "", failed: true };
       const canvas = document.createElement("canvas");
       try {
-        const worker = (localWorker ??= await createWorker("spa", 1, {
-          workerPath: base + "worker.min.js",
-          corePath: base,
-          langPath: base,
-        }));
         const bitmap = await createImageBitmap(await (await fetch(photo, { signal })).blob());
         canvas.width = bitmap.width;
         canvas.height = bitmap.height;
@@ -414,6 +410,20 @@ export async function readRecountPhotos(
         } finally {
           bitmap.close();
         }
+        const flat = flattenDocument(canvas);
+        if (flat) {
+          onProgress("Enderezando la perspectiva de la hoja…");
+          canvas.width = flat.width;
+          canvas.height = flat.height;
+          ctx!.drawImage(flat, 0, 0);
+          flat.width = flat.height = 0;
+        }
+        visionPromise = readVision?.(flat ? canvas.toDataURL("image/jpeg", .9) : photo).catch(() => null);
+        const worker = (localWorker ??= await createWorker("spa", 1, {
+          workerPath: base + "worker.min.js",
+          corePath: base,
+          langPath: base,
+        }));
         straightenInventoryPage(canvas);
         const page = await readPageWords(worker, canvas, PSM.SPARSE_TEXT);
         signal?.throwIfAborted();
@@ -457,7 +467,7 @@ export async function readRecountPhotos(
       } finally {
         canvas.width = canvas.height = 0;
       }
-      const vision = await visionPromise;
+      const vision = await (visionPromise ?? readVision?.(photo).catch(() => null));
       signal?.throwIfAborted();
       const items = vision?.length
         ? reconcileDocumentVision(

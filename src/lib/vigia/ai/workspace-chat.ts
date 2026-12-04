@@ -12,6 +12,7 @@ import { workspacePriceSession } from "../workspace-session";
 import { normalize, relevance } from "./context";
 
 type WorkspaceTopic =
+  | "asistencia"
   | "pizarra"
   | "chat"
   | "precios"
@@ -35,6 +36,7 @@ const blackFollowUp =
   /^(?:y )?(?:hoy|ayer|anteayer|cual(?:es)?(?: son)?|(?:cuantos|que|cuales) (?:se corrigieron|siguen en negro)|(?:cuantos|que|cuales) (?:son )?(?:los )?nuevos)$/;
 
 const topics: [WorkspaceTopic, RegExp][] = [
+  ["asistencia", /\b(asistencia|marcajes?)\b/],
   ["quejas", /\b(quejas?|reclamos?)\b/],
   ["comprobantes", /\b(comprobantes?|devoluciones?|cxc|pagare)\b/],
   ["planimetria", /\b(planimetria|gondolas?|mapa)\b/],
@@ -50,6 +52,7 @@ const topics: [WorkspaceTopic, RegExp][] = [
 ];
 
 const titles: Record<WorkspaceTopic, string> = {
+  asistencia: "Asistencia",
   pizarra: "Pizarra",
   chat: "Chat",
   precios: "Cambios de precio",
@@ -89,7 +92,7 @@ export function workspaceChatScope(
       text,
     );
   const explicitlyWorkspace =
-    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra)\b/.test(text);
+    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra|asistencia|marcajes?)\b/.test(text);
   const mentioned = topics
     .flatMap(([topic, pattern]) => {
       if (topic === "checklist" && asksBlackChecklist && !asksGeneralChecklist) return [];
@@ -113,6 +116,7 @@ export function workspaceChatScope(
         /^(?:y )?(?:quienes|(?:quienes (?:estan|quedaron) )?(?:negros?|en cero|(?:en )?0\s*%))$/.test(
           text,
         )) ||
+      (last === "asistencia" && /^(?:y )?(?:ayer|anteayer|\d{4}-\d{2}-\d{2})$/.test(text)) ||
       (last === "semaforo-negro" && blackFollowUp.test(text)) ||
       (last === "inventario" &&
         /^(?:(?:que|cuales) )?(?:estan )?(?:faltan|pendientes|atrasad[oa]s)$/.test(topicOnly))
@@ -415,6 +419,17 @@ export async function* streamWorkspaceChat(
 
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
+      case "asistencia": {
+        const day = workspaceBlackDay(question);
+        if (!("date" in day)) return "Podés consultar los marcajes de hoy, ayer o una fecha pasada en formato AAAA-MM-DD.";
+        const rows = await read<{tipo: string}>("localizacion_registros", {
+          select: "tipo", tienda_id: storeFilter, fecha: `eq.${day.date}`,
+        });
+        const entries = rows.filter(row => row.tipo === "entrada").length;
+        const exits = rows.filter(row => row.tipo === "salida").length;
+        if (!rows.length) return `No hay marcajes visibles para el ${day.date}. Workspace puede tardar unos cinco minutos en reflejarlos.`;
+        return `El ${day.date} figuran **${entries} ${entries === 1 ? "entrada" : "entradas"}** y **${exits} ${exits === 1 ? "salida" : "salidas"}** en los marcajes visibles de la tienda.`;
+      }
       case "pizarra":
       case "chat": {
         const isChat = section === "chat";

@@ -11,6 +11,7 @@ import {
   ScanBarcode,
 } from "lucide-react";
 import { toast } from "sonner";
+import { DocumentCamera } from "@/components/document-camera";
 import { Scanner } from "@/components/scanner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -70,6 +71,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     [saved, setSaved] = useState("");
   const [readyImages, setReadyImages] = useState<File[]>([]),
     [sources, setSources] = useState(false);
+  const [documentCamera, setDocumentCamera] = useState(false);
   const [useVision, setUseVision] = useState(true);
   const camera = useRef<HTMLInputElement>(null),
     upload = useRef<HTMLInputElement>(null);
@@ -302,7 +304,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     persist(d);
     setSearch("");
   }
-  async function scan(files: FileList | null, reread = false) {
+  async function scan(files: FileList | File[] | null, reread = false) {
     const original = current.current;
     if (!original || lock.current || (!reread && !files?.length)) return;
     if ((files?.length ?? 0) > 5) {
@@ -645,7 +647,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 <div className="neu-panel rounded-2xl p-4 space-y-3">
                   <h2 className="font-semibold">Escanear documento</h2>
                   <p className="text-sm text-muted-foreground">
-                    Fotografiá todas las columnas. Podés agregar varias páginas.
+                    Incluí las cuatro esquinas sobre un fondo oscuro para enderezar la hoja automáticamente. Podés agregar varias páginas.
                   </p>
                   <label className="flex items-start gap-2 text-sm">
                     <input
@@ -663,7 +665,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                     </span>
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    <Button className="gap-2" onClick={() => camera.current?.click()}>
+                    <Button className="gap-2" onClick={() => setDocumentCamera(true)}>
                       <Camera className="size-4" />
                       Escanear documento
                     </Button>
@@ -676,6 +678,11 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                       Subir fotos
                     </Button>
                   </div>
+                  {documentCamera && <DocumentCamera
+                    onClose={() => setDocumentCamera(false)}
+                    onCapture={file => { setDocumentCamera(false); void scan([file]); }}
+                    onSystemCamera={() => { setDocumentCamera(false); camera.current?.click(); }}
+                  />}
                   <input
                     ref={camera}
                     type="file"

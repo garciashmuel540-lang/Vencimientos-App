@@ -61,6 +61,7 @@ export async function getSettings(): Promise<AlertSettings> {
     ...DEFAULT_SETTINGS,
     ...saved,
     touchVibration: saved.touchVibration ?? saved.vibration ?? DEFAULT_SETTINGS.touchVibration,
+    scanSound: saved.scanSound ?? saved.interfaceSounds ?? saved.sound ?? DEFAULT_SETTINGS.scanSound,
     interfaceSounds: saved.interfaceSounds ?? saved.sound ?? DEFAULT_SETTINGS.interfaceSounds,
   };
 }
