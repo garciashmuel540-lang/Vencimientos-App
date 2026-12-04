@@ -1,8 +1,10 @@
 import { addHistory, getDb } from "./db";
 import {
+  disconnectWorkspaceExpiryAgent,
   disconnectWorkspacePrices,
   saveWorkspacePriceSession,
   workspacePriceSession,
+  WorkspaceAgentSessionExpired,
 } from "./workspace-session";
 
 const api = "https://ezjofbioyuodoblrujmm.supabase.co/rest/v1";
@@ -207,6 +209,10 @@ export async function requestWorkspaceTable<T>(
     signal: AbortSignal.timeout(25_000),
   });
   if ([401, 403].includes(response.status)) {
+    if (mode === "agent" && response.status === 401) {
+      disconnectWorkspaceExpiryAgent(token);
+      throw new WorkspaceAgentSessionExpired();
+    }
     if (mode === "administrator" && response.status === 401) disconnectWorkspacePrices(token);
     throw new Error(
       mode === "agent"

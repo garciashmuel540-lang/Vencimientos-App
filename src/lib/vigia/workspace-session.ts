@@ -1,6 +1,8 @@
 const sessionKey = "vigia-workspace-price-session";
+const agentSessionKey = "vigia-workspace-expiry-agent";
 
 type StorageName = "sessionStorage" | "localStorage";
+export type WorkspaceExpiryAgentSession = { token: string; storeCode: string };
 
 function storage(name: StorageName): Storage | undefined {
   try {
@@ -52,4 +54,54 @@ export function saveWorkspacePriceSession(token: string, rememberOnDevice: boole
   disconnectWorkspacePrices();
   // Store only the server-issued session token, never the login credentials.
   return (rememberOnDevice && write("localStorage", token)) || write("sessionStorage", token);
+}
+
+function readAgentSession() {
+  try {
+    const raw = storage("localStorage")?.getItem(agentSessionKey);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (
+      saved && typeof saved === "object" &&
+      "owner" in saved && typeof saved.owner === "string" && saved.owner &&
+      "token" in saved && typeof saved.token === "string" && saved.token &&
+      "storeCode" in saved && typeof saved.storeCode === "string" && /^AMPM\d+$/.test(saved.storeCode)
+    ) {
+      return { owner: saved.owner, token: saved.token, storeCode: saved.storeCode };
+    }
+  } catch {
+    // Invalid or unavailable storage is equivalent to being disconnected.
+  }
+  return null;
+}
+
+export function workspaceExpiryAgentSession(owner: string): WorkspaceExpiryAgentSession | null {
+  const saved = readAgentSession();
+  return saved?.owner === owner ? { token: saved.token, storeCode: saved.storeCode } : null;
+}
+
+export function saveWorkspaceExpiryAgent(owner: string, { token, storeCode }: WorkspaceExpiryAgentSession) {
+  try {
+    const local = storage("localStorage");
+    if (!local) return false;
+    local.setItem(agentSessionKey, JSON.stringify({ owner, token, storeCode }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function disconnectWorkspaceExpiryAgent(expectedToken?: string) {
+  if (expectedToken !== undefined && readAgentSession()?.token !== expectedToken) return;
+  try {
+    storage("localStorage")?.removeItem(agentSessionKey);
+  } catch {
+    // Local storage may be unavailable.
+  }
+}
+
+export class WorkspaceAgentSessionExpired extends Error {
+  constructor() {
+    super("Venció la sesión de agente de Workspace. Volvé a conectarte.");
+  }
 }

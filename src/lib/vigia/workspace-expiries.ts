@@ -6,7 +6,7 @@ import {
   requestWorkspaceTable,
   workspacePriceBarcode,
 } from "./workspace-prices";
-import { workspacePriceSession } from "./workspace-session";
+import { workspacePriceSession, type WorkspaceExpiryAgentSession } from "./workspace-session";
 
 export type WorkspaceAgent = { id: string; nombre: string; turno: string | null };
 type Store = { id: string; nombre: string };
@@ -26,12 +26,7 @@ type UploadRow = ExpiryRecord & {
 
 const adminStoreCode = "AMPM74";
 
-export type WorkspaceExpiryAgentSession = {
-  token: string;
-  storeCode: string;
-};
-
-export async function connectExpiryAgent(username: string, password: string) {
+export async function connectExpiryAgent(username: string, password: string): Promise<WorkspaceExpiryAgentSession> {
   const login = await authenticateWorkspace(username, password);
   if (login.role !== "turno_pm") {
     throw new Error("Usá la cuenta de turno PM que abre el Semáforo de Agentes.");
