@@ -36,38 +36,19 @@ export function reconcileRecountCatalog(
     const exact = code ? byCode.get(code) : undefined;
     const conflicting =
       exact &&
+      key !== nameKey("Descripción pendiente") &&
       key.length >= 10 &&
       1 - distance(key, exact.key) / Math.max(key.length, exact.key.length) < 0.65;
     let match = conflicting ? undefined : exact;
-    if (!match) {
-      if (key.length >= 10) {
-        const scores = products
-          .flatMap((product) => {
-            if (!code && product.key !== key) return [];
-            if (Math.abs(product.key.length - key.length) > key.length * 0.25) return [];
-            const codeDifferences =
-              /^\d{7,14}$/.test(code) && code.length === product.barcode.length
-                ? [...code].filter((digit, i) => digit !== product.barcode[i]).length
-                : Infinity;
-            const similarCode = codeDifferences === 1;
-            const corroboratedCode = codeDifferences === 2 && key.length >= 16;
-            const similarity =
-              1 - distance(key, product.key) / Math.max(key.length, product.key.length);
-            if (similarity < (similarCode ? 0.74 : corroboratedCode ? 0.86 : 0.92)) return [];
-            return [
-              { product, score: similarity + (similarCode ? 0.14 : corroboratedCode ? 0.07 : 0) },
-            ];
-          })
-          .sort((a, b) => b.score - a.score);
-        const [best, runner] = scores;
-        if (best && (!runner || best.score - runner.score >= 0.07)) match = best.product;
-      }
+    if (!match && !code && key.length >= 10) {
+      const sameDescription = products.filter((product) => product.key === key);
+      if (sameDescription.length === 1) match = sameDescription[0];
     }
     return match
       ? {
           ...item,
           code: match.barcode,
-          name: match.name,
+          name: !code || key === nameKey("Descripción pendiente") ? match.name : item.name,
           category: match.category || item.category,
         }
       : conflicting

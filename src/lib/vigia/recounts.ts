@@ -72,7 +72,9 @@ const otherLabels =
 
 function columns(words: OCRWord[], height: number) {
   const code = words.find((w) => /^(codigo|barcode|sku|item)$/.test(label(w)));
-  const name = words.find((w) => /^(descripcion|producto|articulo|nombre)$/.test(label(w)));
+  // “Artículo” can belong to “Código de búsqueda de Artículo”.
+  const name = words.find((w) => label(w) === "descripcion") ??
+    words.find((w) => /^(producto|articulo|nombre)$/.test(label(w)));
   const stock = words.find((w) => stockLabels.test(label(w)));
   const physical = words.find((w) => physicalLabels.test(label(w)));
   if (!name || (!code && !stock && !physical)) return null;
@@ -128,7 +130,9 @@ function rowNumbers(words: OCRWord[]) {
         continue;
       }
     }
-    const value = quantity(word.text);
+    // Treat a pair of ink circles/parentheses as markup only inside a quantity column.
+    const circled = /^\((\d+)\)$/.exec(word.text);
+    const value = quantity(circled?.[1] ?? word.text);
     if (value !== null)
       tokens.push({ word, value: String(value), confidence: word.confidence ?? 100 });
   }
@@ -431,4 +435,20 @@ export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]):
     ...items.flatMap((item, index) => [...(inserted.get(index) ?? []), item]),
     ...(inserted.get(items.length) ?? []),
   ];
+}
+
+/** Cross-check model rows against visible print when the page OCR found a code column. */
+export function reconcileDocumentVision(local: RecountItem[], text: string, vision: RecountItem[]) {
+  const codes = new Set(local.map(productCode).filter(Boolean));
+  if (codes.size < 3) return mergeDocumentRows(vision, local);
+  const names = new Set(local.map(productName).filter(Boolean));
+  const printedCodes = new Set(text.toUpperCase().match(/[A-Z0-9]+/g) ?? []);
+  const printed = normal(text).replace(/[^a-z0-9]+/g, " ");
+  const supported = vision.filter((row) => {
+    const code = productCode(row);
+    const name = productName(row);
+    return codes.has(code) || names.has(name) || printedCodes.has(code) ||
+      (name.length >= 8 && (" " + printed + " ").includes(" " + name + " "));
+  });
+  return mergeDocumentRows(local, supported);
 }

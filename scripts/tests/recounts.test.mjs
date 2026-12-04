@@ -4,6 +4,7 @@ import {
   quantity,
   compareRecount,
   mergeDocumentRows,
+  reconcileDocumentVision,
   mergeRecountReread,
   readDocumentRows,
 } from "../../src/lib/vigia/recounts.ts";
@@ -273,4 +274,26 @@ test("OCR combines two header lines and separates physical stock, system stock a
   assert.equal(row.system, "19");
   assert.equal(row.suggestedPhysical, "0");
   assert.equal(row.physical, "");
+});
+
+test("compound article header, circled stock and printed pack sizes remain separate", () => {
+  const rows = readDocumentRows([
+    word("Código", 0, 0), word("de", 68, 0), word("búsqueda", 96, 0),
+    word("de", 190, 0), word("Artículo", 217, 0), word("Descripción", 350, 0),
+    word("Cantidad", 690, 0), word("Disponible", 790, 0),
+    word("7404001753669", 0, 40), word("Vive Original x 3 unidades", 350, 40), word("(12)", 690, 40),
+    word("022000005120", 0, 80), word("Five Cobalt 40.5 gramos", 350, 80), word("12", 690, 80),
+    word("022000005144", 0, 120), word("Five Rain 40.5 gramos", 350, 120), word("3", 690, 120),
+  ]);
+  assert.deepEqual(rows.map(r => [r.code, r.name, r.system]), [
+    ["7404001753669", "Vive Original x 3 unidades", "12"],
+    ["022000005120", "Five Cobalt 40.5 gramos", "12"],
+    ["022000005144", "Five Rain 40.5 gramos", "3"],
+  ]);
+  const extras = [{...rows[0], system:"3"}, {...rows[1], code:"123456789", name:"Ajeno"}];
+  const checked = reconcileDocumentVision(rows, rows.map(r => r.raw).join("\n"), extras);
+  assert.equal(checked.length, 3);
+  assert.equal(checked[0].system, "");
+  const reconciled = reconcileRecountCatalog(rows, [{barcode:"999999999999", name:rows[1].name}]);
+  assert.equal(reconciled[1].code, rows[1].code);
 });
