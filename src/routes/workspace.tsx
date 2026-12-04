@@ -5,6 +5,8 @@ import {
   ClipboardCheck,
   ClipboardList,
   ChevronRight,
+  Clock3,
+  ExternalLink,
   FileText,
   LayoutDashboard,
   Map,
@@ -36,6 +38,7 @@ const sections = [
       { path: "/dashboard", label: "Pizarra y chat", icon: LayoutDashboard },
       { path: "/checklist", label: "Checklist de actividades", icon: ClipboardCheck },
       { path: "/checklist-agentes", label: "Checklist de agentes AM-PM", icon: ClipboardList },
+      { href: "https://marcajeampm.vercel.app/", label: "Marcaje AMPM", icon: Clock3 },
       { path: "/quejas", label: "Quejas de clientes", icon: MessageCircle },
     ],
   },
@@ -86,8 +89,8 @@ function WorkspacePage() {
               <Label htmlFor="workspace-mobile-view">Vista móvil en Vigía</Label>
               <p id="workspace-mobile-help" className="text-sm text-muted-foreground">
                 {mobile
-                  ? "Los accesos se abren dentro de Vigía. Workspace puede pedirte iniciar sesión."
-                  : "Los accesos se abren en el navegador con su sesión de Workspace."}
+                  ? "El portal de Workspace se abre dentro de Vigía y puede pedirte iniciar sesión."
+                  : "El portal de Workspace se abre en el navegador con su propia sesión."}
               </p>
             </div>
             <Switch
@@ -105,9 +108,23 @@ function WorkspacePage() {
           <section key={title} className="neu-panel rounded-xl p-3">
             <h2 className="px-2 pb-2 text-sm font-semibold text-muted-foreground">{title}</h2>
             <ul className="grid gap-1 sm:grid-cols-2">
-              {links.map(({ path, label, icon: Icon }) => (
-                <li key={path}>
-                  {path === "/cambios-precio" ? (
+              {links.map(({ path, href, label, icon: Icon }) => (
+                <li key={path ?? href}>
+                  {href !== undefined ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={shortcutClass}
+                    >
+                      <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                      <span className="flex-1">{label}</span>
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                    </a>
+                  ) : path === "/cambios-precio" ? (
                     <Link to="/workspace-precios" className={shortcutClass}>
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
                       <span>{label}</span>
