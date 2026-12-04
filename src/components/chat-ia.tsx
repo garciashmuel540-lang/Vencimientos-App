@@ -1,7 +1,7 @@
-import { streamWorkspaceChat, workspaceChatScope, type WorkspaceTopic } from "@/lib/vigia/ai/workspace-chat";
+import { streamWorkspaceChat, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Send, X, Volume2, VolumeX, Square, Play } from "lucide-react";
@@ -51,30 +51,12 @@ interface Message {
   role: "user" | "model";
   text: string;
   localSchedule?: boolean;
-  workspaceTopic?: WorkspaceTopic;
+  workspaceScope?: WorkspaceScope;
   workspaceTurn?: string;
   privateOwner?: string;
 }
 
-const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceTopic);
-
-function WorkspaceAnswer({ text }: { text: string }) {
-  return <div className="space-y-2 [overflow-wrap:anywhere]">
-    {text.trim().split(/\n{2,}/).map((section, index) => {
-      const isSource = index === 0 && section.startsWith("Workspace · ");
-      const lineBreak = section.indexOf("\n");
-      if (section.startsWith("• ") && lineBreak > 0) {
-        return <div key={index} className="border-l-2 border-border pl-3">
-          <div className="text-xs font-semibold text-muted-foreground">{section.slice(2, lineBreak)}</div>
-          <p className="whitespace-pre-line leading-relaxed">{section.slice(lineBreak + 1)}</p>
-        </div>;
-      }
-      return <p key={index} className={cn("whitespace-pre-line leading-relaxed", isSource && "text-xs text-muted-foreground")}>
-        {section}
-      </p>;
-    })}
-  </div>;
-}
+const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceScope);
 
 const STOP_WORDS = new Set([
   "que", "como", "cual", "donde", "cuando", "porque",
@@ -159,6 +141,7 @@ export function ChatIA() {
   } | null>(null);
   const [userEmails, setUserEmails] = useState<Map<string, string>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastAutoScroll = useRef<{ panel: HTMLDivElement; count: number; top: number } | null>(null);
 
   const focus = useChatFocus((s) => s.focused);
 
@@ -167,17 +150,27 @@ export function ChatIA() {
   const settings = useVigiaStore((s) => s.settings);
   const soonWithin = Math.max(...settings.days, 30);
   const hasDraft = Boolean(input.trim());
-  const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceTopic);
+  const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceScope);
   const workspaceRead = useRef<AbortController | null>(null);
   let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
   if (activeVoice?.status === "playing") mascotMood = "speaking";
   if (loading) mascotMood = streaming ? "replying" : "thinking";
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, loading]);
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    if (!open || !panel) return;
+    const previous = lastAutoScroll.current;
+    // Si la persona está leyendo otra parte de la conversación, respetá su posición.
+    if (previous?.panel === panel && previous.count === messages.length &&
+      Math.abs(panel.scrollTop - previous.top) > 16) return;
+    const answer = panel.querySelector<HTMLElement>(`[data-som-answer="${messages.length - 1}"]`);
+    const end = panel.scrollHeight - panel.clientHeight;
+    const answerStart = answer
+      ? panel.scrollTop + answer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12
+      : end;
+    panel.scrollTop = Math.min(end, answerStart);
+    lastAutoScroll.current = { panel, count: messages.length, top: panel.scrollTop };
+  }, [messages, loading, open]);
 
   useEffect(() => {
     if (observedTurn.current === completedTurn) return;
@@ -666,11 +659,11 @@ export function ChatIA() {
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
-    const workspaceTopic = workspaceChatScope(q, messages.at(-1)?.workspaceTopic);
-    const scheduleScope = workspaceTopic ? null :
+    const workspaceScope = workspaceChatScope(q, messages.at(-1)?.workspaceScope);
+    const scheduleScope = workspaceScope ? null :
       ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
     ritmoPending.current = null;
-    const privateContext = workspaceTopic ? { workspaceTopic, privateOwner: user?.id } :
+    const privateContext = workspaceScope ? { workspaceScope, privateOwner: user?.id } :
       scheduleScope ? { localSchedule: true, privateOwner: user?.id } : {};
     const userMsg: Message = { role: "user", text: q, ...privateContext };
     const nextMessages = [...messages, userMsg];
@@ -679,27 +672,23 @@ export function ChatIA() {
     setLoading(true);
     const placeholder: Message = {
       role: "model", text: "", ...privateContext,
-      ...(workspaceTopic && { workspaceTurn: crypto.randomUUID() }),
+      ...(workspaceScope && { workspaceTurn: crypto.randomUUID() }),
     };
     setMessages([...nextMessages, placeholder]);
 
     try {
-      if (workspaceTopic) {
-        if (!user) {
+      if (workspaceScope) {
+        if (!user && workspaceScope !== "clarify") {
           appendToLastModel("Iniciá sesión en Vigía para consultar Workspace.", placeholder);
           return;
         }
         const controller = new AbortController();
         workspaceRead.current = controller;
         try {
-          for await (const text of streamWorkspaceChat(workspaceTopic, q)) {
-            const chunks = text.match(/(?:\s*\S+){1,4}\s*/gu) ?? [text];
-            for (const chunk of chunks) {
-              if (controller.signal.aborted) return;
-              setStreaming(true);
-              appendToLastModel(chunk, placeholder);
-              if (chunks.length > 1) await new Promise((resolve) => setTimeout(resolve, 24));
-            }
+          for await (const text of streamWorkspaceChat(workspaceScope, q)) {
+            if (controller.signal.aborted) return;
+            setStreaming(true);
+            appendToLastModel(text, placeholder);
           }
         } finally {
           if (workspaceRead.current === controller) workspaceRead.current = null;
@@ -915,7 +904,7 @@ export function ChatIA() {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Error desconocido";
-      appendToLastModel(`⚠️ ${msg}`, workspaceTopic ? placeholder : undefined);
+      appendToLastModel(`⚠️ ${msg}`, workspaceScope ? placeholder : undefined);
     } finally {
       setStreaming(false);
       setLoading(false);
@@ -955,7 +944,7 @@ export function ChatIA() {
           </header>
           <div
             ref={scrollRef}
-            className="flex-1 space-y-3 overflow-y-auto px-4 py-3"
+            className="flex-1 space-y-3 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
           >
             {messages.length === 0 && (
               <div className="space-y-3">
@@ -994,10 +983,18 @@ export function ChatIA() {
                 >
                   {m.role === "model" ? (
                     <>
-                      <div data-som-answer={i} className="[overflow-wrap:anywhere]">
-                        {m.workspaceTopic ? <WorkspaceAnswer text={m.text} /> : m.localSchedule ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
+                      <div data-som-answer={i} className="space-y-3 leading-relaxed [overflow-wrap:anywhere]">
+                        {m.localSchedule ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
+                      disallowedElements={m.workspaceScope ? ["a", "img"] : undefined}
+                      unwrapDisallowed
                       components={{
+                        h3: ({ children }) => (
+                          <h3 className="border-b border-border pb-1">{children}</h3>
+                        ),
+                        h4: ({ children }) => <h4 className="font-semibold">{children}</h4>,
+                        ul: ({ children }) => <ul className="list-disc space-y-1.5">{children}</ul>,
+                        ol: ({ children }) => <ol className="list-decimal space-y-1.5">{children}</ol>,
                         table: ({ children }) => (
                           <div className="my-2 max-w-full overflow-x-auto rounded-lg border border-border" tabIndex={0}
                             role="region" aria-label="Tabla de la respuesta de Sôm">
