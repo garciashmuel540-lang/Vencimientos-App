@@ -1,4 +1,6 @@
 import { createWorker, PSM, type Worker } from "tesseract.js";
+import { circledStockCell } from "./recount-circles";
+import { straightenInventoryPage } from "./recount-deskew";
 import { detectInventoryGrid, sampleInventoryCell } from "./recount-grid";
 import {
   readPrintNumber,
@@ -8,6 +10,7 @@ import {
 } from "./recount-glyphs";
 import {
   mergeDocumentRows,
+  reconcileDocumentVision,
   quantity,
   readDocumentTable,
   type OCRWord,
@@ -193,6 +196,64 @@ async function readGrid(
   return items;
 }
 
+async function checkCircledStock(
+  worker: Worker,
+  image: ImageData,
+  words: OCRWord[],
+  signal?: AbortSignal,
+) {
+  const verified = new Map<string, string>();
+  const grid = detectInventoryGrid(image, words);
+  if (!grid || grid.stockRight) return verified;
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_WORD,
+    tessedit_char_whitelist: "0123456789.,-",
+  });
+  for (let row = 0; row < grid.rules.length - 1; row++) {
+    signal?.throwIfAborted();
+    const upper = grid.rules[row],
+      lower = grid.rules[row + 1];
+    const codes = words.filter(({ text, bbox }) => {
+      const x = (bbox.x0 + bbox.x1) / 2,
+        y = (bbox.y0 + bbox.y1) / 2;
+      return (
+        /^[|]*(?:\d{5,18}|[a-z]{2,12}\d{3,12})[|]*$/i.test(text) &&
+        x < grid.description.x &&
+        y > upper.y + (x - grid.rail) * upper.slope &&
+        y < lower.y + (x - grid.rail) * lower.slope
+      );
+    });
+    if (codes.length !== 1) continue;
+    const cell = circledStockCell(image, grid, row);
+    if (!cell) continue;
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_WORD });
+    const { data } = await worker.recognize(cell);
+    const code = codes[0].text.replace(/\|/g, "").toUpperCase();
+    const value = printedAmount(data.text);
+    let confirmed = value !== null && data.confidence >= 82;
+    if (!confirmed) {
+      // Re-read a compact, higher-contrast crop with line segmentation. Agreement
+      // across both crops is necessary for the less confident circled numerals.
+      const small = document.createElement("canvas");
+      small.width = Math.ceil(cell.width / 2);
+      small.height = Math.ceil(cell.height / 2);
+      const ctx = small.getContext("2d")!;
+      ctx.filter = "contrast(180%)";
+      ctx.drawImage(cell, 0, 0, small.width, small.height);
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE });
+      const { data: retry } = await worker.recognize(small);
+      confirmed =
+        value !== null &&
+        printedAmount(retry.text) === value &&
+        Math.max(data.confidence, retry.confidence) >= 60 &&
+        Math.min(data.confidence, retry.confidence) >= 30;
+    }
+    verified.set(code, !verified.has(code) && confirmed && value !== null ? value : "");
+    cell.width = cell.height = 0;
+  }
+  return verified;
+}
+
 async function readPageWords(worker: Worker, canvas: HTMLCanvasElement, mode: PSM) {
   await worker.setParameters({
     tessedit_pageseg_mode: mode,
@@ -334,6 +395,7 @@ export async function readRecountPhotos(
       const photo = images[i];
       onProgress(`Leyendo página ${i + 1} de ${images.length}…`);
       const visionPromise = readVision?.(photo).catch(() => null);
+      let circles = new Map<string, string>();
       let local: ScannedPage = { items: [], text: "", failed: true };
       const canvas = document.createElement("canvas");
       try {
@@ -352,6 +414,7 @@ export async function readRecountPhotos(
         } finally {
           bitmap.close();
         }
+        straightenInventoryPage(canvas);
         const page = await readPageWords(worker, canvas, PSM.SPARSE_TEXT);
         signal?.throwIfAborted();
         const table = readDocumentTable(page.words);
@@ -371,7 +434,7 @@ export async function readRecountPhotos(
               onProgress,
               signal,
             );
-            if (grid?.length) local.items = mergeDocumentRows(grid, local.items);
+            if (grid?.length) local.items = mergeDocumentRows(local.items, grid);
           }
           if (needsDetail(local.items)) {
             signal?.throwIfAborted();
@@ -383,6 +446,12 @@ export async function readRecountPhotos(
             if (!local.text.trim()) local.text = alternate.text;
           }
         }
+        circles = await checkCircledStock(
+          worker,
+          ctx.getImageData(0, 0, canvas.width, canvas.height),
+          page.words,
+          signal,
+        );
       } catch {
         signal?.throwIfAborted();
       } finally {
@@ -390,11 +459,24 @@ export async function readRecountPhotos(
       }
       const vision = await visionPromise;
       signal?.throwIfAborted();
+      const items = vision?.length
+        ? reconcileDocumentVision(
+            local.items,
+            local.text,
+            vision.map((row) => ({ ...row, id: crypto.randomUUID() })),
+          )
+        : local.items;
+      for (const item of items) {
+        const amount = circles.get(item.code);
+        if (
+          amount === undefined ||
+          items.some((other) => other !== item && other.code === item.code)
+        )
+          continue;
+        item.system = item.system.startsWith("-") && !amount.startsWith("-") ? "" : amount;
+        item.candidates = item.system ? [item.system] : [];
+      }
       if (vision?.length) {
-        const items = mergeDocumentRows(
-          vision.map((row) => ({ ...row, id: crypto.randomUUID() })),
-          local.items,
-        );
         const visionText = items
           .map((row) => [row.raw, row.notes].filter(Boolean).join(" · Nota: "))
           .join("\n");

@@ -36,12 +36,14 @@ export function detectInventoryGrid(image: ImageData, words: OCRWord[]): Invento
   const sameHeader = (word: OCRWord) =>
     Math.abs(word.bbox.y0 - stock.bbox.y0) < font * 1.3 && word.bbox.x0 < stock.bbox.x0;
   const code = words.find((w) => sameHeader(w) && /^(c.digo|[ií]tem)\b/.test(normalize(w.text)));
-  const description = words.find(
-    (w) =>
-      sameHeader(w) &&
-      /^(descr|producto|art.culo)/.test(normalize(w.text)) &&
-      w.bbox.x0 > (code?.bbox.x0 ?? 0) + width * 0.18,
-  );
+  const description =
+    words.find((w) => sameHeader(w) && /^descr/.test(normalize(w.text))) ??
+    words.find(
+      (w) =>
+        sameHeader(w) &&
+        /^(descr|producto|art.culo)/.test(normalize(w.text)) &&
+        w.bbox.x0 > (code?.bbox.x0 ?? 0) + width * 0.18,
+    );
   if (!code || !description || font < 5) return null;
   const rail = Math.round(Math.min(width - font * 4, stock.bbox.x0 + font * 10.5));
   const pixel = (x: number, y: number) => data[(Math.round(y) * width + Math.round(x)) * 4] ?? 255;
@@ -139,7 +141,7 @@ export function sampleInventoryCell(
   const left =
     column.x +
     (upper.y - grid.headerY) * column.slope +
-    (field === "identity" || stockRight ? 3 : -lineHeight * (wide ? 0.43 : 0.24));
+    (field === "identity" || stockRight || !wide ? 3 : -lineHeight * 0.43);
   const right =
     field === "identity"
       ? grid.stock.x + (upper.y - grid.headerY) * grid.stock.slope - 5
