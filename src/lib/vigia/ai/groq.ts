@@ -10,6 +10,39 @@ import { INTERNAL_TOOLS, SYSTEM_PROMPT } from "./tools";
 
 const MODEL = "openai/gpt-oss-120b";
 
+export async function groqVisionJson(
+  photo: string,
+  prompt: string,
+  options: { maxOutputTokens: number; system?: string; signal?: AbortSignal },
+) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return null;
+  const groq = new Groq({ apiKey, timeout: 24000, maxRetries: 0 });
+  const { maxOutputTokens, system, signal } = options;
+  const response = await groq.chat.completions.create(
+    {
+      model: "qwen/qwen3.8-27b",
+      temperature: 0,
+      reasoning_effort: "none",
+      max_completion_tokens: maxOutputTokens,
+      response_format: { type: "json_object" },
+      messages: [
+        ...(system ? [{ role: "system" as const, content: system }] : []),
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: photo } },
+          ],
+        },
+      ],
+    },
+    { signal },
+  );
+  const choice = response.choices[0];
+  return choice?.finish_reason === "stop" ? choice.message.content : null;
+}
+
 function convertToolsToGroq(tools: InternalTool[]) {
   return tools.map((t) => ({
     type: "function" as const,

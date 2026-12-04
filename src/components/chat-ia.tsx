@@ -4,7 +4,7 @@ import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Send, X, Volume2, VolumeX, Square, Play } from "lucide-react";
+import { ImagePlus, Send, X, Volume2, VolumeX, Square, Play } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,7 @@ import {
   type FSCountRow,
 } from "@/lib/data/food-service-supabase";
 import { calcFSItem } from "@/lib/vigia/food-service-calc";
+import { isVisionPhoto, preparePhoto } from "@/lib/vigia/photo";
 
 interface Message {
   role: "user" | "model";
@@ -53,11 +54,43 @@ interface Message {
   localSchedule?: boolean;
   workspaceScope?: WorkspaceScope;
   workspaceBlackDate?: string;
-  workspaceTurn?: string;
+  privateTurn?: string;
+  photoTurn?: boolean;
+  photo?: string;
   privateOwner?: string;
 }
 
-const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceScope);
+const isPrivate = (message?: Message) =>
+  Boolean(message?.localSchedule || message?.workspaceScope || message?.photoTurn);
+
+async function* readSomChunks(stream: ReadableStream<string>): AsyncGenerator<ChatChunk> {
+  const reader = stream.getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += value;
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = buffer.slice(0, newlineIndex).trim();
+        buffer = buffer.slice(newlineIndex + 1);
+        newlineIndex = buffer.indexOf("\n");
+        if (!line) continue;
+        let chunk: ChatChunk;
+        try {
+          chunk = JSON.parse(line) as ChatChunk;
+        } catch {
+          continue;
+        }
+        yield chunk;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 
 const STOP_WORDS = new Set([
   "que", "como", "cual", "donde", "cuando", "porque",
@@ -126,6 +159,11 @@ export function ChatIA() {
   const open = useChatFocus((s) => s.autoOpen);
   const openChat = useChatFocus((s) => s.openChat);
   const [input, setInput] = useState("");
+  const [photo, setPhoto] = useState<{ url: string; name: string } | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photoSelection = useRef(0);
   const { user } = useSupabaseAuth();
   const ritmoSelection = useRef<{ owner: string; store: string; personId: string } | null>(null);
   const ritmoPending = useRef<{ owner: string; scope: NonNullable<ReturnType<typeof ritmoChatScope>> } | null>(null);
@@ -150,9 +188,9 @@ export function ChatIA() {
   const products = useVigiaStore((s) => s.products);
   const settings = useVigiaStore((s) => s.settings);
   const soonWithin = Math.max(...settings.days, 30);
-  const hasDraft = Boolean(input.trim());
+  const hasDraft = Boolean(input.trim() || photo);
   const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceScope);
-  const workspaceRead = useRef<AbortController | null>(null);
+  const privateRead = useRef<AbortController | null>(null);
   let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
   if (activeVoice?.status === "playing") mascotMood = "speaking";
   if (loading) mascotMood = streaming ? "replying" : "thinking";
@@ -184,7 +222,11 @@ export function ChatIA() {
   }, [auto, completedTurn, messages, open, pendingAction, playVoice]);
 
   useEffect(() => {
-    workspaceRead.current?.abort();
+    privateRead.current?.abort();
+    photoSelection.current++;
+    setPhoto(null);
+    setPreparingPhoto(false);
+    setPhotoError("");
     ritmoPending.current = null;
     ritmoSelection.current = null;
     setMessages((previous) => previous.some(isPrivate)
@@ -238,14 +280,31 @@ export function ChatIA() {
     setMessages((prev) => {
       const updated = [...prev];
       const last = updated[updated.length - 1];
-      const matches = !expected || (expected.workspaceTurn
-        ? last?.workspaceTurn === expected.workspaceTurn
+      const matches = !expected || (expected.privateTurn
+        ? last?.privateTurn === expected.privateTurn
         : last === expected);
       if (last && last.role === "model" && matches) {
         updated[updated.length - 1] = { ...last, text: last.text + text };
       }
       return updated;
     });
+  }
+
+  async function selectPhoto(file?: File) {
+    if (!file || loading || preparingPhoto) return;
+    const selection = ++photoSelection.current;
+    setPreparingPhoto(true);
+    setPhotoError("");
+    try {
+      const url = await preparePhoto(file);
+      if (!isVisionPhoto(url)) throw new Error("Elegí una foto más pequeña para enviarla a Sôm.");
+      if (photoSelection.current === selection) setPhoto({ url, name: file.name });
+    } catch (error) {
+      if (photoSelection.current === selection)
+        setPhotoError(error instanceof Error ? error.message : "No se pudo abrir la foto.");
+    } finally {
+      if (photoSelection.current === selection) setPreparingPhoto(false);
+    }
   }
 
   async function runAction(name: string, args: Record<string, unknown>, requestCounts?: FSCountRow[]) {
@@ -655,17 +714,19 @@ export function ChatIA() {
   }
 
   async function send(question: string) {
-    const q = question.trim();
-    if (!q || loading) return;
+    const caption = question.trim();
+    const attached = photo?.url;
+    if ((!caption && !attached) || loading || preparingPhoto) return;
+    const q = caption || "¿Qué ves en esta foto?";
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
     const previous = messages.at(-1);
-    const workspaceScope = workspaceChatScope(q, previous?.workspaceScope);
+    const workspaceScope = attached ? null : workspaceChatScope(q, previous?.workspaceScope);
     const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
-    const scheduleScope = workspaceScope ? null :
+    const scheduleScope = workspaceScope || attached ? null :
       ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
     ritmoPending.current = null;
     const privateContext = workspaceScope ? {
@@ -673,17 +734,22 @@ export function ChatIA() {
       workspaceBlackDate: blackDay && "date" in blackDay ? blackDay.date : undefined,
       privateOwner: user?.id,
     } :
-      scheduleScope ? { localSchedule: true, privateOwner: user?.id } : {};
-    const userMsg: Message = { role: "user", text: q, ...privateContext };
+      scheduleScope ? { localSchedule: true, privateOwner: user?.id } :
+      attached ? { photoTurn: true, privateOwner: user?.id } : {};
+    const userMsg: Message = { role: "user", text: caption, photo: attached, ...privateContext };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
     setInput("");
+    setPhoto(null);
+    setPhotoError("");
     setLoading(true);
     const placeholder: Message = {
       role: "model", text: "", ...privateContext,
-      ...(workspaceScope && { workspaceTurn: crypto.randomUUID() }),
+      ...((workspaceScope || attached) && { privateTurn: crypto.randomUUID() }),
     };
     setMessages([...nextMessages, placeholder]);
+    const photoRequest = attached ? new AbortController() : undefined;
+    if (photoRequest) privateRead.current = photoRequest;
 
     try {
       if (workspaceScope) {
@@ -692,7 +758,7 @@ export function ChatIA() {
           return;
         }
         const controller = new AbortController();
-        workspaceRead.current = controller;
+        privateRead.current = controller;
         try {
           for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay, controller.signal)) {
             if (controller.signal.aborted) return;
@@ -700,7 +766,7 @@ export function ChatIA() {
             appendToLastModel(text, placeholder);
           }
         } finally {
-          if (workspaceRead.current === controller) workspaceRead.current = null;
+          if (privateRead.current === controller) privateRead.current = null;
         }
         return;
       }
@@ -720,7 +786,7 @@ export function ChatIA() {
         appendToLastModel(answer.text);
         return;
       }
-      const direct = localIntent(q);
+      const direct = attached ? null : localIntent(q);
       if (direct?.reply) {
         appendToLastModel(direct.reply);
         return;
@@ -730,12 +796,33 @@ export function ChatIA() {
         return;
       }
       const session = (await supabase?.auth.getSession())?.data.session;
+      if (photoRequest?.signal.aborted) return;
       if (!session) throw new Error("Iniciá sesión para consultar a Sôm.");
       const now = new Date();
       const localTime = { timeZone: "America/Managua" };
       const today = new Intl.DateTimeFormat("en-CA", {
         ...localTime, year: "numeric", month: "2-digit", day: "2-digit",
       }).format(now);
+      if (attached && photoRequest) {
+        const stream = await askVigiaFn({
+          data: {
+            accessToken: session.access_token,
+            photo: attached,
+            context: { question: q, today, products: [], history: [] },
+          },
+          signal: photoRequest.signal,
+        });
+        for await (const chunk of readSomChunks(stream)) {
+          if (photoRequest.signal.aborted) return;
+          if (chunk.type === "text") {
+            setStreaming(true);
+            appendToLastModel(chunk.content, placeholder);
+          } else if (chunk.type === "error") {
+            appendToLastModel(`⚠️ ${chunk.content}`, placeholder);
+          }
+        }
+        return;
+      }
       const dayOfWeek = new Intl.DateTimeFormat("es-NI", { ...localTime, weekday: "long" }).format(now);
       const keywords = q.toLowerCase().match(/[\p{L}\p{N}]+/gu)
         ?.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)) ?? [];
@@ -866,55 +953,37 @@ export function ChatIA() {
         },
       });
 
-      const reader = stream.getReader();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += value;
-
-        let newlineIndex: number;
-        while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
-          const line = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          if (!line) continue;
-
-          let chunk: ChatChunk;
-          try {
-            chunk = JSON.parse(line) as ChatChunk;
-          } catch {
-            continue;
-          }
-
-          if (chunk.type === "text") {
-            if (chunk.content.trim()) setStreaming(true);
-            appendToLastModel(chunk.content);
-          } else if (chunk.type === "reset") {
-            setStreaming(false);
-            setMessages((prev) => prev.map((message, index) =>
-              index === prev.length - 1 && message.role === "model"
-                ? { ...message, text: "" } : message));
-          } else if (chunk.type === "error") {
-            appendToLastModel(`⚠️ ${chunk.content}`);
-          } else if (chunk.type === "action") {
-            if (chunk.requiresConfirmation) {
-              setPendingAction({
-                name: chunk.name,
-                args: chunk.args,
-                label: chunk.confirmationLabel ?? "Confirmar acción",
-              });
-            } else {
-              const confirm = await runAction(chunk.name, chunk.args, requestCounts);
-              appendToLastModel(`\n\n${confirm}`);
-            }
+      for await (const chunk of readSomChunks(stream)) {
+        if (chunk.type === "text") {
+          if (chunk.content.trim()) setStreaming(true);
+          appendToLastModel(chunk.content);
+        } else if (chunk.type === "reset") {
+          setStreaming(false);
+          setMessages((prev) => prev.map((message, index) =>
+            index === prev.length - 1 && message.role === "model"
+              ? { ...message, text: "" } : message));
+        } else if (chunk.type === "error") {
+          appendToLastModel(`⚠️ ${chunk.content}`);
+        } else if (chunk.type === "action") {
+          if (chunk.requiresConfirmation) {
+            setPendingAction({
+              name: chunk.name,
+              args: chunk.args,
+              label: chunk.confirmationLabel ?? "Confirmar acción",
+            });
+          } else {
+            const confirm = await runAction(chunk.name, chunk.args, requestCounts);
+            appendToLastModel(`\n\n${confirm}`);
           }
         }
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Error desconocido";
-      appendToLastModel(`⚠️ ${msg}`, workspaceScope ? placeholder : undefined);
+      if (!photoRequest?.signal.aborted) {
+        const msg = e instanceof Error ? e.message : "Error desconocido";
+        appendToLastModel(`⚠️ ${msg}`, workspaceScope || attached ? placeholder : undefined);
+      }
     } finally {
+      if (photoRequest && privateRead.current === photoRequest) privateRead.current = null;
       setStreaming(false);
       setLoading(false);
       setCompletedTurn((turn) => turn + 1);
@@ -1028,7 +1097,12 @@ export function ChatIA() {
                       )}
                     </>
                   ) : (
-                    m.text
+                    <div className="space-y-2 break-words">
+                      {m.photo && (
+                        <img src={m.photo} alt="Foto enviada" className="max-h-52 w-auto max-w-full rounded-lg object-contain" />
+                      )}
+                      {m.text && <p>{m.text}</p>}
+                    </div>
                   )}
                 </div>
               );
@@ -1047,27 +1121,58 @@ export function ChatIA() {
               e.preventDefault();
               void send(input);
             }}
-            className="flex items-center gap-2 border-t border-border p-3"
+            className="space-y-2 border-t border-border p-3"
             style={{
               paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))",
             }}
           >
-            <input
-              aria-label="Mensaje para Sôm"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Escribe tu pregunta o pídele algo…"
-              disabled={loading}
-              className="neu-well min-w-0 flex-1 rounded-full border border-input/60 bg-background px-4 py-2 text-sm outline-none focus:border-primary"
-            />
-            <Button
-              type="submit"
-              size="icon"
-              disabled={loading || !hasDraft}
-              aria-label="Enviar"
-            >
-              <Send className="size-4" />
-            </Button>
+            {photo && (
+              <div className="flex items-center gap-2 rounded-lg border border-border p-2">
+                <img src={photo.url} alt="Foto adjunta" className="size-11 shrink-0 rounded-md object-cover" />
+                <span className="min-w-0 flex-1 truncate text-sm">{photo.name}</span>
+                <Button type="button" variant="ghost" size="icon" aria-label="Quitar foto"
+                  onClick={() => { setPhoto(null); setPhotoError(""); }}>
+                  <X className="size-4" />
+                </Button>
+              </div>
+            )}
+            {preparingPhoto && <p role="status" className="text-xs text-muted-foreground">Preparando foto…</p>}
+            {photoError && <p role="alert" className="text-sm text-destructive">{photoError}</p>}
+            <div className="flex items-center gap-2">
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/*"
+                aria-label="Elegir foto de la galería"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void selectPhoto(file);
+                }}
+              />
+              <Button type="button" variant="ghost" size="sm" className="min-h-11 shrink-0 px-2"
+                disabled={loading || preparingPhoto} onClick={() => photoInput.current?.click()}>
+                <ImagePlus aria-hidden="true" className="size-4" />
+                {photo ? "Cambiar foto" : "Subir foto"}
+              </Button>
+              <input
+                aria-label="Mensaje para Sôm"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={photo ? "Preguntá sobre la foto…" : "Escribe tu pregunta o pídele algo…"}
+                disabled={loading}
+                className="neu-well min-w-0 flex-1 rounded-full border border-input/60 bg-background px-4 py-2 text-sm outline-none focus:border-primary"
+              />
+              <Button
+                type="submit"
+                size="icon"
+                disabled={loading || preparingPhoto || !hasDraft}
+                aria-label="Enviar"
+              >
+                <Send className="size-4" />
+              </Button>
+            </div>
           </form>
           </Dialog.Content>
         </Dialog.Portal>

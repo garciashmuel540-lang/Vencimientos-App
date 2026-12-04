@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
+import { isVisionPhoto } from "./photo";
 import { readInventoryDocument } from "./recount-vision-provider";
 
 export const readRecountVisionFn = createServerFn({ method: "POST" })
@@ -8,9 +9,7 @@ export const readRecountVisionFn = createServerFn({ method: "POST" })
       typeof raw?.accessToken !== "string" ||
       !raw.accessToken ||
       raw.accessToken.length > 12000 ||
-      typeof raw.photo !== "string" ||
-      raw.photo.length > 2_800_000 ||
-      !/^data:image\/jpeg;base64,\/9j\//.test(raw.photo)
+      !isVisionPhoto(raw.photo)
     ) {
       throw new Error("No se pudo preparar la foto para la lectura con IA.");
     }

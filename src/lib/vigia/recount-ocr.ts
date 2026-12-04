@@ -2,6 +2,7 @@ import { createWorker, PSM, type Worker } from "tesseract.js";
 import { circledStockCell } from "./recount-circles";
 import { straightenInventoryPage } from "./recount-deskew";
 import { detectInventoryGrid, sampleInventoryCell } from "./recount-grid";
+import { preparePhoto } from "./photo";
 import {
   readPrintNumber,
   printNumberExamples,
@@ -492,24 +493,5 @@ export async function readRecountPhotos(
 
 export async function prepareRecountPhoto(file: Blob): Promise<string> {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("Usá una foto JPG, PNG o WebP.");
-  if (file.size > 25 * 1024 * 1024)
-    throw new Error("La foto supera 25 MB. Elegí una imagen más pequeña.");
-  const image = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  try {
-    const ratio = Math.min(1, 2200 / Math.max(image.width, image.height));
-    canvas.width = Math.round(image.width * ratio);
-    canvas.height = Math.round(image.height * ratio);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("No se pudo preparar la fotografía.");
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    let photo = canvas.toDataURL("image/jpeg", 0.9);
-    if (photo.length > 2_600_000) photo = canvas.toDataURL("image/jpeg", 0.76);
-    return photo;
-  } finally {
-    image.close();
-    canvas.width = canvas.height = 0;
-  }
+  return preparePhoto(file);
 }

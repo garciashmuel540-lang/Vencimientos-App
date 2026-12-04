@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import type { ChatContext, ChatChunk } from "./ai/types";
 import { streamSom } from "./ai/providers";
+import { isVisionPhoto } from "./photo";
 
 export type { ChatContext, ChatChunk, ChatProduct, ChatHistoryMsg, CatalogMatch } from "./ai/types";
 
@@ -11,14 +12,30 @@ function bounded<T>(value: T[] | undefined, limit: number): T[] {
 }
 
 export const askVigiaFn = createServerFn({ method: "POST" })
-  .validator((raw: unknown): { accessToken: string; context: ChatContext } => {
-    const input = raw as { accessToken?: unknown; context?: ChatContext } | null;
+  .validator((raw: unknown): { accessToken: string; context: ChatContext; photo?: string } => {
+    const input = raw as { accessToken?: unknown; context?: ChatContext; photo?: unknown } | null;
     const ctx = input?.context;
     if (!ctx || typeof ctx.question !== "string" || !ctx.question.trim()) {
       throw new Error("Falta la pregunta.");
     }
     if (typeof input.accessToken !== "string" || !input.accessToken) {
       throw new Error("Iniciá sesión para consultar a Sôm.");
+    }
+    const photo = input.photo;
+    if (photo !== undefined && !isVisionPhoto(photo)) {
+      throw new Error("No se pudo preparar la foto. Probá con una imagen más pequeña.");
+    }
+    if (photo) {
+      return {
+        accessToken: input.accessToken,
+        photo,
+        context: {
+          today: ctx.today ?? new Date().toISOString().slice(0, 10),
+          question: ctx.question.trim().slice(0, 1000),
+          products: [],
+          history: [],
+        },
+      };
     }
     return {
       accessToken: input.accessToken,
@@ -70,7 +87,7 @@ export const askVigiaFn = createServerFn({ method: "POST" })
     if (error || !user) throw new Error("Volvé a iniciar sesión para consultar a Sôm.");
 
     const abort = new AbortController();
-    const iterator = streamSom(data.context, abort.signal);
+    const iterator = streamSom(data.context, abort.signal, data.photo);
     return new ReadableStream<string>({
       async pull(controller) {
         try {

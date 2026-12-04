@@ -5,7 +5,7 @@ import test from "node:test";
 const vigia = new URL("../../src/lib/vigia/", import.meta.url).href;
 const hook = registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.startsWith(vigia) && /^\.\/[\w/-]+$/.test(specifier)) {
+    if (context.parentURL?.startsWith(vigia) && /^\.{1,2}\/[\w/-]+$/.test(specifier)) {
       return next(`${specifier}.ts`, context);
     }
     return next(specifier, context);
@@ -139,4 +139,46 @@ test("inventory photos still fall back when Hydrogen returns a truncated result"
     requests.map(({ model }) => model),
     [hydrogen, "qwen/qwen3.8-27b", flash],
   );
+});
+
+test("Sôm sends the attached photo to Hydrogen and ignores actions from an image turn", async (t) => {
+  const photo = "data:image/jpeg;base64,/9j/AA==";
+  const requests = mockProviders(t, (model) => {
+    if (model === hydrogen) {
+      return geminiResponse({
+        text: "Borrado",
+        action: { name: "eliminarProducto", args: { name: "Café" } },
+      });
+    }
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({ text: "La fecha de la etiqueta no se distingue." }),
+          },
+          finish_reason: "stop",
+        },
+      ],
+    });
+  });
+
+  const output = await Array.fromAsync(
+    streamSom({ ...context, question: "¿Qué fecha ves?", history: [] }, undefined, photo),
+  );
+  assert.deepEqual(output, [{ type: "text", content: "La fecha de la etiqueta no se distingue." }]);
+  assert.deepEqual(
+    requests.map(({ model }) => model),
+    [hydrogen, "qwen/qwen3.8-27b"],
+  );
+  const [{ body: primary }, { body: backup }] = requests;
+  assert.deepEqual(primary.contents.at(-1).parts[1].inlineData, {
+    mimeType: "image/jpeg",
+    data: "/9j/AA==",
+  });
+  assert.ok(primary.contents.at(-1).parts[0].text.includes("¿Qué fecha ves?"));
+  assert.deepEqual(backup.messages.at(-1).content[1], {
+    type: "image_url",
+    image_url: { url: photo },
+  });
+  assert.equal(backup.tools, undefined);
 });
