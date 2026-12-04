@@ -2,7 +2,7 @@ import { genericOAuthClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { runPreSignInSignOut, runSignOut } from "../../../scripts/sign-out-plan.mjs";
 import { GROK_PROVIDERS } from "./providers";
-import { disconnectWorkspacePrices } from "../vigia/workspace-session";
+import { disconnectWorkspaceExpiryAgent, disconnectWorkspacePrices } from "../vigia/workspace-session";
 
 /**
  * Better Auth client for this React SPA (browser-side).
@@ -232,6 +232,7 @@ export async function signOut(redirectTo = "/"): Promise<void> {
     clearToken: () => {
       setBearerToken(null);
       disconnectWorkspacePrices();
+      disconnectWorkspaceExpiryAgent();
     },
     redirect: () => {
       window.location.href = redirectTo;

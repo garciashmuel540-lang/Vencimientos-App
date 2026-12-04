@@ -3,8 +3,12 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import {
+  disconnectWorkspaceExpiryAgent,
   disconnectWorkspacePrices,
+  saveWorkspaceExpiryAgent,
+  workspaceExpiryAgentSession,
   workspacePriceSession,
+  WorkspaceAgentSessionExpired,
 } from "../../src/lib/vigia/workspace-session.ts";
 
 // Exercise the production sync without IndexedDB, credentials or live prices.
@@ -26,7 +30,7 @@ const code = stripTypeScriptTypes(
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
     ),
 );
-const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, useTestDb } =
+const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, requestWorkspaceTable, useTestDb } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
@@ -172,4 +176,35 @@ test("un error temporal conserva la sesión, pero un rechazo la elimina", async 
   await connectWorkspacePrices("example-user", "example-password", true);
   disconnectWorkspacePrices("old-token");
   assert.equal(workspacePriceSession(), "example-session");
+});
+
+test("la sesión de agente se recuerda solo para su usuario y se borra al vencer", async (t) => {
+  const agent = { token: "example-agent-token", storeCode: "AMPM74" };
+  let status = 503;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url.endsWith("/rpc/app_login")) return Response.json({ ok: true, token: "admin-token" });
+    assert.equal(request.headers["x-sesion"], agent.token);
+    return new Response(null, { status });
+  });
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => { delete globalThis.window; });
+  await connectWorkspacePrices("example-user", "example-password", true);
+  assert.ok(saveWorkspaceExpiryAgent("vigia-user", agent));
+  window.sessionStorage = fakeStorage();
+  assert.deepEqual(workspaceExpiryAgentSession("vigia-user"), agent);
+  assert.equal(workspaceExpiryAgentSession("another-user"), null);
+
+  const load = () => requestWorkspaceTable("tiendas", new URLSearchParams(), agent.token, undefined, "agent");
+  await assert.rejects(load());
+  assert.deepEqual(workspaceExpiryAgentSession("vigia-user"), agent);
+  status = 401;
+  await assert.rejects(load(), WorkspaceAgentSessionExpired);
+  assert.equal(workspaceExpiryAgentSession("vigia-user"), null);
+  assert.equal(workspacePriceSession(), "admin-token");
+
+  saveWorkspaceExpiryAgent("vigia-user", { ...agent, token: "new-token" });
+  await assert.rejects(load(), WorkspaceAgentSessionExpired);
+  assert.equal(workspaceExpiryAgentSession("vigia-user")?.token, "new-token");
+  disconnectWorkspaceExpiryAgent();
+  assert.equal(workspaceExpiryAgentSession("vigia-user"), null);
 });

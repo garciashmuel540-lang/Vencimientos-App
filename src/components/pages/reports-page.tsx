@@ -141,7 +141,7 @@ export function ReportsPage() {
         </Button>
       </div>
 
-      <WorkspaceExpiryUpload products={products} />
+      <WorkspaceExpiryUpload key={user?.id} products={products} ownerId={user?.id} />
 
       <section className="mt-8 px-4" id="print-area">
         <Card className="p-4">
