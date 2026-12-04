@@ -184,14 +184,16 @@ export async function readWorkspaceChecklistDay(
   token: string,
   store: string,
   date: string,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   if (!token || workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  const timeout = AbortSignal.timeout(12_000);
   const response = await fetch(`${origin}/functions/v1/arranque-api`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-sesion": token },
     body: JSON.stringify({ action: "chk_dia", dia: date, tiendas: [store] }),
     cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (response.status === 401) disconnectWorkspacePrices(token);
   if (!response.ok) throw new Error("No se pudo leer el Semáforo negro de Workspace.");

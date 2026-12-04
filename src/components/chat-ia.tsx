@@ -694,7 +694,7 @@ export function ChatIA() {
         const controller = new AbortController();
         workspaceRead.current = controller;
         try {
-          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay)) {
+          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay, controller.signal)) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);

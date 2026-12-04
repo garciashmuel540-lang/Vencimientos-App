@@ -68,20 +68,22 @@ const fixtures = {
 
 function mockWorkspace(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T15:00:00Z") });
-  const calls = [];
+  const calls = { tables: [], days: [] };
   const storage = { getItem: () => "session-test" };
   globalThis.window = { sessionStorage: storage };
   t.after(() => delete globalThis.window);
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const table = new URL(input).pathname.split("/").at(-1);
-    calls.push(table);
+    calls.tables.push(table);
     if (table === "arranque-api") {
       assert.equal(init.method, "POST");
       assert.equal(init.headers["x-sesion"], "session-test");
       const payload = JSON.parse(init.body);
       assert.deepEqual(payload.tiendas, ["AMPM74"]);
       assert.equal(payload.action, "chk_dia");
-      calls.day = payload.dia;
+      calls.days.push(payload.dia);
+      const result = overrides[table];
+      if (typeof result === "function") return result(payload.dia);
     }
     return Response.json(overrides[table] ?? fixtures[table] ?? []);
   });
@@ -112,7 +114,7 @@ test("reconoce los temas en el orden pedido y deja pasar las preguntas de Vigía
 test("una pregunta ambigua no consulta datos ni vuelca un reporte", async (t) => {
   const calls = mockWorkspace(t);
   assert.match(await answer("Workspace"), /¿Qué querés revisar en Workspace\?/);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls.tables, []);
 });
 
 test("el inventario de hoy muestra solo las categorías de hoy y permite ver las atrasadas por día", async (t) => {
@@ -129,7 +131,7 @@ test("el inventario de hoy muestra solo las categorías de hoy y permite ver las
   );
   assert.doesNotMatch(overdue, /Aseo Personal/);
   assert.deepEqual(
-    [...new Set(calls)],
+    [...new Set(calls.tables)],
     ["tiendas", "inventario_categorias", "inventario_registros"],
   );
 });
@@ -166,8 +168,8 @@ test("la pregunta de la captura lee el Semáforo negro de RMH y usa el corte del
   assert.match(output, /Inicio: 5 · Corregidos: 3 · Nuevos: 1/);
   assert.match(output, /Checklist al cierre:\*\* meta cumplida/);
   assert.doesNotMatch(output, /agentes|Café de prueba|9 productos/);
-  assert.deepEqual([...calls], ["tiendas", "arranque-api"]);
-  assert.equal(calls.day, "2026-12-04");
+  assert.deepEqual(calls.tables, ["tiendas", "arranque-api"]);
+  assert.deepEqual(calls.days, ["2026-12-04"]);
 
   const both = await answer("¿Cómo van el Semáforo de agentes y el Semáforo negro?");
   assert.match(both, /### Semáforo de agentes\n\n\*\*20% de cumplimiento\*\*/);
@@ -189,21 +191,23 @@ test("los seguimientos conservan el día y muestran únicamente el detalle respa
     /Productos que siguen en negro\n\n- \*\*Café de prueba\*\* · Disponible: -3/,
   );
   assert.match(output, /Se muestran 2 de 3 productos en negro/);
-  assert.equal(calls.day, "2026-12-03");
+  assert.deepEqual(calls.days, ["2026-12-03"]);
   const corrections = await answer("¿Cuántos se corrigieron?", previous, earlier);
   assert.match(corrections, /\*\*Corregidos: 3\.\*\*/);
   assert.doesNotMatch(corrections, /Café de prueba/);
 });
 
 test("distingue una lectura faltante de una medición en cero", async (t) => {
-  mockWorkspace(t, { "arranque-api": { filas: [] } });
+  const calls = mockWorkspace(t, { "arranque-api": { filas: [] } });
   const output = await answer("¿Cuántos productos están en negro?");
   assert.match(output, /no muestra una medición de RMH/);
+  assert.match(output, /7 días anteriores/);
   assert.doesNotMatch(output, /0 productos|meta cumplida/);
+  assert.equal(calls.days.length, 8);
 });
 
 test("una medición en cero antes del cierre informa el dato provisional", async (t) => {
-  mockWorkspace(t, {
+  const calls = mockWorkspace(t, {
     "arranque-api": {
       filas: [
         {
@@ -222,4 +226,51 @@ test("una medición en cero antes del cierre informa el dato provisional", async
   const output = await answer("¿Cómo va el Semáforo negro?");
   assert.match(output, /0 productos en negro.*última lectura a las 12:00/);
   assert.match(output, /Falta la confirmación del cierre/);
+  assert.deepEqual(calls.days, ["2026-12-04"]);
+});
+
+test("si hoy aún no hay datos, muestra la lectura anterior más reciente con su fecha", async (t) => {
+  const calls = mockWorkspace(t, {
+    "arranque-api": (day) =>
+      Response.json(day === "2026-12-02" ? fixtures["arranque-api"] : { filas: [] }),
+  });
+  const output = await answer("Como está el semáforo negro en el workspace?");
+  assert.match(output, /no muestra una medición de RMH para el 2026-12-04/);
+  assert.match(output, /Última lectura disponible/);
+  assert.match(output, /3 productos en negro.*cierre de las 17:00 del 2026-12-02/);
+  assert.deepEqual(calls.days, ["2026-12-04", "2026-12-03", "2026-12-02"]);
+
+  const earlier = await answer("Semáforo negro de ayer");
+  assert.match(earlier, /no muestra una medición de RMH para el 2026-12-03/);
+  assert.doesNotMatch(earlier, /Última lectura disponible|3 productos/);
+  assert.deepEqual(calls.days.slice(3), ["2026-12-03"]);
+});
+
+test("informa la lectura inicial de hoy si aún no hay otra medición", async (t) => {
+  const calls = mockWorkspace(t, {
+    "arranque-api": {
+      filas: [
+        {
+          tienda: "AMPM74",
+          tarea: "semaforo",
+          data: { inicio: { n: 2, h: "07:00" } },
+        },
+      ],
+    },
+  });
+  const output = await answer("¿Cómo va el Semáforo negro?");
+  assert.match(output, /2 productos en negro.*lectura inicial de las 07:00/);
+  assert.match(output, /Corregidos: sin dato/);
+  assert.doesNotMatch(output, /Última lectura disponible|meta cumplida/);
+  assert.deepEqual(calls.days, ["2026-12-04"]);
+});
+
+test("no interpreta un fallo del servicio de hoy como ausencia de medición", async (t) => {
+  const calls = mockWorkspace(t, {
+    "arranque-api": () => Response.json({}, { status: 503 }),
+  });
+  const output = await answer("¿Cómo va el Semáforo negro?");
+  assert.match(output, /Workspace no devolvió los datos de esta consulta/);
+  assert.doesNotMatch(output, /no muestra una medición|Última lectura disponible/);
+  assert.deepEqual(calls.days, ["2026-12-04"]);
 });
