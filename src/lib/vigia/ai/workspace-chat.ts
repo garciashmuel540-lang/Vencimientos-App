@@ -225,11 +225,11 @@ export function workspaceBlackDay(
 
 const blackReading = z.object({ n: z.number().int().nonnegative(), h: z.string().trim().min(1) });
 const blackChecklistData = z.object({
-  inicio: blackReading,
+  inicio: blackReading.nullish(),
   ultimo: blackReading.nullish(),
   cierre: blackReading.nullish(),
-  corregidos: z.number().int().nonnegative(),
-  nuevos: z.number().int().nonnegative(),
+  corregidos: z.number().int().nonnegative().nullish(),
+  nuevos: z.number().int().nonnegative().nullish(),
   items: z.unknown().optional(),
 });
 const negativeItem = z.tuple([
@@ -240,28 +240,68 @@ const negativeItem = z.tuple([
 const checklistDay = z.object({
   filas: z.array(z.object({ tienda: z.string(), tarea: z.string(), data: z.unknown().optional() })),
 });
+const blackHistoryDays = 7;
+
+async function readBlackMeasurement(token: string, day: string, signal?: AbortSignal) {
+  const { filas } = checklistDay.parse(
+    await readWorkspaceChecklistDay(token, storeCode, day, signal),
+  );
+  const row = filas.find((entry) => entry.tienda === storeCode && entry.tarea === "semaforo");
+  if (row?.data == null) return null;
+  const measurement = blackChecklistData.parse(row.data);
+  const current = measurement.cierre ?? measurement.ultimo ?? measurement.inicio;
+  return current ? { ...measurement, current, day } : null;
+}
 
 async function showBlackChecklist(
   token: string,
   day: string,
+  today: string,
   wording: string,
   detailed: boolean,
   overview: boolean,
+  signal?: AbortSignal,
 ) {
-  const { filas } = checklistDay.parse(await readWorkspaceChecklistDay(token, storeCode, day));
-  const row = filas.find((entry) => entry.tienda === storeCode && entry.tarea === "semaforo");
-  const measurement = row?.data == null ? null : blackChecklistData.parse(row.data);
-  const current = measurement?.cierre ?? measurement?.ultimo;
-  if (!measurement || !current)
-    return `Workspace todavía no muestra una medición de RMH para el ${day}.`;
+  let measurement = await readBlackMeasurement(token, day, signal);
+  const noReading = `Workspace todavía no muestra una medición de RMH para el ${day}.`;
+  if (!measurement) {
+    if (day !== today) return noReading;
+    const date = parseDate(today)!;
+    try {
+      for (let offset = 1; offset <= blackHistoryDays && !measurement; offset++) {
+        const previousDay = format(addDays(date, -offset), "yyyy-MM-dd");
+        measurement = await readBlackMeasurement(token, previousDay, signal);
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return `${noReading} No pude consultar las lecturas anteriores en Workspace.`;
+    }
+    if (!measurement)
+      return `${noReading} No encontré otra lectura en los ${blackHistoryDays} días anteriores.`;
+  }
 
-  const { inicio, cierre, corregidos, nuevos, items } = measurement;
-  const met = corregidos > 0 || inicio.n === 0 || current.n === 0;
+  const {
+    inicio,
+    ultimo,
+    cierre,
+    corregidos,
+    nuevos,
+    items,
+    current,
+    day: measuredDay,
+  } = measurement;
+  const met = (corregidos ?? 0) > 0 || inicio?.n === 0 || current.n === 0;
   const time = literal(excerpt(current.h, 30));
-  const reading = cierre ? `cierre de las ${time}` : `última lectura a las ${time}`;
+  const reading = cierre
+    ? `cierre de las ${time}`
+    : ultimo
+      ? `última lectura a las ${time}`
+      : `lectura inicial de las ${time}`;
   const total = current.n === 1 ? "1 producto" : `${current.n} productos`;
-  const headline = `**${total} en negro** en RMH · ${reading} del ${day}.`;
-  if (overview) return headline;
+  const headline = `**${total} en negro** en RMH · ${reading} del ${measuredDay}.`;
+  const earlier = measuredDay !== day ? [noReading, "**Última lectura disponible**"] : [];
+  const reply = (sections: string[]) => [...earlier, ...sections].join(overview ? " " : "\n\n");
+  if (overview) return reply([headline]);
   const wantsCorrections = /\b(corrig\w*|corregidos?|arregl\w*)\b/.test(wording);
   const wantsNew = /\b(nuev[oa]s?|aparecieron)\b/.test(wording);
   const asksWhich =
@@ -270,24 +310,30 @@ async function showBlackChecklist(
     );
   if (wantsCorrections || wantsNew) {
     const summary = [
-      ...(wantsCorrections ? [`**Corregidos: ${corregidos}.**`] : []),
-      ...(wantsNew ? [`**Nuevos: ${nuevos}.**`] : []),
+      ...(wantsCorrections ? [`**Corregidos: ${corregidos ?? "sin dato"}.**`] : []),
+      ...(wantsNew ? [`**Nuevos: ${nuevos ?? "sin dato"}.**`] : []),
       headline,
     ];
-    if (asksWhich && ((wantsCorrections && corregidos > 0) || (wantsNew && nuevos > 0)))
+    if (
+      asksWhich &&
+      ((wantsCorrections && (corregidos ?? 0) > 0) || (wantsNew && (nuevos ?? 0) > 0))
+    )
       summary.push("Workspace solo muestra el conteo de esos cambios en esta lectura.");
-    return summary.join("\n\n");
+    return reply(summary);
   }
-  if (/\bcuant[oa]s?\b/.test(wording) && !asksWhich) return headline;
+  if (/\bcuant[oa]s?\b/.test(wording) && !asksWhich) return reply([headline]);
   const summary = [
     headline,
-    `Inicio: ${inicio.n} · Corregidos: ${corregidos} · Nuevos: ${nuevos}.`,
-    cierre
-      ? `**Checklist al cierre:** meta ${met ? "cumplida" : "no cumplida"}.`
-      : met
-        ? "**Meta alcanzada según la última lectura.** Falta la confirmación del cierre."
-        : "**Meta pendiente según la última lectura.** El Checklist confirma al cierre.",
+    `Inicio: ${inicio?.n ?? "sin dato"} · Corregidos: ${corregidos ?? "sin dato"} · Nuevos: ${nuevos ?? "sin dato"}.`,
   ];
+  if (met || (inicio && corregidos === 0))
+    summary.push(
+      cierre
+        ? `**Checklist al cierre:** meta ${met ? "cumplida" : "no cumplida"}.`
+        : met
+          ? "**Meta alcanzada según la última lectura.** Falta la confirmación del cierre."
+          : "**Meta pendiente según la última lectura.** El Checklist confirma al cierre.",
+    );
   if (asksWhich && current.n > 0) {
     const remaining = (Array.isArray(items) ? items : [])
       .flatMap((item) => {
@@ -314,13 +360,14 @@ async function showBlackChecklist(
           : "La lectura incluye el total, pero Workspace no devolvió el detalle de productos.",
       );
   }
-  return summary.join("\n\n");
+  return reply(summary);
 }
 
 export async function* streamWorkspaceChat(
   scope: WorkspaceScope,
   question: string,
   blackDay = workspaceBlackDay(question),
+  signal?: AbortSignal,
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -651,9 +698,9 @@ export async function* streamWorkspaceChat(
           .join("\n\n");
       }
       case "semaforo-negro": {
-        if (overview) return showBlackChecklist(token, today, wording, false, true);
+        if (overview) return showBlackChecklist(token, today, today, wording, false, true, signal);
         if ("message" in blackDay) return blackDay.message;
-        return showBlackChecklist(token, blackDay.date, wording, detailed, false);
+        return showBlackChecklist(token, blackDay.date, today, wording, detailed, false, signal);
       }
       case "semaforo": {
         const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "1000" };
@@ -784,5 +831,5 @@ export async function* streamWorkspaceChat(
     const title = titles[sections[index]];
     yield overview ? `- **${title}** · ${body}\n` : `### ${title}\n\n${body}\n\n`;
   }
-  yield `\n_Workspace · ${literal(excerpt(store.nombre))} · ${today}_`;
+  yield `\n_Workspace · ${literal(excerpt(store.nombre))} · consulta del ${today}_`;
 }
