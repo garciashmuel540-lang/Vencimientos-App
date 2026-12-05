@@ -12,6 +12,7 @@ import { workspaceStoreAccount, workspacePriceSession } from "../workspace-sessi
 import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
+import { workspaceEvidence, type WorkspaceEvidence } from "./workspace-evidence";
 import { workspaceRoutingHints } from "./workspace-routing";
 import {
   hotDogBoardTargets, rankWorkspaceBoard, readWorkspaceBoard, workspaceBoardDetail,
@@ -51,7 +52,7 @@ const topics: [WorkspaceTopic, RegExp][] = [
   ["planimetria", /\b(planimetria|gondolas?|mapa)\b/],
   ["pizarra", /\bpizarra\b/],
   ["chat", /\bchat\b/],
-  ["promos", /\b(promos?|promociones?|ofertas?)\b/],
+  ["promos", /\b(promos?|promocion(?:es)?|ofertas?)\b/],
   ["precios", /\b(precios?|subidas?|rebajas?)\b/],
   ["semaforo", /\bsemaforos?\b/],
   ["semaforo-negro", blackChecklist],
@@ -101,12 +102,15 @@ export function workspaceChatScope(
   const otherTopics = text.replace(blackChecklist, (name) => " ".repeat(name.length));
   const hotDog = /\bhot[\s-]*dogs?\b/.test(text);
   const fromBoard = /\b(pizarra|comunicad[oa]s?|avisos?)\b/.test(text);
-  const promoTarget = /\b(meta|cuota|objetivo|promos?|promociones)\b/.test(text);
+  const promoTarget = /\b(meta|cuota|objetivo|promos?|promocion(?:es)?)\b/.test(text);
+  const storePromo = /\b(?:promos?|promocion(?:es)?|ofertas?|descuentos?)\b/.test(text) &&
+    /\b(?:tienda\s+)?(?:ampm|pm|a)[\s-]*\d{1,4}\b/.test(text);
   const explicitPlan = /\b(precisio[n]|pronostico|proyeccion|plan hot[\s-]*dog|rmh|grill)\b/.test(text);
   if (hotDog && (fromBoard || (promoTarget && !explicitPlan))) {
     return explicitPlan && /\b(contra|versus|diferencia|compara|tambien)\b/.test(text)
       ? ["pizarra-hot-dog", "hot-dog"] : ["pizarra-hot-dog"];
   }
+  if (storePromo && !hotDog) return ["promos"];
   if (Array.isArray(previous) && previous.some(topic => topic === "pizarra" || topic === "pizarra-hot-dog") &&
       /^(?:y )?(?:lee(?:me)? |mostra(?:me)? |desplega(?:me)? |dame |ver )?(?:el )?(?:aviso|comunicado|texto)(?: de la pizarra)?(?: entero| completo| en detalle)$/.test(text))
     return ["pizarra"];
@@ -221,6 +225,15 @@ type Store = { id: string; zona_id: string | null; nombre: string; formato_tiend
 type Offer = { cod?: string; desc?: string; desde?: string; hasta?: string; lleva?: number };
 const storeCode = "AMPM74";
 
+function promoInstant(value: unknown) {
+  if (typeof value !== "string") return NaN;
+  const date = value.trim().replace(" ", "T");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return Date.parse(`${date}T00:00:00-06:00`);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.test(date)) return NaN;
+  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(date) ? date : `${date}-06:00`);
+}
+
+
 const managuaDate = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "America/Managua",
   dateStyle: "short",
@@ -301,6 +314,7 @@ async function showBlackChecklist(
   detailed: boolean,
   overview: boolean,
   signal?: AbortSignal,
+  onConfirmed?: () => void,
 ) {
   let measurement = await readBlackMeasurement(token, day, signal);
   const noReading = `Workspace todavía no muestra una medición de RMH para el ${day}.`;
@@ -320,6 +334,7 @@ async function showBlackChecklist(
       return `${noReading} No encontré otra lectura en los ${blackHistoryDays} días anteriores.`;
   }
 
+  onConfirmed?.();
   const {
     inicio,
     ultimo,
@@ -411,6 +426,7 @@ export async function* streamWorkspaceChat(
   onNotices?: (items: WorkspaceNotice[], token: string) => void,
   vigiaOwner?: string,
   onBoardDetails?: (items: WorkspaceBoardDetail[]) => void,
+  onEvidence?: (item: WorkspaceEvidence) => void,
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -495,6 +511,7 @@ export async function* streamWorkspaceChat(
     .map(line => /^[•▪]\s/.test(line) ? `- ${literal(line.slice(2))}` : literal(line))
     .join("  \n");
 
+  const confirmedSections = new Set<WorkspaceTopic>();
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "asistencia": {
@@ -503,6 +520,7 @@ export async function* streamWorkspaceChat(
         const rows = await read<{tipo: string}>("localizacion_registros", {
           select: "tipo", tienda_id: storeFilter, fecha: `eq.${day.date}`,
         });
+        confirmedSections.add(section);
         const entries = rows.filter(row => row.tipo === "entrada").length;
         const exits = rows.filter(row => row.tipo === "salida").length;
         if (!rows.length) return `No hay marcajes visibles para el ${day.date}. Workspace puede tardar unos cinco minutos en reflejarlos.`;
@@ -517,6 +535,7 @@ export async function* streamWorkspaceChat(
         const matches = hotDogBoardTargets(entries, storeCode).slice(0, 3);
         if (!matches.length)
           return `No encontré una meta o promoción de Hot Dog para **${storeCode}** en los avisos activos consultados${partial ? " (búsqueda parcial)" : ""}. No la voy a sustituir por el pronóstico de RMH.`;
+        confirmedSections.add(section);
         const notices = [...new Set(matches.map(match => match.entry))];
         await collectBoard(notices, /\b(comentarios|respuestas)\b/.test(wording));
         return [
@@ -541,6 +560,7 @@ export async function* streamWorkspaceChat(
         const requestedPage = Number(wording.match(/\b(?:pagina|pag)\s+(\d{1,3})\b/)?.[1] ?? 1);
         const query = wording.replace(/\b(?:pagina|pag)\s+\d{1,3}\b/g, "")
           .replace(/\b\d{4}-\d{2}-\d{2}\b|\bayer\b|\bcon (?:imagen(?:es)?|fotos?|adjuntos?|comentarios|respuestas)\b|\b(?:urgentes?|comentarios|respuestas)\b/g, "");
+        confirmedSections.add(section);
         const matches = rankWorkspaceBoard(visible, query);
         if (overview || countOnly) return `${matches.length}${partial ? " o más" : ""} avisos activos visibles.`;
         const pageSize = 8;
@@ -573,6 +593,7 @@ export async function* streamWorkspaceChat(
         const visible = ordered.filter(row => !day || new Date(row.created_at).toLocaleDateString("sv-SE", {
           timeZone: "America/Managua",
         }) === day);
+        confirmedSections.add(section);
         if (countOnly) return `${visible.length} mensajes de las entradas recientes.`;
         const picked = (/\b(ultim[oa]s?|recientes?)\b/.test(wording) ? visible
           : chooseRows(visible, question, entry => [entry.mensaje ?? "", entry.nombre ?? ""])).slice(0, detailed ? 6 : 2);
@@ -581,6 +602,7 @@ export async function* streamWorkspaceChat(
       }
       case "precios": {
         const rows = await readWorkspacePriceHistory();
+        confirmedSections.add(section);
         const summary = `**${rows.length} registros** en los últimos 7 días.`;
         if (overview || countOnly || !rows.length) return summary;
         const picked = chooseRows(rows, question, (row) => [
@@ -599,16 +621,21 @@ export async function* streamWorkspaceChat(
         ].join("\n\n");
       }
       case "promos": {
+        const requested = wording.match(/\b(?:ampm|pm|a)[\s-]*\d{1,4}\b/i)?.[0];
+        if (requested && hotDogStoreCode(requested) !== storeCode) {
+          return `Esta conexión de Sôm consulta **${storeCode}**. No confirmé promociones de otra tienda.`;
+        }
         const info = (await readWorkspacePromotionsPage(token)) as {
           ofertas?: Offer[];
           qd?: Offer[];
         } | null;
         if (!Array.isArray(info?.ofertas) || !Array.isArray(info.qd)) throw new Error();
-        const now = timestamp.slice(0, 16);
+        const now = Date.now();
         const active = [...info.ofertas, ...info.qd].filter(
-          (row) => row?.desde && row?.hasta && row.desde <= now && row.hasta > now,
+          (row) => promoInstant(row?.desde) <= now && promoInstant(row?.hasta) > now,
         );
-        const summary = `**${active.length}** ofertas o dinámicas por cantidad vigentes.`;
+        confirmedSections.add(section);
+        const summary = `**${active.length}** ofertas o dinámicas por cantidad vigentes visibles en Workspace.`;
         if (overview || countOnly || !active.length) return summary;
         const picked = chooseRows(active, question, (row) => [excerpt(row.desc), excerpt(row.cod)]);
         return [
@@ -616,7 +643,7 @@ export async function* streamWorkspaceChat(
           bulletList(
             picked.map(
               (row) =>
-                `**${literal(excerpt(row.desc) || excerpt(row.cod))}**${row.lleva ? ` · al llevar ${row.lleva}` : ""} · hasta ${literal(excerpt(row.hasta))}`,
+                `**${literal(excerpt(row.desc) || excerpt(row.cod))}**${row.cod ? ` · código ${literal(excerpt(row.cod, 30))}` : ""}${Number.isFinite(row.lleva) && row.lleva! > 0 ? ` · al llevar ${row.lleva}` : ""} · desde ${literal(excerpt(row.desde))} · hasta ${literal(excerpt(row.hasta))}`,
             ),
           ),
         ].join("\n\n");
@@ -641,6 +668,7 @@ export async function* streamWorkspaceChat(
             completado: "eq.true",
           }),
         ]);
+        confirmedSections.add(section);
         const excluded = new Set(exclusions.map((row) => row.actividad_id));
         const completed = new Set(done.map((row) => row.actividad_id));
         const applicable = activity.filter((row) => !excluded.has(row.id));
@@ -674,6 +702,7 @@ export async function* streamWorkspaceChat(
         ]);
         if (!categories.length)
           return "Workspace no devolvió categorías de inventario programadas.";
+        confirmedSections.add(section);
         const completed = new Map(rows.map((row) => [row.categoria_id, row.completado]));
         const due = categories.filter((category) => category.dia_semana <= weekday);
         const todayCategories = due.filter((category) => category.dia_semana === weekday);
@@ -768,6 +797,7 @@ export async function* streamWorkspaceChat(
         }).format(new Date()));
         const result = snapshot.length === 1
           ? workspaceHotDogReading(snapshot[0].data, storeCode, target, hour) : null;
+        if (result) confirmedSections.add(section);
         return result
           ? answerWorkspaceHotDog(result, wording, storeCode, hour, today)
           : `No encontré un plan de Hot Dog verificable para **${storeCode}** en el corte de Workspace. No lo voy a sustituir por el conteo de inventario.`;
@@ -779,6 +809,7 @@ export async function* streamWorkspaceChat(
         const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "500" };
         if (overview || countOnly || /\bregistros?\b/.test(wording)) {
           const rows = await read<{ id: string }>("fs_registros", { select: "id", ...scoped });
+          confirmedSections.add(section);
           return `**${rows.length}${rows.length === 500 ? " o más" : ""}** registros de inventario visibles esta semana.`;
         }
         const [rows, products] = await Promise.all([
@@ -797,6 +828,7 @@ export async function* streamWorkspaceChat(
           if (/\bhot[\s-]*dogs?\b/.test(wording) && !/\bhot[\s-]*dogs?\b/.test(normalize(description + " " + (product?.categoria ?? "")))) return [];
           return [{ description, value: row.inventario }];
         });
+        confirmedSections.add(section);
         if (!visible.length) return "No encontré cantidades registradas para ese inventario de Food Service esta semana.";
         return [`Inventario registrado · **${week}**`, ...visible.slice(0, 24).map(row =>
           `- **${literal(row.description)}:** ${row.value}`),
@@ -805,6 +837,7 @@ export async function* streamWorkspaceChat(
       }
       case "quejas": {
         const counts = await readWorkspaceComplaintCounts(token, storeCode);
+        confirmedSections.add(section);
         return `**${counts.open} abiertas** de ${counts.total} visibles en los últimos 60 días.`;
       }
       case "comprobantes": {
@@ -818,6 +851,7 @@ export async function* streamWorkspaceChat(
           read<{ id: string }>("comprobantes_devoluciones", query),
           read<{ id: string }>("comprobantes_cxc", query),
         ]);
+        confirmedSections.add(section);
         return `Esta semana hay **${returns.length} devoluciones** y **${receivables.length} cuentas por cobrar** visibles.`;
       }
       case "planimetria": {
@@ -839,6 +873,7 @@ export async function* streamWorkspaceChat(
             "planimetria_area_tiendas.tienda_id": storeFilter,
           }),
         ]);
+        confirmedSections.add(section);
         const names = [...common, ...specific];
         const picked = chooseRows(names, question, (row) => [excerpt(row.nombre)]);
         return [
@@ -849,9 +884,10 @@ export async function* streamWorkspaceChat(
           .join("\n\n");
       }
       case "semaforo-negro": {
-        if (overview) return showBlackChecklist(token, today, today, wording, false, true, signal);
-        if ("message" in blackDay) return blackDay.message;
-        return showBlackChecklist(token, blackDay.date, today, wording, detailed, false, signal);
+        if (!overview && "message" in blackDay) return blackDay.message;
+        const day = overview || !("date" in blackDay) ? today : blackDay.date;
+        return showBlackChecklist(token, day, today, wording, !overview && detailed, overview, signal,
+          () => confirmedSections.add(section));
       }
       case "semaforo": {
         const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "1000" };
@@ -878,6 +914,7 @@ export async function* streamWorkspaceChat(
             or: `(hasta.is.null,hasta.gte.${weekStart})`,
           }),
         ]);
+        confirmedSections.add(section);
         const activities = new Map([
           ["productos", "Productos"],
           ["limpieza", "Limpieza"],
@@ -970,20 +1007,29 @@ export async function* streamWorkspaceChat(
   const sections = overview ? overviewTopics : scope;
   // Las lecturas pueden terminar en cualquier orden. La respuesta sigue el de la pregunta.
   const results = sections.map((section) =>
-    show(section).catch(() => section === "pizarra-hot-dog"
+    show(section).catch(() => {
+      confirmedSections.delete(section);
+      return section === "pizarra-hot-dog"
       ? "No pude consultar la Pizarra de Workspace para verificar la meta de Hot Dog. No confirmé ninguna cifra."
       : section === "hot-dog"
       ? "No pude leer el Plan Hot Dog en Workspace. Revisá la conexión de la cuenta y volvé a preguntar; no confirmé ninguna cifra."
-      : "Workspace no devolvió los datos de esta consulta."),
+      : "Workspace no devolvió los datos de esta consulta.";
+    }),
   );
   if (overview) yield "### Resumen de Workspace\n\n";
   for (const [index, result] of results.entries()) {
     const body = await result;
+    if (signal?.aborted) return;
     if (workspacePriceSession() !== token) {
       yield "\n\nLa sesión de Workspace cambió. Volvé a conectarte para consultar.";
       return;
     }
-    const title = titles[sections[index]];
+    const section = sections[index];
+    const title = titles[section];
+    if (onEvidence && confirmedSections.has(section)) {
+      const card = workspaceEvidence(section, title, storeCode, timestamp.slice(0, 16), body);
+      if (card) onEvidence(card);
+    }
     yield overview ? `- **${title}** · ${body}\n` : `### ${title}\n\n${body}\n\n`;
   }
   yield `\n_Workspace · ${literal(excerpt(store.nombre))} · consulta del ${today}_`;

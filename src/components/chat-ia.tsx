@@ -1,3 +1,5 @@
+import type { WorkspaceEvidence } from "@/lib/vigia/ai/workspace-evidence";
+import { WorkspaceEvidenceCards } from "@/components/workspace-evidence-card";
 import type { WorkspaceBoardDetail } from "@/lib/vigia/workspace-board";
 import { Link } from "@tanstack/react-router";
 import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, workspaceNoticeLabel, type WorkspaceNotice, type WorkspaceNoticeChoice } from "@/lib/vigia/workspace-notices";
@@ -72,6 +74,7 @@ interface Message {
   workspaceBlackDate?: string;
   workspaceTurn?: string;
   workspaceBoard?: WorkspaceBoardDetail[];
+  workspaceEvidence?: WorkspaceEvidence[];
   privateOwner?: string;
 }
 
@@ -952,6 +955,11 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             setMessages(prev => prev.map(message =>
               message.workspaceTurn === placeholder.workspaceTurn && message.role === "model"
                 ? { ...message, workspaceBoard: items } : message));
+          }, (item) => {
+            if (controller.signal.aborted || !placeholder.workspaceTurn) return;
+            setMessages(prev => prev.map(message =>
+              message.workspaceTurn === placeholder.workspaceTurn && message.role === "model"
+                ? { ...message, workspaceEvidence: [...(message.workspaceEvidence ?? []), item] } : message));
           })) {
             if (controller.signal.aborted) return;
             setStreaming(true);
@@ -1344,6 +1352,8 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
+                      {m.workspaceEvidence?.length ? <WorkspaceEvidenceCards
+                        key={m.workspaceTurn} cards={m.workspaceEvidence} /> : null}
                       {m.workspaceBoard?.map(item => (
                         <details key={`${item.number}:${item.date}`} className="mt-2 max-w-full rounded-lg border border-border bg-background px-3 py-2">
                           <summary className="cursor-pointer font-medium">
@@ -1363,7 +1373,15 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                             </div>}
                             {item.commentsPartial && <p className="text-xs">No pude mostrar todos los comentarios. Revisalos en Workspace.</p>}
                           </div>
-                          {item.image ? <a href={item.image} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-primary underline">Abrir imagen del aviso</a>
+                          {item.image ? <figure className="my-2">
+                            <a href={item.image} target="_blank" rel="noopener noreferrer"
+                              className="text-sm font-medium text-primary underline">
+                              <img src={item.image} loading="lazy" referrerPolicy="no-referrer"
+                                alt={`Imagen original del aviso ${item.number} de Workspace`}
+                                className="mb-2 max-h-72 max-w-full rounded-lg object-contain" />
+                              Abrir imagen original del aviso
+                            </a>
+                          </figure>
                             : item.hasAttachment ? <p className="text-xs">Abrí el aviso en Workspace para ver el adjunto.</p> : null}
                           {!live.phase && (!loading || !isLast) && (item.body || Boolean(item.comments?.length)) &&
                             voiceButton(`${i}:notice:${item.number}`, m, "Escuchar aviso")}
