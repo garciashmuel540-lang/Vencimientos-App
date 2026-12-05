@@ -301,7 +301,7 @@ test("consultar la Pizarra solo asocia avisos mostrados y no los marca como vist
 });
 
 test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Service", async (t) => {
-  const q = "según el workspace Cuál es la meta de hot dog para la tienda a74";
+  const q = "Según Workspace, ¿cuántos hot dogs se esperan hoy en A74?";
   assert.deepEqual(workspaceChatScope(q), ["hot-dog"]);
   assert.deepEqual(workspaceChatScope("¿Y mañana?", ["hot-dog"]), ["hot-dog"]);
   assert.deepEqual(workspaceChatScope("¿Cuántos esperan vender en la tienda A74?", ["hot-dog"]), ["hot-dog"]);
@@ -330,4 +330,52 @@ test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Servi
   const deniedAccount = await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner));
   assert.match(deniedAccount.join(""), /no tiene un permiso/);
   assert.deepEqual(calls.tables, ["tiendas"]);
+});
+
+test("la meta exacta consulta el cuerpo entero de la Pizarra y no el pronóstico", async (t) => {
+  const q = "¿Cuál es la meta de ventas de hot dogs para la tienda A74?";
+  assert.deepEqual(workspaceChatScope(q), ["pizarra-hot-dog"]);
+  const full = "Comunicado de promoción\n" + "Texto de prueba. ".repeat(110) +
+    "\n• A27: 22 promos = 44 hot dogs\n• A74: 17 promos = 34 hot dogs → 6 bolsas y 3 paquetes\nÚltima instrucción de prueba.";
+  const calls = mockWorkspace(t, {
+    tiendas: [{ id: "7", nombre: "AMPM74", zona_id: null }],
+    pizarra: [
+      { id: "1", texto: "Proyección histórica de prueba sin objetivo.", created_at: "2026-12-04T16:00:00Z" },
+      { id: "2", texto: full, created_at: "2026-12-04T15:00:00Z" },
+    ],
+  });
+  let details;
+  const result = (await Array.fromAsync(streamWorkspaceChat(["pizarra-hot-dog"], q,
+    undefined, undefined, undefined, undefined, next => { details = next; }))).join("");
+  assert.match(result, /17 promos = 34 hot dogs/);
+  assert.doesNotMatch(result, /44 hot dogs/);
+  assert.deepEqual(calls.tables, ["tiendas", "pizarra"]);
+  assert.equal(details[0].body, full);
+  assert.match(details[0].body, /Última instrucción de prueba/);
+});
+
+test("un comunicado faltante no se reemplaza por el número de otro módulo", async (t) => {
+  const calls = mockWorkspace(t, { pizarra: [] });
+  const result = await answer("Según Workspace, meta de ventas de hot dogs de A74");
+  assert.match(result, /No encontré una meta/);
+  assert.match(result, /No la voy a sustituir/);
+  assert.deepEqual(calls.tables, ["tiendas", "pizarra"]);
+});
+
+test("Pizarra despliega comentarios de avisos visibles si los piden, sin escribir", async (t) => {
+  const calls = mockWorkspace(t, {
+    tiendas: [{ id: "7", nombre: "AMPM74", zona_id: null }],
+    pizarra: [
+      { id: "1", texto: "Aviso de prueba normal", tag: "normal", created_at: "2026-12-04T16:00:00Z" },
+      { id: "2", texto: "Aviso de prueba urgente", tag: "urgente", created_at: "2026-12-04T15:00:00Z" },
+    ],
+    pizarra_comentarios: [{ texto: "Primer comentario de prueba" }],
+  });
+  let details;
+  await Array.fromAsync(streamWorkspaceChat(["pizarra"], "Pizarra: avisos urgentes con comentarios",
+    undefined, undefined, undefined, undefined, next => { details = next; }));
+  assert.equal(details.length, 1);
+  assert.match(details[0].body, /urgente/);
+  assert.deepEqual(details[0].comments, ["Primer comentario de prueba"]);
+  assert.deepEqual(calls.tables, ["tiendas", "pizarra", "pizarra_comentarios"]);
 });

@@ -1,3 +1,4 @@
+import type { WorkspaceBoardDetail } from "@/lib/vigia/workspace-board";
 import { Link } from "@tanstack/react-router";
 import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, workspaceNoticeLabel, type WorkspaceNotice, type WorkspaceNoticeChoice } from "@/lib/vigia/workspace-notices";
 import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
@@ -66,6 +67,7 @@ interface Message {
   workspaceScope?: WorkspaceScope;
   workspaceBlackDate?: string;
   workspaceTurn?: string;
+  workspaceBoard?: WorkspaceBoardDetail[];
   privateOwner?: string;
 }
 
@@ -860,7 +862,12 @@ export function ChatIA() {
             if (!controller.signal.aborted && user && placeholder.workspaceTurn) {
               lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner: user.id, token, items };
             }
-          }, user?.id)) {
+          }, user?.id, (items) => {
+            if (controller.signal.aborted || !placeholder.workspaceTurn) return;
+            setMessages(prev => prev.map(message =>
+              message.workspaceTurn === placeholder.workspaceTurn && message.role === "model"
+                ? { ...message, workspaceBoard: items } : message));
+          })) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);
@@ -1235,6 +1242,27 @@ export function ChatIA() {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
+                      {m.workspaceBoard?.map(item => (
+                        <details key={`${item.number}:${item.date}`} className="mt-2 max-w-full rounded-lg border border-border bg-background px-3 py-2">
+                          <summary className="cursor-pointer font-medium">
+                            Ver aviso {item.number} completo · {item.source}
+                          </summary>
+                          <p className="text-xs text-muted-foreground">{item.date}</p>
+                          {item.body && <div className="my-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{item.body}</div>}
+                          {item.clipped && <p className="text-xs">Este aviso excede el tamaño del chat. Abrilo en Workspace para ver el resto.</p>}
+                          {item.image ? <a href={item.image} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-primary underline">Abrir imagen del aviso</a>
+                            : item.hasAttachment ? <p className="text-xs">Abrí el aviso en Workspace para ver el adjunto.</p> : null}
+                          {item.comments && <div className="mt-2 border-t pt-2">
+                            <p className="text-sm font-semibold">Comentarios visibles</p>
+                            {item.comments.length ? (
+                              <ul className="space-y-2">{item.comments.map((comment, index) =>
+                                <li key={index} className="whitespace-pre-wrap break-words">{comment}</li>
+                              )}</ul>
+                            ) : <p className="text-xs">No hay comentarios visibles para esta cuenta.</p>}
+                          </div>}
+                          {item.commentsPartial && <p className="text-xs">No pude mostrar todos los comentarios. Revisalos en Workspace.</p>}
+                        </details>
+                      ))}
                       {isLast && !loading && Array.isArray(m.workspaceScope) &&
                         m.workspaceScope.includes("hot-dog") && m.text.includes("no incluye la tienda autorizada") && (
                           <Button asChild size="sm" variant="outline" className="mt-2">
