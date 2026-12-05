@@ -150,7 +150,7 @@ export function ChatIA() {
   const [completedTurn, setCompletedTurn] = useState(0);
   const observedTurn = useRef(0);
   const sending = useRef(false);
-  const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto } = useSomVoice(open);
+  const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto, resume: resumeVoice } = useSomVoice(open);
   const live = useSomLive(open, user?.id, (text) => void send(text, true), stopVoice);
   const [pendingAction, setPendingAction] = useState<{
     name: string;
@@ -200,7 +200,7 @@ export function ChatIA() {
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
     if (message.voiceTurn) {
       void live.reply(answer && message.text
-        ? () => playVoice(index, answer, { live: true, localOnly: isPrivate(message) })
+        ? () => playVoice(index, answer, { localOnly: isPrivate(message) })
         : undefined);
       return;
     }
@@ -1035,7 +1035,14 @@ export function ChatIA() {
               {live.phase ? "Terminar conversación" : "Conversar en vivo"}
             </Button>
             {live.phase === "speaking" && (
-              <Button type="button" size="sm" variant="ghost" onClick={stopVoice}>Interrumpir</Button>
+              <>
+                {activeVoice?.status === "ready" && (
+                  <Button type="button" size="sm" variant="secondary" onClick={resumeVoice}>
+                    Reproducir audio
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="ghost" onClick={stopVoice}>Interrumpir</Button>
+              </>
             )}
             <p role="status" className="min-w-0 text-xs text-muted-foreground">
               {live.phase === "listening" ? "Escuchando…" : live.phase === "thinking" ? "Sôm está consultando…" :
@@ -1107,12 +1114,12 @@ export function ChatIA() {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
-                      {!live.phase && !isPrivate(m) && (!loading || !isLast) && m.text && (
+                      {!live.phase && (!loading || !isLast) && m.text && (
                         <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
                           onClick={(event) => {
                             if (voice === "playing" || voice === "preparing") { stopVoice(); return; }
                             const answer = event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-som-answer]");
-                            if (answer) void playVoice(i, answer);
+                            if (answer) void playVoice(i, answer, { localOnly: isPrivate(m) });
                           }}>
                           {voice === "playing" || voice === "preparing" ? <Square className="size-3.5" /> : voice === "ready" ? <Play className="size-4" /> : <Volume2 className="size-4" />}
                           {voice === "playing" ? "Detener" : voice === "preparing" ? "Preparando voz… · Detener" : voice === "ready" ? "Reproducir audio" : "Escuchar"}

@@ -23,7 +23,6 @@ function playWav(
   signal: AbortSignal,
   update: (status: VoiceStatus) => void,
   session: Playback,
-  waitForGesture = true,
 ) {
   return new Promise<boolean>((resolve) => {
     const bytes = Uint8Array.from(atob(wav), (character) => character.charCodeAt(0));
@@ -52,7 +51,7 @@ function playWav(
         })
         .catch((error) => {
           if (finished || signal.aborted) return;
-          if (waitForGesture && error instanceof Error && error.name === "NotAllowedError") {
+          if (error instanceof Error && error.name === "NotAllowedError") {
             session.resume = play;
             update("ready");
           } else finish(false);
@@ -157,7 +156,7 @@ export function useSomVoice(open: boolean) {
   };
 
   const play = useCallback(
-    async (index: number, element: HTMLElement, options?: { live?: boolean; localOnly?: boolean }) => {
+    async (index: number, element: HTMLElement, options?: { localOnly?: boolean }) => {
       if (playback.current?.index === index && playback.current.resume) {
         playback.current.resume();
         return;
@@ -176,11 +175,12 @@ export function useSomVoice(open: boolean) {
       };
       update("preparing");
       try {
-        const prepareCloud = Promise.all([
+        const prepareCloud = options?.localOnly ? null : Promise.all([
           supabase?.auth.getSession().catch(() => null),
           import("./voice-api").catch(() => null),
         ]);
         const generate = async (text: string) => {
+          if (!prepareCloud) return null;
           const cache = audioCache.current;
           const cached = cache.get(text);
           if (cached) {
@@ -202,23 +202,16 @@ export function useSomVoice(open: boolean) {
           }
           return wav;
         };
-        let first = offset;
-        if (options?.live) {
-          while (first < segments.length && !signal.aborted) {
-            if (!(await playOnDevice(segments[first], signal, update, options.localOnly))) break;
-            first++;
-          }
-        }
-        const unread = options?.localOnly ? first : await playVoiceQueue(
+        const unread = await playVoiceQueue(
           segments,
           {
             signal,
             generate,
             prepare: () => update("preparing"),
-            playAudio: (wav) => playWav(wav, signal, update, current, !options?.live),
-            playOnDevice: (text) => playOnDevice(text, signal, update),
+            playAudio: (wav) => playWav(wav, signal, update, current),
+            playOnDevice: (text) => playOnDevice(text, signal, update, options?.localOnly),
           },
-          first,
+          offset,
         );
         if (unread < segments.length && !signal.aborted) {
           interrupted.current = { index, text, offset: unread };
@@ -244,5 +237,5 @@ export function useSomVoice(open: boolean) {
     [stop],
   );
 
-  return { auto, active, play, stop, toggleAuto };
+  return { auto, active, play, stop, toggleAuto, resume: () => playback.current?.resume?.() };
 }
