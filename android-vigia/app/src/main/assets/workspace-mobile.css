@@ -124,8 +124,7 @@
   }
 }
 
-/* Only Vigía's opt-in Workspace WebView sets this attribute. These tokens
-   mirror src/styles.css. Status badges keep Workspace's semantic colors. */
+/* Only Vigía's Workspace viewer sets this attribute. */
 html[data-vigia-palette] {
   color-scheme: light;
   --vg-page: #eae6df;
@@ -135,9 +134,10 @@ html[data-vigia-palette] {
   --vg-well: #e1dcd4;
   --vg-border: #d3cdc4;
   --vg-primary: #a1461c;
-  --vg-brand: #a1461c;
-  --vg-on-brand: #fffaf5;
-  --vg-accent: #f2decb;
+  --vg-action: #f2decb;
+  --vg-on-action: #5a3420;
+  --vg-tint: rgb(48 44 40 / 8%);
+  --vg-sans: "DM Sans", "Inter", Roboto, system-ui, sans-serif;
 }
 html[data-vigia-palette="dark"] {
   color-scheme: dark;
@@ -148,18 +148,122 @@ html[data-vigia-palette="dark"] {
   --vg-well: #232520;
   --vg-border: #3e3a33;
   --vg-primary: #ffb477;
-  --vg-brand: #382b20;
-  --vg-on-brand: #ffddb9;
-  --vg-accent: #2b3029;
+  --vg-action: #382b20;
+  --vg-on-action: #ffddb9;
+  --vg-tint: rgb(248 241 231 / 9%);
 }
-html[data-vigia-palette] body { background: var(--vg-page); color: var(--vg-text); }
-html[data-vigia-palette] :is([data-vigia-bg="page"], .bg-gray-100, .bg-slate-100) { background: var(--vg-page) !important; }
-html[data-vigia-palette] :is([data-vigia-bg="card"], .bg-white, .bg-gray-50, .bg-slate-50) { background-color: var(--vg-card) !important; }
-html[data-vigia-palette] [data-vigia-bg="accent"] { background-color: var(--vg-accent) !important; }
-html[data-vigia-palette] [data-vigia-bg="brand"] { background-color: var(--vg-brand) !important; color: var(--vg-on-brand) !important; }
-html[data-vigia-palette] :is([data-vigia-ink="text"], .text-gray-800, .text-gray-900, .text-slate-800, .text-slate-900) { color: var(--vg-text) !important; }
-html[data-vigia-palette] :is([data-vigia-ink="muted"], .text-gray-500, .text-gray-600, .text-slate-500) { color: var(--vg-muted) !important; }
+
+html[data-vigia-palette] body {
+  background: var(--vg-page);
+  color: var(--vg-text);
+  font-family: var(--vg-sans);
+}
+
+html[data-vigia-palette] :is(
+  [data-vigia-bg="page"], [data-vigia-bg="card"], [data-vigia-bg="accent"],
+  [data-vigia-bg="feature"], [data-vigia-bg="note"],
+  .bg-white, .bg-gray-50, .bg-slate-50, .bg-gray-100, .bg-slate-100
+) {
+  --vg-light-ink: var(--vg-text);
+  --vg-light-muted: var(--vg-muted);
+  background: var(--vg-surface, var(--vg-card)) !important;
+  color: var(--vg-text);
+}
+
+html[data-vigia-palette] :is([data-vigia-bg="page"], .bg-gray-100, .bg-slate-100) {
+  --vg-surface: var(--vg-page);
+}
+html[data-vigia-palette] :is([data-vigia-bg="card"], .bg-white, .bg-gray-50, .bg-slate-50) {
+  --vg-surface: var(--vg-card);
+}
+html[data-vigia-palette] [data-vigia-bg="accent"] {
+  --vg-surface: var(--vg-well);
+}
+html[data-vigia-palette] :is([data-vigia-bg="feature"], [data-vigia-bg="note"]) {
+  --vg-surface: var(--vg-card);
+  border: 1px solid var(--vg-border) !important;
+  box-shadow: none !important;
+}
+html[data-vigia-palette] [data-vigia-bg="brand"] {
+  --vg-light-ink: var(--vg-on-action);
+  --vg-light-muted: var(--vg-on-action);
+  background-color: var(--vg-action) !important;
+  color: var(--vg-on-action) !important;
+}
+html[data-vigia-palette] :is(aside, .lg\:hidden)[data-vigia-bg="brand"] {
+  --vg-light-ink: var(--vg-text);
+  --vg-light-muted: var(--vg-muted);
+  background-color: var(--vg-card) !important;
+  color: var(--vg-text) !important;
+  border-color: var(--vg-border) !important;
+}
+html[data-vigia-palette] [data-vigia-bg="original"] {
+  --vg-light-ink: #fff;
+  --vg-light-muted: rgb(255 255 255 / 85%);
+}
+html[data-vigia-palette] [data-vigia-bg="tint"] {
+  background-color: var(--vg-tint) !important;
+}
+html[data-vigia-palette] :is(.text-white, [data-vigia-ink="white"]) {
+  color: var(--vg-light-ink, #fff) !important;
+}
+html[data-vigia-palette] [data-vigia-ink="light-muted"] {
+  color: var(--vg-light-muted, rgb(255 255 255 / 85%)) !important;
+}
+html[data-vigia-palette] :is([data-vigia-ink="text"], .text-gray-800, .text-gray-900, .text-slate-800, .text-slate-900) {
+  color: var(--vg-text) !important;
+}
+html[data-vigia-palette] :is([data-vigia-ink="muted"], .text-gray-500, .text-gray-600, .text-slate-500) {
+  color: var(--vg-muted) !important;
+}
 html[data-vigia-palette] [data-vigia-ink="primary"] { color: var(--vg-primary) !important; }
-html[data-vigia-palette] :is([data-vigia-border], .border-gray-200, .border-slate-200) { border-color: var(--vg-border) !important; }
-html[data-vigia-palette] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select) { background-color: var(--vg-card) !important; color: var(--vg-text) !important; border-color: var(--vg-border) !important; }
-html[data-vigia-palette] [data-vigia-bg="brand"] :is(.text-white, [data-vigia-ink="on-brand"]) { color: var(--vg-on-brand) !important; }
+html[data-vigia-palette] :is([data-vigia-border], .border-gray-200, .border-slate-200) {
+  border-color: var(--vg-border) !important;
+}
+html[data-vigia-palette] :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select) {
+  background-color: var(--vg-card) !important;
+  color: var(--vg-text) !important;
+  border-color: var(--vg-border) !important;
+}
+html[data-vigia-palette] :is(input, textarea)::placeholder {
+  color: var(--vg-muted);
+  opacity: 1;
+}
+
+html[data-vigia-palette] aside[data-vigia-bg="brand"] nav a { color: var(--vg-text) !important; }
+html[data-vigia-palette] aside[data-vigia-bg="brand"] nav a[aria-current="page"] {
+  background-color: var(--vg-action) !important;
+  color: var(--vg-on-action) !important;
+}
+html[data-vigia-palette] aside [style*="border"] { border-color: var(--vg-border) !important; }
+html[data-vigia-palette] [data-vigia-bg="feature"] > .absolute.rounded-full { display: none; }
+html[data-vigia-palette] svg[role="img"] > text[fill="#1A3A5C"] { fill: var(--vg-text); }
+html[data-vigia-palette] svg[role="img"] > circle[stroke="#EEF3F8"] { stroke: var(--vg-border); }
+
+@media (max-width: 600px) {
+  html[data-vigia-palette][data-vigia-workspace-route="/dashboard"] main .rounded-xl[data-vigia-bg="accent"] > button[data-vigia-bg="card"] {
+    background-color: var(--vg-action) !important;
+    color: var(--vg-on-action) !important;
+  }
+  html[data-vigia-palette][data-vigia-workspace-route="/analytics"] main [style*="grid-template-columns"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+  html[data-vigia-palette][data-vigia-workspace-route="/analytics"] main [style*="grid-template-columns"] > [data-vigia-bg="card"] {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 14px;
+    padding: 14px !important;
+    border-radius: 16px !important;
+    box-shadow: none !important;
+  }
+  html[data-vigia-palette][data-vigia-workspace-route="/analytics"] main [style*="grid-template-columns"] > [data-vigia-bg="card"] > div:first-child {
+    grid-row: span 2;
+    background-color: var(--vg-action) !important;
+    margin-bottom: 0 !important;
+  }
+  html[data-vigia-palette][data-vigia-workspace-route="/analytics"] main [style*="grid-template-columns"] > [data-vigia-bg="card"] > div:first-child svg {
+    color: var(--vg-primary) !important;
+  }
+}
