@@ -12,6 +12,7 @@ import { workspaceStoreAccount, workspacePriceSession } from "../workspace-sessi
 import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
+import { workspaceRoutingHints } from "./workspace-routing";
 import {
   hotDogBoardTargets, rankWorkspaceBoard, readWorkspaceBoard, workspaceBoardDetail,
   type WorkspaceBoardDetail, type WorkspaceBoardRow,
@@ -133,7 +134,11 @@ export function workspaceChatScope(
     const shortTopic = topics.some(([, pattern]) => pattern.exec(topicOnly)?.[0] === topicOnly);
     if (shortTopic || (mentioned.length && /^(?:y |tambien )?(?:de(?:l)?|sobre)\b/.test(text)))
       return mentioned;
-    if (!Array.isArray(previous) || previous.length !== 1) return null;
+    const paraphrasedFollowUp =
+      /^(?:y|tambien) (?:en |sobre |de(?:l)? |que |cuales? |el |la |los |las )*(?:descuentos?|anuncios?|mensajitos?|stock|existencias?|fichajes?|estantes?|recibos?|inconformidades?)(?: hay| de hoy| de ayer| de manana)?$/.test(text) &&
+      workspaceRoutingHints(text).length > 0;
+    if (!Array.isArray(previous) || previous.length !== 1)
+      return paraphrasedFollowUp ? "clarify" : null;
     const [last] = previous;
     if (
       /^(?:y )?(?:mas detalles|en detalle|dame mas|(?:mostrame|muestrame) tod[oa]s|hoy)$/.test(
@@ -153,7 +158,7 @@ export function workspaceChatScope(
         /^(?:(?:que|cuales) )?(?:estan )?(?:faltan|pendientes|atrasad[oa]s)$/.test(topicOnly))
     )
       return previous;
-    return null;
+    return paraphrasedFollowUp ? "clarify" : null;
   }
   if (!explicitlyWorkspace) return null;
   if (mentioned.length) return mentioned;
