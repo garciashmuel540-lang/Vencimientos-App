@@ -118,10 +118,6 @@
     overscroll-behavior-x: contain;
   }
 
-  html[data-vigia-workspace-route] main .asis-raiz .asis-btn {
-    scale: 0.6;
-    transform-origin: right bottom;
-  }
 }
 
 /* Only Vigía's Workspace viewer sets this attribute. */
@@ -266,4 +262,199 @@ html[data-vigia-palette] svg[role="img"] > circle[stroke="#EEF3F8"] { stroke: va
   html[data-vigia-palette][data-vigia-workspace-route="/analytics"] main [style*="grid-template-columns"] > [data-vigia-bg="card"] > div:first-child svg {
     color: var(--vg-primary) !important;
   }
+}
+
+html[data-vigia-palette] main,
+html[data-vigia-palette] main :is(p, h1, h2, h3, h4, li, label, span, small, strong, td, th):not(button *, [role="button"] *),
+html[data-vigia-workspace-frame] :is(.frase, .panel, .rk .t, .it .t, td, th) {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default;
+}
+
+@media (max-width: 600px) {
+  html[data-vigia-workspace-route] main:has(.asis-raiz) {
+    margin-bottom: 54px;
+  }
+  html[data-vigia-workspace-route] main .asis-raiz {
+    inset: auto 8px 2px auto !important;
+    transition: none !important;
+  }
+  html[data-vigia-workspace-route] main div.asis-raiz {
+    width: 92px !important;
+    height: 52px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+  }
+  html[data-vigia-workspace-route] main button.asis-raiz,
+  html[data-vigia-workspace-route] main .asis-raiz .asis-btn {
+    zoom: .48;
+    touch-action: manipulation !important;
+  }
+  html[data-vigia-workspace-route] main button.asis-raiz {
+    zoom: .76;
+  }
+  html[data-vigia-workspace-route] main .asis-raiz > [role="complementary"] {
+    inset: auto 0 100% auto !important;
+  }
+
+  html[data-vigia-workspace-route] main > div:has(iframe[src^="/analytics/"]) {
+    height: 100% !important;
+    min-height: 0;
+  }
+
+  html[data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1 > .flex.items-center.justify-between {
+    gap: 8px;
+    min-height: 44px;
+  }
+  html[data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1 > .flex button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html[data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1 > .flex .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+    font-size: .875rem;
+  }
+}
+
+html[data-vigia-workspace-frame="navidad"] {
+  --bg: var(--vg-page);
+  --card: var(--vg-card);
+  --ink: var(--vg-text);
+  --ink2: var(--vg-text);
+  --mut: var(--vg-muted);
+  --line: var(--vg-border);
+  --navy: var(--vg-text);
+  --acc: var(--vg-primary);
+  --track: var(--vg-well);
+  --hov: var(--vg-well);
+  --sel: var(--vg-action);
+  --nabg: var(--vg-well);
+  --na: var(--vg-muted);
+  --sh: none;
+}
+html[data-vigia-workspace-frame="navidad"][data-vigia-palette="dark"] {
+  --ok: #9ed2ad;
+  --mid: #f1c78d;
+  --bad: #f0a8a1;
+  --okbg: #263a2e;
+  --midbg: #3a3023;
+  --badbg: #3d2726;
+}
+html[data-vigia-workspace-frame="navidad"] :is(.top, .pb-hd) {
+  color: var(--vg-text);
+  background: var(--vg-card);
+  border-bottom: 1px solid var(--vg-border);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.brand small, .pb-hd p, .top input::placeholder) {
+  color: var(--vg-muted);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.tb, .tabs, .seg, .badge, th, .btn.s, .ic) {
+  background: var(--vg-well);
+  color: var(--vg-text);
+  border-color: var(--vg-border);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.tabs, .seg) button[aria-pressed="true"],
+html[data-vigia-workspace-frame="navidad"] .btn:not(.g, .s) {
+  background: var(--vg-action);
+  color: var(--vg-on-action);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.frase .wa, .btn.g, .ic.wa) {
+  background: var(--okbg);
+  color: var(--ok);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.tile.sel, .pb-f) {
+  background: var(--vg-action);
+}
+html[data-vigia-workspace-frame="navidad"] :is(.pb-f strong, .crumb button) {
+  color: var(--vg-primary);
+}
+
+@media (max-width: 760px) {
+  html[data-vigia-workspace-frame="navidad"] body {
+    display: block;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+    line-height: 1.45;
+  }
+  html[data-vigia-workspace-frame="navidad"] main {
+    display: block;
+    overflow: visible;
+  }
+  html[data-vigia-workspace-frame="navidad"] .mg {
+    grid-auto-rows: auto;
+    grid-template-rows: auto !important;
+  }
+  html[data-vigia-workspace-frame="navidad"] .fbar {
+    display: grid;
+    grid-template-columns: 44px repeat(2, minmax(0, 1fr)) 44px;
+    grid-template-areas:
+      "prev date date next"
+      "zone zone zone export"
+      "find find find clear";
+  }
+  html[data-vigia-workspace-frame="navidad"] #dPrev { grid-area: prev; }
+  html[data-vigia-workspace-frame="navidad"] #fDia { grid-area: date; }
+  html[data-vigia-workspace-frame="navidad"] #dNext { grid-area: next; }
+  html[data-vigia-workspace-frame="navidad"] #fZona { grid-area: zone; }
+  html[data-vigia-workspace-frame="navidad"] #exportar { grid-area: export; }
+  html[data-vigia-workspace-frame="navidad"] #fBus { grid-area: find; width: 100%; }
+  html[data-vigia-workspace-frame="navidad"] #limpiar { grid-area: clear; }
+  html[data-vigia-workspace-frame="navidad"] .fbar :is(select, input, button) {
+    min-height: 44px;
+    font-family: var(--vg-sans);
+    font-size: 14px;
+  }
+  html[data-vigia-workspace-frame="navidad"] .fbar .tb {
+    justify-content: center;
+  }
+  html[data-vigia-workspace-frame="navidad"] .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: none;
+  }
+  html[data-vigia-workspace-frame="navidad"] :is(.tabs, .seg) button {
+    min-height: 44px;
+    white-space: normal;
+  }
+  html[data-vigia-workspace-frame="navidad"] :is(.frase p, .pb-f q, .pb-f strong) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  html[data-vigia-workspace-frame="navidad"] :is(.tile .sub, .rk .t, .it .t b, .hm td.nmc) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-vigia-workspace-frame="navidad"] .scroll {
+    overflow: auto;
+    max-width: 100%;
+  }
+  html[data-vigia-workspace-frame="navidad"] td:first-child {
+    min-width: 8rem;
+    max-width: 13rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-vigia-workspace-frame="navidad"] :is(th, .hm th, .hm td.nmc) {
+    position: static;
+  }
+}
+
+html[data-vigia-palette="dark"][data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1[data-vigia-bg="check-ok"] {
+  background: #263a2e !important;
+  border-color: #3e5948 !important;
+}
+html[data-vigia-palette="dark"][data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1[data-vigia-bg="check-warning"] {
+  background: #3a3023 !important;
+  border-color: #5d4934 !important;
+}
+html[data-vigia-palette="dark"][data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1 [data-vigia-ink="check-ok"] {
+  color: #9ed2ad !important;
+}
+html[data-vigia-palette="dark"][data-vigia-workspace-route="/checklist-agentes"] main .rounded-xl.mb-1 [data-vigia-ink="check-warning"] {
+  color: #f1c78d !important;
 }
