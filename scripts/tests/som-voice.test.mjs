@@ -17,6 +17,33 @@ const hooks = registerHooks({
 const { synthesizeSomVoice, wavFromAudio } = await import("../../src/lib/vigia/ai/voice-provider.ts");
 hooks.deregister();
 
+test("Sôm keeps Puck when both preferred voice endpoints fail", async (t) => {
+  const previous = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previous;
+  });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = JSON.parse(options.body);
+    requests.push({ url, request });
+    if (requests.length < 3) return new Response(null, { status: 503 });
+    return Response.json({
+      candidates: [{ content: { parts: [{ inlineData: { data: "AAABAA==", mimeType: "audio/L16;rate=24000" } }] } }],
+    });
+  });
+  const audio = await synthesizeSomVoice("Hola");
+  assert.equal(Buffer.from(audio, "base64").toString("ascii", 0, 4), "RIFF");
+  assert.deepEqual(requests[0].request.response_format, { type: "audio" });
+  assert.equal(requests[0].request.generation_config.speech_config[0].voice, "Puck");
+  assert.match(requests[2].url, /gemini-2\.5-flash-preview-tts:generateContent$/);
+  for (const { request } of requests.slice(1)) {
+    assert.equal(request.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
+  }
+});
+
+
 test("a long response is divided into playable segments without dropping words", () => {
   const text = "Café, doce unidades. Leche, siete unidades. ".repeat(40).trim();
   const segments = splitSpeech(text);
