@@ -30,6 +30,7 @@ import {
   readRitmoSession,
   replaceRitmoSession,
   saveRitmoSession,
+  selectRitmoSessionStore,
   type SavedRitmoSession,
 } from "@/lib/vigia/ritmo-session";
 import {
@@ -173,9 +174,11 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
       session.current = { access, saved };
       setRestoring(false);
       setStores(access.stores);
-      if (access.stores.length === 1) {
-        setStore(access.stores[0]);
-        await refresh(access.stores[0], signal);
+      const assignedStore = access.stores.length === 1 ? access.stores[0]
+        : saved?.store && access.stores.includes(saved.store) ? saved.store : "";
+      if (assignedStore) {
+        setStore(assignedStore);
+        await refresh(assignedStore, signal);
       }
     },
     [refresh],
@@ -225,7 +228,11 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
     setSchedule(null);
     setSelectedWeek("");
     setSelectedDay(null);
-    void run((signal) => refresh(code, signal));
+    void run(async (signal) => {
+      if (!session.current?.access.stores.includes(code)) return;
+      await refresh(code, signal);
+      if (!signal.aborted) selectRitmoSessionStore(owner, code);
+    });
   }
 
   function update() {
@@ -235,10 +242,11 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
   useEffect(
     () => registerRitmoChat(owner, () => ({
       schedule,
+      account: session.current?.access.email,
       status: restoring || busy ? "loading"
         : !session.current ? "connect"
         : !store ? "choose-store"
-        : schedule && Date.now() < session.current.access.expiresAt ? "ready" : "loading",
+        : schedule && Date.now() < session.current.access.expiresAt ? "ready" : "retry",
     })),
     [owner, schedule, restoring, busy, store],
   );

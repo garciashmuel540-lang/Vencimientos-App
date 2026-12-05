@@ -88,3 +88,15 @@ test("el horario de pantalla se lee solo con el mismo usuario y se descarta al s
     /Primero conectá/,
   );
 });
+
+test("frases naturales y seguimiento conservan el día que se está consultando", () => {
+  assert.equal(ritmoChatScope("¿Qué me toca hoy?"), "today");
+  assert.equal(ritmoChatScope("¿Qué turno me ha tocado?"), "today");
+  assert.equal(ritmoChatScope("¿Cuándo entro mañana?"), "tomorrow");
+  assert.equal(ritmoChatScope("¿Y a qué hora entro?", true, "tomorrow"), "tomorrow");
+  assert.equal(ritmoChatScope("¿Y el jueves?", true, "week"), "weekday:0:3");
+  assert.equal(ritmoChatScope("¿Y el jueves?"), null);
+  assert.match(answerRitmoChat("weekday:0:3", context, null, "a", today).text, /jueves.*18:00 a 06:00/);
+  assert.equal(ritmoNameAnswer("Soy Elena López"), "Elena López");
+  assert.equal(ritmoNameAnswer("Y mañana"), null);
+});
