@@ -221,7 +221,7 @@ export async function runSomQuery(name: string, args: Record<string, unknown>, o
 
   if (name === "listarUsuarios") {
     const user = (await supabase?.auth.getUser())?.data.user;
-    if (user?.user_metadata?.role !== "admin")
+    if (user?.app_metadata?.vigia_role !== "admin")
       return "La lista de usuarios está disponible para administradores.";
     const list = await listAdminUsers();
     return (

@@ -41,7 +41,7 @@ export function useSupabaseAuth() {
 
 function toUser(u: User | undefined | null): SupabaseUser | null {
   if (!u) return null;
-  const role = (u.user_metadata?.role as string | undefined) ?? null;
+  const role = u.app_metadata?.vigia_role === "admin" ? "admin" : "employee";
   return {
     id: u.id,
     rmhStore: typeof u.app_metadata?.rmh_store === "string" ? u.app_metadata.rmh_store : undefined,

@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 import { Navigate, useRouterState } from "@tanstack/react-router";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useVigiaStore } from "@/lib/vigia/store";
+import { supabase } from "@/lib/supabase";
 
 import { dismissBootSplash } from "@/lib/vigia/boot-splash";
 
@@ -19,6 +20,12 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (pathname === LOGIN_PATH && !loading && !user) dismissBootSplash();
   }, [pathname, loading, user]);
+
+  // A session cached before the upgrade may not yet have the protected role.
+  useEffect(() => {
+    if (!user || !supabase) return;
+    void supabase.auth.refreshSession().catch(() => undefined);
+  }, [user?.id]);
 
   // Sincronizar inventario con Supabase al loguearse
   useEffect(() => {
