@@ -304,6 +304,7 @@ test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Servi
   const q = "según el workspace Cuál es la meta de hot dog para la tienda a74";
   assert.deepEqual(workspaceChatScope(q), ["hot-dog"]);
   assert.deepEqual(workspaceChatScope("¿Y mañana?", ["hot-dog"]), ["hot-dog"]);
+  assert.deepEqual(workspaceChatScope("¿Cuántos esperan vender en la tienda A74?", ["hot-dog"]), ["hot-dog"]);
   assert.deepEqual(workspaceChatScope("Inventario de hot dog en Workspace"), ["food-service"]);
 
   const dates = { dias: 29, desde: "2026-11-02", generado: "2026-11-30 10:00:00" };
@@ -311,7 +312,7 @@ test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Servi
   const calls = mockWorkspace(t, {
     paginas_datos: [{ data: {...dates, tiendas: [{c: "AMPM74", h: daily}]} }],
   });
-  const identity = { owner: "vigia-test", token: "session-test", workspaceUserId: "1", workspaceRole: "gerente_tienda", username: "ampm74" };
+  const identity = { owner: "vigia-test", token: "session-test", workspaceRole: "gerente_tienda", username: "ampm74" };
   window.sessionStorage.getItem = () => JSON.stringify(identity);
 
   const reply = (await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner))).join("");

@@ -8,7 +8,7 @@ import {
   readWorkspacePromotionsPage,
   requestWorkspaceTable,
 } from "../workspace-prices";
-import { workspaceNoticeAccount, workspacePriceSession } from "../workspace-session";
+import { workspaceStoreAccount, workspacePriceSession } from "../workspace-session";
 import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
@@ -100,7 +100,7 @@ export function workspaceChatScope(
     );
   const explicitlyWorkspace =
     asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra|asistencia|marcajes?)\b/.test(text) ||
-    (hotDog && /\b(meta|plan|pronostico|ventas?|vendieron|esperan|grill)\b/.test(text));
+    (hotDog && /\b(meta|plan|pronostico|ventas?|vendieron|vender|esperan|esperad[ao]s?|grill)\b/.test(text));
   const mentioned = topics
     .flatMap(([topic, pattern]) => {
       if (topic === "checklist" && asksBlackChecklist && !asksGeneralChecklist) return [];
@@ -127,8 +127,10 @@ export function workspaceChatScope(
         /^(?:y )?(?:quienes|(?:quienes (?:estan|quedaron) )?(?:negros?|en cero|(?:en )?0\s*%))$/.test(
           text,
         )) ||
-      (last === "hot-dog" &&
-        /^(?:y )?(?:hoy|manana|ayer|anteayer|ahora|(?:esta|la otra|la proxima|la pasada) semana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)|(?:cuantos|cuanto) (?:se )?vendieron)(?: entonces)?$/.test(text)) ||
+      (last === "hot-dog" && (
+        /^(?:y )?(?:hoy|manana|ayer|anteayer|ahora|(?:esta|la otra|la proxima|la pasada) semana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)|(?:cuantos|cuanto) (?:se )?vendieron)(?: entonces)?$/.test(text) ||
+        /^(?:y )?cuantos?\b.{0,30}\b(?:esperan|esperados|vender|vendieron)\b/.test(text)
+      )) ||
       (last === "asistencia" && /^(?:y )?(?:ayer|anteayer|\d{4}-\d{2}-\d{2})$/.test(text)) ||
       (last === "semaforo-negro" && blackFollowUp.test(text)) ||
       (last === "inventario" &&
@@ -687,9 +689,9 @@ export async function* streamWorkspaceChat(
         if (explicitStore && hotDogStoreCode(explicitStore) !== storeCode) {
           return `Esta conexión de Sôm consulta **${storeCode}**. No te voy a dar datos de otra tienda.`;
         }
-        const account = vigiaOwner ? workspaceNoticeAccount(vigiaOwner) : null;
+        const account = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
         if (!account?.workspaceRole || account.token !== token) {
-          return "Para consultar el Plan Hot Dog, volvé a conectar tu cuenta en **Workspace → Cambios de precio**. No pude verificar qué tienda tiene autorizada esta sesión.";
+          return "La sesión de Workspace no incluye la tienda autorizada para el Plan Hot Dog. Usá **Verificar conexión** para volver a validar la cuenta sin desconectarte primero.";
         }
         const storeRole = ["gerente_tienda", "turno_pm"].includes(account.workspaceRole);
         const zoneRole = ["gerente_zona", "gerente_distrito"].includes(account.workspaceRole);
