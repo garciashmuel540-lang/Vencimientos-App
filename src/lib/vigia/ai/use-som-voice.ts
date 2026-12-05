@@ -160,7 +160,7 @@ export function useSomVoice(open: boolean, owner?: string) {
   };
 
   const play = useCallback(
-    async (target: VoiceTarget, element: HTMLElement, options?: { localOnly?: boolean; cloudOnly?: boolean }) => {
+    async (target: VoiceTarget, element: HTMLElement, options?: { localOnly?: boolean }) => {
       if (playback.current?.target === target && playback.current.resume) {
         playback.current.resume();
         return;
@@ -180,7 +180,7 @@ export function useSomVoice(open: boolean, owner?: string) {
       update("preparing");
       try {
         // The phone's voice is only used when explicitly selected or required for local privacy.
-        const localOnly = options?.localOnly === true && options.cloudOnly !== true;
+        const localOnly = options?.localOnly === true;
         const prepareCloud = localOnly ? null : Promise.all([
           supabase?.auth.getSession().catch(() => null),
           import("./voice-api").catch(() => null),

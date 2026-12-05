@@ -81,14 +81,15 @@ const liveReadTools = new Set([
 ]);
 const liveReadOnly = "Podés hacer consultas por voz. Para cambiar datos, terminá la conversación en vivo y escribí la solicitud.";
 
-type WorkspaceVoice = "som" | "device";
-type WorkspaceVoicePrompt = VoiceTarget | "settings";
-// The old choice covered summaries only. Ask before sending full notices or comments.
-const workspaceVoiceKey = (owner: string) => `vigia:workspace-voice:v2:${owner}`;
-const workspaceVoiceOptions = (voice: WorkspaceVoice) =>
-  voice === "som" ? { cloudOnly: true } : { localOnly: true };
+type PrivateVoiceSource = "Workspace" | "RITMO";
+type PrivateVoice = "som" | "device";
+type PrivateVoicePrompt = { source: PrivateVoiceSource; target: VoiceTarget | "settings" };
 
-const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceScope);
+const privateVoiceSource = (message?: Message): PrivateVoiceSource | undefined =>
+  message?.workspaceScope ? "Workspace" : message?.localSchedule ? "RITMO" : undefined;
+const privateVoiceKey = (owner: string, source: PrivateVoiceSource) =>
+  source === "Workspace" ? `vigia:workspace-voice:v2:${owner}` : `vigia:ritmo-voice:${owner}`;
+const isPrivate = (message?: Message) => Boolean(privateVoiceSource(message));
 
 const STOP_WORDS = new Set([
   "que", "como", "cual", "donde", "cuando", "porque",
@@ -172,9 +173,12 @@ function SomConversation({ user }: { user: SupabaseUser }) {
   const sending = useRef(false);
   const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto, resume: resumeVoice } = useSomVoice(open, user?.id);
   const live = useSomLive(open, user?.id, (text) => void send(text, true), stopVoice);
-  const [voicePreference, setVoicePreference] = useState<{ owner: string; voice: WorkspaceVoice } | null>(null);
-  const [workspaceVoicePrompt, setWorkspaceVoicePrompt] = useState<WorkspaceVoicePrompt | null>(null);
-  const workspaceVoice = voicePreference && voicePreference.owner === user?.id ? voicePreference.voice : null;
+  const [voicePreference, setVoicePreference] = useState<{
+    owner: string;
+    choices: Partial<Record<PrivateVoiceSource, PrivateVoice>>;
+  } | null>(null);
+  const [privateVoicePrompt, setPrivateVoicePrompt] = useState<PrivateVoicePrompt | null>(null);
+  const voiceChoices = voicePreference?.owner === user?.id ? voicePreference?.choices : undefined;
   const lastWorkspaceNotices = useRef<{ turn: string; owner: string; token: string; items: WorkspaceNotice[] } | null>(null);
   const confirming = useRef(false);
   const [pendingAction, setPendingAction] = useState<{
@@ -227,20 +231,20 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     const target: VoiceTarget = `${messages.length - 1}`;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (isPrivate(message) && (!user?.id || message.privateOwner !== user.id)) return;
+    const source = privateVoiceSource(message);
+    const voice = source ? voiceChoices?.[source] : "som";
     if (message.voiceTurn) {
-      if (live.phase && user?.id && message.workspaceScope && answer && !workspaceVoice) {
-        setWorkspaceVoicePrompt(target);
+      if (live.phase && source && answer && !voice) {
+        setPrivateVoicePrompt({ source, target });
         return;
       }
       void live.reply(answer && message.text
-        ? () => playVoice(target, answer, message.workspaceScope && workspaceVoice
-            ? workspaceVoiceOptions(workspaceVoice)
-            : isPrivate(message) ? { localOnly: true } : undefined)
+        ? () => playVoice(target, answer, { localOnly: voice === "device" })
         : undefined);
       return;
     }
-    if (auto && !isPrivate(message) && answer) void playVoice(target, answer);
-  }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, workspaceVoice]);
+    if (auto && voice === "som" && answer) void playVoice(target, answer);
+  }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, voiceChoices]);
 
   useEffect(() => () => {
     workspaceRead.current?.abort();
@@ -257,33 +261,36 @@ function SomConversation({ user }: { user: SupabaseUser }) {
 
   useEffect(() => {
     if (!user?.id) return;
+    const choices: Partial<Record<PrivateVoiceSource, PrivateVoice>> = {};
     try {
-      const voice = localStorage.getItem(workspaceVoiceKey(user.id));
-      if (voice === "som" || voice === "device") {
-        setVoicePreference({ owner: user.id, voice });
+      for (const source of ["Workspace", "RITMO"] as const) {
+        const voice = localStorage.getItem(privateVoiceKey(user.id, source));
+        if (voice === "som" || voice === "device") choices[source] = voice;
       }
     } catch { /* La elección aún se puede usar durante la sesión. */ }
+    setVoicePreference({ owner: user.id, choices });
   }, [user?.id]);
 
   useEffect(() => {
-    setWorkspaceVoicePrompt(null);
+    setPrivateVoicePrompt(null);
   }, [open, user?.id]);
 
-  function selectWorkspaceVoice(voice: WorkspaceVoice) {
-    const target = workspaceVoicePrompt;
-    setWorkspaceVoicePrompt(null);
-    if (!user?.id) return;
+  function selectPrivateVoice(voice: PrivateVoice) {
+    const prompt = privateVoicePrompt;
+    setPrivateVoicePrompt(null);
+    if (!prompt || !user?.id) return;
+    const { source, target } = prompt;
     stopVoice();
-    setVoicePreference({ owner: user.id, voice });
+    setVoicePreference({ owner: user.id, choices: { ...voiceChoices, [source]: voice } });
     try {
-      localStorage.setItem(workspaceVoiceKey(user.id), voice);
+      localStorage.setItem(privateVoiceKey(user.id, source), voice);
     } catch { /* La elección aún se puede usar durante la sesión. */ }
-    if (!target || target === "settings") return;
+    if (target === "settings") return;
     const message = messages[Number(target.split(":")[0])];
-    if (!message?.workspaceScope || message.privateOwner !== user.id) return;
+    if (privateVoiceSource(message) !== source || message?.privateOwner !== user.id) return;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (!answer) return;
-    const speak = () => playVoice(target, answer, workspaceVoiceOptions(voice));
+    const speak = () => playVoice(target, answer, { localOnly: voice === "device" });
     if (live.phase) void live.reply(speak);
     else void speak();
   }
@@ -291,23 +298,21 @@ function SomConversation({ user }: { user: SupabaseUser }) {
   function voiceButton(target: VoiceTarget, message: Message, label: string) {
     const status = activeVoice?.target === target ? activeVoice.status : null;
     const playing = status === "playing" || status === "preparing";
-    const idleLabel = message.workspaceScope
-      ? `${label} ${workspaceVoice === "device" ? "con voz del celular" : "con Sôm"}`
-      : label;
+    const source = privateVoiceSource(message);
+    const voice = source ? voiceChoices?.[source] : "som";
+    const idleLabel = source ? `${label} ${voice === "device" ? "con voz del celular" : "con Sôm"}` : label;
     return (
       <button type="button"
         className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
         onClick={() => {
           if (playing) { stopVoice(); return; }
-          if (isPrivate(message) && (!user?.id || message.privateOwner !== user.id)) return;
-          if (message.workspaceScope && !workspaceVoice) {
-            setWorkspaceVoicePrompt(target);
+          if (source && (!user?.id || message.privateOwner !== user.id)) return;
+          if (source && !voice) {
+            setPrivateVoicePrompt({ source, target });
             return;
           }
           const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
-          if (answer) void playVoice(target, answer, message.workspaceScope && workspaceVoice
-            ? workspaceVoiceOptions(workspaceVoice)
-            : isPrivate(message) ? { localOnly: true } : undefined);
+          if (answer) void playVoice(target, answer, { localOnly: voice === "device" });
         }}>
         {playing ? <Square className="size-3.5" /> : status === "ready" ? <Play className="size-4" /> : <Volume2 className="size-4" />}
         {status === "playing" ? "Detener" : status === "preparing" ? "Preparando voz… · Detener" : status === "ready" ? "Reproducir audio" : idleLabel}
@@ -363,7 +368,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     ritmoPending.current = null;
     ritmoSelection.current = null;
     lastWorkspaceNotices.current = null;
-    setWorkspaceVoicePrompt(null);
+    setPrivateVoicePrompt(null);
     setInput("");
     setMessages([]);
   }
@@ -798,7 +803,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     sending.current = true;
     const turn = new AbortController();
     activeTurn.current = turn;
-    setWorkspaceVoicePrompt(null);
+    setPrivateVoicePrompt(null);
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
@@ -1206,7 +1211,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
               disabled={!live.phase && (loading || Boolean(pendingAction))}
               onClick={() => {
                 if (live.phase) {
-                  setWorkspaceVoicePrompt(null);
+                  setPrivateVoicePrompt(null);
                   live.stop();
                 } else {
                   stopVoice();
@@ -1231,18 +1236,22 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                 onClick={newConversation}>Nuevo chat</Button>
             )}
             <p role="status" className="min-w-0 text-xs text-muted-foreground">
-              {live.phase === "listening" ? "Escuchando…" : live.phase === "thinking" ? (workspaceVoicePrompt !== null ? "Elegí la voz de Workspace" : "Sôm está consultando…") :
+              {live.phase === "listening" ? "Escuchando…" : live.phase === "thinking" ? (privateVoicePrompt ? `Elegí la voz de ${privateVoicePrompt.source}` : "Sôm está consultando…") :
                 live.phase === "speaking" ? "Sôm está respondiendo…" : live.notice}
             </p>
           </div>
-          {workspaceVoicePrompt !== null && (
-            <section aria-label="Voz para Workspace" className="grid gap-2 border-b border-border bg-background px-4 py-3">
-              <p className="text-sm">Para usar la misma voz del chat, Vigía envía a Gemini el texto que se va a leer, incluidos los avisos y comentarios visibles cuando elegís escucharlos. Con la voz del celular, el texto se queda en tu dispositivo.</p>
+          {privateVoicePrompt !== null && (
+            <section aria-label={`Voz para ${privateVoicePrompt.source}`} className="grid gap-2 border-b border-border bg-background px-4 py-3">
+              <p className="text-sm">
+                Para usar la voz masculina de Sôm, Vigía envía a Gemini el texto que se va a leer de {privateVoicePrompt.source}
+                {privateVoicePrompt.source === "Workspace" ? ", incluidos los avisos y comentarios que elijás escuchar" : ""}.
+                Con la voz del celular, el texto se queda en tu dispositivo.
+              </p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => selectWorkspaceVoice("som")}>Usar voz de Sôm</Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => selectWorkspaceVoice("device")}>Usar voz del celular</Button>
-                {(!live.phase || workspaceVoicePrompt === "settings") && (
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setWorkspaceVoicePrompt(null)}>Cancelar</Button>
+                <Button type="button" size="sm" onClick={() => selectPrivateVoice("som")}>Usar voz de Sôm</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => selectPrivateVoice("device")}>Usar voz del celular</Button>
+                {(!live.phase || privateVoicePrompt.target === "settings") && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setPrivateVoicePrompt(null)}>Cancelar</Button>
                 )}
               </div>
             </section>
@@ -1275,6 +1284,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             {messages.map((m, i) => {
               if (isPrivate(m) && m.privateOwner !== user?.id) return null;
               const isLast = i === messages.length - 1;
+              const voiceSource = privateVoiceSource(m);
               if (isLast && m.role === "model" && !m.text) return null;
               return (
                 <div
@@ -1354,10 +1364,10 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                           </Button>
                       )}
                       {!live.phase && (!loading || !isLast) && m.text && voiceButton(`${i}`, m, "Escuchar")}
-                      {isLast && m.workspaceScope && workspaceVoice && workspaceVoicePrompt === null && !loading && (
+                      {isLast && voiceSource && voiceChoices?.[voiceSource] && privateVoicePrompt === null && !loading && (
                         <button type="button" className="mt-2 min-h-9 px-2 text-xs text-muted-foreground hover:underline"
-                          onClick={() => setWorkspaceVoicePrompt("settings")}>
-                          Cambiar voz de Workspace
+                          onClick={() => setPrivateVoicePrompt({ source: voiceSource, target: "settings" })}>
+                          Cambiar voz de {voiceSource}
                         </button>
                       )}
                     </>
