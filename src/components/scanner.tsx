@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { SAMPLE_BARCODES } from "@/lib/vigia/types";
 import { cn } from "@/lib/utils";
 
-const BARCODE_VIEW_HEIGHT = 104;
+const BARCODE_VIEW_HEIGHT = 152;
 
 type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
 type FocusSettings = MediaTrackSettings & { focusMode?: string };
@@ -73,6 +73,7 @@ export function Scanner({
   const [manual, setManual] = useState("");
   const [localBatch, setLocalBatch] = useState(false);
   const batch = continuous ?? localBatch;
+  const cameraMode = fastPriceScan ? undefined : continuous;
   const batchRef = useRef(false);
   const capturePausedRef = useRef(capturePaused);
   capturePausedRef.current = capturePaused;
@@ -102,7 +103,7 @@ export function Scanner({
 
   useEffect(() => {
     repeatGate.current = { code: "", absentSince: null };
-  }, [continuous]);
+  }, [continuous, repeatAfterAbsenceMs]);
 
   useEffect(() => {
     let active = true;
@@ -218,7 +219,7 @@ export function Scanner({
       active = false;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
-  }, [facing, paused, continuous, repeatAfterAbsenceMs, fastPriceScan, viewportWidth]);
+  }, [facing, paused, cameraMode, repeatAfterAbsenceMs, fastPriceScan, viewportWidth]);
 
   function submitManual(code: string) {
     const clean =
