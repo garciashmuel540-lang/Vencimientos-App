@@ -296,9 +296,11 @@ export function PriceCheckPage() {
         )}
         <Scanner
           compact
+          fastPriceScan
+          capturePaused={paused}
           showSamples={false}
           onDetect={(c) => void handleCode(c)}
-          paused={paused || reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
+          paused={reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
           continuous={printing}
           showBatchToggle={false}
           repeatAfterAbsenceMs={printing ? 700 : undefined}

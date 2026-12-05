@@ -8,11 +8,26 @@ import { Label } from "@/components/ui/label";
 import { SAMPLE_BARCODES } from "@/lib/vigia/types";
 import { cn } from "@/lib/utils";
 
-interface Html5QrcodeLike {
-  isScanning: boolean;
-  start: (...args: never[]) => Promise<void>;
-  stop: () => Promise<void>;
-  clear: () => Promise<void>;
+type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
+type FocusSettings = MediaTrackSettings & { focusMode?: string };
+
+async function configureContinuousFocus(track: MediaStreamTrack | undefined) {
+  const capabilities = track?.getCapabilities?.() as FocusCapabilities | undefined;
+  if (!track || !capabilities?.focusMode?.includes("continuous")) return;
+  const settings = track.getSettings() as FocusSettings;
+  if (settings.focusMode === "continuous") return;
+  const constraints = track.getConstraints();
+  try {
+    await track.applyConstraints({
+      ...constraints,
+      advanced: [
+        ...(constraints.advanced ?? []),
+        { focusMode: "continuous" } as MediaTrackConstraintSet,
+      ],
+    });
+  } catch {
+    // Some cameras report a focus mode they cannot switch to while recording.
+  }
 }
 
 interface ScannerProps {
@@ -21,6 +36,8 @@ interface ScannerProps {
   recount?: boolean;
   showSamples?: boolean;
   compact?: boolean;
+  fastPriceScan?: boolean;
+  capturePaused?: boolean;
   continuous?: boolean;
   showBatchToggle?: boolean;
   manualAction?: string;
@@ -34,6 +51,8 @@ export function Scanner({
   recount = false,
   showSamples = true,
   compact = false,
+  fastPriceScan = false,
+  capturePaused = false,
   continuous,
   showBatchToggle = true,
   manualAction = "Buscar",
@@ -51,6 +70,8 @@ export function Scanner({
   const [localBatch, setLocalBatch] = useState(false);
   const batch = continuous ?? localBatch;
   const batchRef = useRef(false);
+  const capturePausedRef = useRef(capturePaused);
+  capturePausedRef.current = capturePaused;
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
@@ -71,7 +92,7 @@ export function Scanner({
 
   useEffect(() => {
     let active = true;
-    let scanner: Html5QrcodeLike | undefined;
+    let scanner: import("html5-qrcode").Html5Qrcode | undefined;
     let singleRead = false;
     let lastSeenAt = 0;
     lastCode.current = "";
@@ -108,20 +129,28 @@ export function Scanner({
             Format.QR_CODE,
           ],
           verbose: false,
-        }) as unknown as Html5QrcodeLike;
+        });
         await scanner.start(
-          { facingMode: facing } as never,
+          { facingMode: facing },
           {
-            fps: 12,
+            fps: fastPriceScan ? 20 : 12,
             disableFlip: facing === "environment",
-            qrbox: (width: number, height: number) => ({
-              width: Math.min(280, Math.floor(width * 0.8)),
+            ...(fastPriceScan && {
+              videoConstraints: {
+                facingMode: { ideal: facing },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                frameRate: { ideal: 30 },
+              },
+            }),
+            qrbox: (width, height) => ({
+              width: Math.min(fastPriceScan ? 340 : 280, Math.floor(width * (fastPriceScan ? 0.9 : 0.8))),
               height: Math.min(compact ? 96 : 140, Math.floor(height * 0.7)),
             }),
-          } as never,
-          ((decoded: string) => {
+          },
+          (decoded) => {
             const code = decoded.replace(/\s/g, "");
-            if (!active || singleRead || !code) return;
+            if (!active || singleRead || capturePausedRef.current || !code) return;
             const now = performance.now();
             if (repeatAfterAbsenceMs !== undefined) {
               const gate = repeatGate.current;
@@ -129,26 +158,38 @@ export function Scanner({
               gate.absentSince = null;
               if (code === gate.code && !returned) return;
               gate.code = code;
-            } else {
+            } else if (!fastPriceScan || batchRef.current) {
               const heldInView = code === lastCode.current && now - lastSeenAt < 1500;
               lastSeenAt = now;
               if (heldInView) return;
             }
             lastCode.current = code;
-            singleRead = !batchRef.current;
+            if (!batchRef.current) {
+              if (fastPriceScan) capturePausedRef.current = true;
+              else singleRead = true;
+            }
             signalRead();
             onDetectRef.current(code);
             if (singleRead) {
               cameraTask.current = cameraTask.current.then(releaseCamera);
               setRunning(false);
             }
-          }) as never,
-          (() => {
+          },
+          () => {
             if (!active || repeatAfterAbsenceMs === undefined) return;
             repeatGate.current.absentSince ??= performance.now();
-          }) as never,
+          },
         );
-        if (active && !singleRead) setRunning(true);
+        if (active && !singleRead) {
+          setRunning(true);
+          if (fastPriceScan && facing === "environment") {
+            const video = document.getElementById(hostId)?.querySelector("video");
+            const stream = video?.srcObject;
+            if (stream instanceof MediaStream) {
+              void configureContinuousFocus(stream.getVideoTracks()[0]).catch(() => undefined);
+            }
+          }
+        }
       } catch (err) {
         if (!active) return;
         const message = err instanceof Error ? err.message : String(err);
@@ -163,7 +204,7 @@ export function Scanner({
       active = false;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
-  }, [compact, facing, paused, continuous, repeatAfterAbsenceMs]);
+  }, [compact, facing, paused, continuous, repeatAfterAbsenceMs, fastPriceScan]);
 
   function submitManual(code: string) {
     const clean =
@@ -183,13 +224,18 @@ export function Scanner({
         <div
           id={hostId}
           className={cn(
-            "w-full overflow-hidden [&_video]:h-full [&_video]:w-full [&_video]:object-cover",
-            compact ? "h-36 sm:h-44" : "aspect-[4/3]",
+            "w-full overflow-hidden",
+            fastPriceScan
+              ? "min-h-36 [&_video]:h-auto"
+              : cn(
+                  "[&_video]:h-full [&_video]:w-full [&_video]:object-cover",
+                  compact ? "h-36 sm:h-44" : "aspect-[4/3]",
+                ),
           )}
         />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className={cn("relative w-4/5 max-w-[280px]", compact ? "h-24" : "h-28")}>
-            {running && (
+          <div className={cn("relative", fastPriceScan ? "w-[90%] max-w-[340px]" : "w-4/5 max-w-[280px]", compact ? "h-24" : "h-28")}>
+            {running && !capturePaused && (
               <span aria-hidden="true" className="absolute inset-x-3 inset-y-2 overflow-hidden">
                 <span className="vigia-price-scan-line absolute inset-x-0 top-0 h-px bg-primary-foreground shadow-[0_0_12px_currentColor] motion-reduce:hidden" />
               </span>
@@ -203,7 +249,7 @@ export function Scanner({
         </div>
         {running ? (
           <span className="absolute left-3 top-3 rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
-            Cámara lista
+            {capturePaused ? "Lectura en pausa" : "Cámara lista"}
           </span>
         ) : null}
       </div>
@@ -214,7 +260,7 @@ export function Scanner({
         <p className="text-sm text-muted-foreground">
           {batch
             ? "Apuntá a cada código de barras, uno tras otro."
-            : "Apunta al código de barras. Al reconocerlo se detiene solo."}
+            : "Apuntá al código de barras. La lectura se pausa al reconocerlo."}
         </p>
       )}
 
