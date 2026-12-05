@@ -201,3 +201,19 @@ test("retrying a failed segment resumes without rereading the opening paragraph"
   assert.equal(end, parts.length);
   assert.deepEqual(played, parts);
 });
+
+test("Sôm-only Workspace audio stops if a segment cannot use the configured voice", async () => {
+  const parts = ["Aviso de tienda.", "Detalle del aviso.", "Comentario visible."];
+  const spoken = [];
+  const unread = await playVoiceQueue(parts, {
+    signal: new AbortController().signal,
+    generate: async (part) => (part === parts[1] ? null : part),
+    playAudio: async (part) => {
+      spoken.push(part);
+      return true;
+    },
+    prepare: () => {},
+  });
+  assert.equal(unread, 1);
+  assert.deepEqual(spoken, [parts[0]]);
+});

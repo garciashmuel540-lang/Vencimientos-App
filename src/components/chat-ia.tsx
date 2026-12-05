@@ -33,7 +33,7 @@ import { localIntent } from "@/lib/vigia/ai/local-intent";
 import { runSomQuery } from "@/lib/vigia/ai/client-queries";
 import { chooseChatSources } from "@/lib/vigia/ai/chat-sources";
 import { markdownTable } from "@/lib/vigia/ai/markdown-table";
-import { useSomVoice } from "@/lib/vigia/ai/use-som-voice";
+import { useSomVoice, type VoiceTarget } from "@/lib/vigia/ai/use-som-voice";
 import { useSomLive } from "@/lib/vigia/ai/use-som-live";
 import { ranked, relevance } from "@/lib/vigia/ai/context";
 import { productStatus, statusOf } from "@/lib/vigia/dates";
@@ -79,7 +79,11 @@ const liveReadTools = new Set([
 const liveReadOnly = "Podés hacer consultas por voz. Para cambiar datos, terminá la conversación en vivo y escribí la solicitud.";
 
 type WorkspaceVoice = "som" | "device";
-const workspaceVoiceKey = (owner: string) => `vigia:workspace-voice:${owner}`;
+type WorkspaceVoicePrompt = VoiceTarget | "settings";
+// The old choice covered summaries only. Ask before sending full notices or comments.
+const workspaceVoiceKey = (owner: string) => `vigia:workspace-voice:v2:${owner}`;
+const workspaceVoiceOptions = (voice: WorkspaceVoice) =>
+  voice === "som" ? { cloudOnly: true } : { localOnly: true };
 
 const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceScope);
 
@@ -159,10 +163,10 @@ export function ChatIA() {
   const [completedTurn, setCompletedTurn] = useState(0);
   const observedTurn = useRef(0);
   const sending = useRef(false);
-  const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto, resume: resumeVoice } = useSomVoice(open);
+  const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto, resume: resumeVoice } = useSomVoice(open, user?.id);
   const live = useSomLive(open, user?.id, (text) => void send(text, true), stopVoice);
   const [voicePreference, setVoicePreference] = useState<{ owner: string; voice: WorkspaceVoice } | null>(null);
-  const [workspaceVoicePrompt, setWorkspaceVoicePrompt] = useState<number | "settings" | null>(null);
+  const [workspaceVoicePrompt, setWorkspaceVoicePrompt] = useState<WorkspaceVoicePrompt | null>(null);
   const workspaceVoice = voicePreference && voicePreference.owner === user?.id ? voicePreference.voice : null;
   const lastWorkspaceNotices = useRef<{ turn: string; owner: string; token: string; items: WorkspaceNotice[] } | null>(null);
   const confirming = useRef(false);
@@ -211,23 +215,22 @@ export function ChatIA() {
     observedTurn.current = completedTurn;
     const message = messages.at(-1);
     if (!open || pendingAction || message?.role !== "model") return;
-    const index = messages.length - 1;
-    const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
+    const target: VoiceTarget = `${messages.length - 1}`;
+    const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
+    if (isPrivate(message) && (!user?.id || message.privateOwner !== user.id)) return;
     if (message.voiceTurn) {
       if (live.phase && user?.id && message.workspaceScope && answer && !workspaceVoice) {
-        setWorkspaceVoicePrompt(index);
+        setWorkspaceVoicePrompt(target);
         return;
       }
-      const workspaceCloud = Boolean(message.workspaceScope && workspaceVoice === "som");
       void live.reply(answer && message.text
-        ? () => playVoice(index, answer, {
-            localOnly: isPrivate(message) && !workspaceCloud,
-            cloudOnly: workspaceCloud,
-          })
+        ? () => playVoice(target, answer, message.workspaceScope && workspaceVoice
+            ? workspaceVoiceOptions(workspaceVoice)
+            : isPrivate(message) ? { localOnly: true } : undefined)
         : undefined);
       return;
     }
-    if (auto && !isPrivate(message) && answer) void playVoice(index, answer);
+    if (auto && !isPrivate(message) && answer) void playVoice(target, answer);
   }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, workspaceVoice]);
 
   useEffect(() => {
@@ -255,7 +258,7 @@ export function ChatIA() {
   }, [open, user?.id]);
 
   function selectWorkspaceVoice(voice: WorkspaceVoice) {
-    const index = workspaceVoicePrompt;
+    const target = workspaceVoicePrompt;
     setWorkspaceVoicePrompt(null);
     if (!user?.id) return;
     stopVoice();
@@ -263,12 +266,41 @@ export function ChatIA() {
     try {
       localStorage.setItem(workspaceVoiceKey(user.id), voice);
     } catch { /* La elección aún se puede usar durante la sesión. */ }
-    if (typeof index !== "number" || !messages[index]?.workspaceScope) return;
-    const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
+    if (!target || target === "settings") return;
+    const message = messages[Number(target.split(":")[0])];
+    if (!message?.workspaceScope || message.privateOwner !== user.id) return;
+    const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (!answer) return;
-    const speak = () => playVoice(index, answer, { localOnly: voice === "device", cloudOnly: voice === "som" });
+    const speak = () => playVoice(target, answer, workspaceVoiceOptions(voice));
     if (live.phase) void live.reply(speak);
     else void speak();
+  }
+
+  function voiceButton(target: VoiceTarget, message: Message, label: string) {
+    const status = activeVoice?.target === target ? activeVoice.status : null;
+    const playing = status === "playing" || status === "preparing";
+    const idleLabel = message.workspaceScope
+      ? `${label} ${workspaceVoice === "device" ? "con voz del celular" : "con Sôm"}`
+      : label;
+    return (
+      <button type="button"
+        className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
+        onClick={() => {
+          if (playing) { stopVoice(); return; }
+          if (isPrivate(message) && (!user?.id || message.privateOwner !== user.id)) return;
+          if (message.workspaceScope && !workspaceVoice) {
+            setWorkspaceVoicePrompt(target);
+            return;
+          }
+          const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
+          if (answer) void playVoice(target, answer, message.workspaceScope && workspaceVoice
+            ? workspaceVoiceOptions(workspaceVoice)
+            : isPrivate(message) ? { localOnly: true } : undefined);
+        }}>
+        {playing ? <Square className="size-3.5" /> : status === "ready" ? <Play className="size-4" /> : <Volume2 className="size-4" />}
+        {status === "playing" ? "Detener" : status === "preparing" ? "Preparando voz… · Detener" : status === "ready" ? "Reproducir audio" : idleLabel}
+      </button>
+    );
   }
 
   // Los conteos se consultan cuando la pregunta los necesita.
@@ -742,6 +774,7 @@ export function ChatIA() {
     const q = question.trim();
     if (!q || sending.current || loading || pendingAction || (!voiceTurn && live.phase)) return;
     sending.current = true;
+    setWorkspaceVoicePrompt(null);
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
@@ -1167,11 +1200,11 @@ export function ChatIA() {
           </div>
           {workspaceVoicePrompt !== null && (
             <section aria-label="Voz para Workspace" className="grid gap-2 border-b border-border bg-background px-4 py-3">
-              <p className="text-sm">Para usar la voz masculina de Sôm, el texto de las respuestas de Workspace se envía a Gemini para generar el audio.</p>
+              <p className="text-sm">Para usar la misma voz del chat, Vigía envía a Gemini el texto que se va a leer, incluidos los avisos y comentarios visibles cuando elegís escucharlos. Con la voz del celular, el texto se queda en tu dispositivo.</p>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" onClick={() => selectWorkspaceVoice("som")}>Usar voz de Sôm</Button>
                 <Button type="button" size="sm" variant="outline" onClick={() => selectWorkspaceVoice("device")}>Usar voz del celular</Button>
-                {workspaceVoicePrompt === "settings" && (
+                {(!live.phase || workspaceVoicePrompt === "settings") && (
                   <Button type="button" size="sm" variant="ghost" onClick={() => setWorkspaceVoicePrompt(null)}>Cancelar</Button>
                 )}
               </div>
@@ -1206,7 +1239,6 @@ export function ChatIA() {
               if (isPrivate(m) && m.privateOwner !== user?.id) return null;
               const isLast = i === messages.length - 1;
               if (isLast && m.role === "model" && !m.text) return null;
-              const voice = activeVoice?.index === i ? activeVoice.status : null;
               return (
                 <div
                   key={i}
@@ -1219,7 +1251,7 @@ export function ChatIA() {
                 >
                   {m.role === "model" ? (
                     <>
-                      <div data-som-answer={i} className="space-y-3 leading-relaxed [overflow-wrap:anywhere]">
+                      <div data-som-answer={i} data-som-voice={`${i}`} className="space-y-3 leading-relaxed [overflow-wrap:anywhere]">
                         {m.localSchedule ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       disallowedElements={m.workspaceScope ? ["a", "img"] : undefined}
@@ -1247,20 +1279,24 @@ export function ChatIA() {
                           <summary className="cursor-pointer font-medium">
                             Ver aviso {item.number} completo · {item.source}
                           </summary>
-                          <p className="text-xs text-muted-foreground">{item.date}</p>
-                          {item.body && <div className="my-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{item.body}</div>}
-                          {item.clipped && <p className="text-xs">Este aviso excede el tamaño del chat. Abrilo en Workspace para ver el resto.</p>}
+                          <div data-som-voice={`${i}:notice:${item.number}`}>
+                            <p className="text-xs text-muted-foreground">{item.date}</p>
+                            {item.body && <p className="my-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{item.body}</p>}
+                            {item.clipped && <p className="text-xs">Este aviso excede el tamaño del chat. Abrilo en Workspace para ver el resto.</p>}
+                            {item.comments && <div className="mt-2 border-t pt-2">
+                              <p className="text-sm font-semibold">Comentarios visibles</p>
+                              {item.comments.length ? (
+                                <ul className="space-y-2">{item.comments.map((comment, index) =>
+                                  <li key={index} className="whitespace-pre-wrap break-words">{comment}</li>
+                                )}</ul>
+                              ) : <p className="text-xs">No hay comentarios visibles para esta cuenta.</p>}
+                            </div>}
+                            {item.commentsPartial && <p className="text-xs">No pude mostrar todos los comentarios. Revisalos en Workspace.</p>}
+                          </div>
                           {item.image ? <a href={item.image} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-primary underline">Abrir imagen del aviso</a>
                             : item.hasAttachment ? <p className="text-xs">Abrí el aviso en Workspace para ver el adjunto.</p> : null}
-                          {item.comments && <div className="mt-2 border-t pt-2">
-                            <p className="text-sm font-semibold">Comentarios visibles</p>
-                            {item.comments.length ? (
-                              <ul className="space-y-2">{item.comments.map((comment, index) =>
-                                <li key={index} className="whitespace-pre-wrap break-words">{comment}</li>
-                              )}</ul>
-                            ) : <p className="text-xs">No hay comentarios visibles para esta cuenta.</p>}
-                          </div>}
-                          {item.commentsPartial && <p className="text-xs">No pude mostrar todos los comentarios. Revisalos en Workspace.</p>}
+                          {!live.phase && (!loading || !isLast) && (item.body || Boolean(item.comments?.length)) &&
+                            voiceButton(`${i}:notice:${item.number}`, m, "Escuchar aviso")}
                         </details>
                       ))}
                       {isLast && !loading && Array.isArray(m.workspaceScope) &&
@@ -1272,25 +1308,7 @@ export function ChatIA() {
                             }}>Verificar conexión</Link>
                           </Button>
                       )}
-                      {!live.phase && (!loading || !isLast) && m.text && (
-                        <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
-                          onClick={(event) => {
-                            if (voice === "playing" || voice === "preparing") { stopVoice(); return; }
-                            const answer = event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-som-answer]");
-                            if (user?.id && m.workspaceScope && !workspaceVoice) {
-                              setWorkspaceVoicePrompt(i);
-                              return;
-                            }
-                            const workspaceCloud = Boolean(m.workspaceScope && workspaceVoice === "som");
-                            if (answer) void playVoice(i, answer, {
-                              localOnly: isPrivate(m) && !workspaceCloud,
-                              cloudOnly: workspaceCloud,
-                            });
-                          }}>
-                          {voice === "playing" || voice === "preparing" ? <Square className="size-3.5" /> : voice === "ready" ? <Play className="size-4" /> : <Volume2 className="size-4" />}
-                          {voice === "playing" ? "Detener" : voice === "preparing" ? "Preparando voz… · Detener" : voice === "ready" ? "Reproducir audio" : "Escuchar"}
-                        </button>
-                      )}
+                      {!live.phase && (!loading || !isLast) && m.text && voiceButton(`${i}`, m, "Escuchar")}
                       {isLast && m.workspaceScope && workspaceVoice && workspaceVoicePrompt === null && !loading && (
                         <button type="button" className="mt-2 min-h-9 px-2 text-xs text-muted-foreground hover:underline"
                           onClick={() => setWorkspaceVoicePrompt("settings")}>
