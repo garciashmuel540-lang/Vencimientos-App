@@ -1,7 +1,7 @@
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
 import { useRef, useState } from "react";
-import { Pencil, Plus, RefreshCw, Tag } from "lucide-react";
+import { Pencil, Plus, RefreshCw, ScanBarcode, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
@@ -30,9 +30,8 @@ import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
-import { daysLabel, formatDate, productStatus } from "@/lib/vigia/dates";
-import type { LookupResult, Product, Promotion } from "@/lib/vigia/types";
-import { CATEGORY_LABEL, LOCATION_LABEL } from "@/lib/vigia/types";
+import { formatDate } from "@/lib/vigia/dates";
+import type { LookupResult, Promotion } from "@/lib/vigia/types";
 
 function fmtPrice(n?: number): string {
   if (typeof n !== "number" || Number.isNaN(n)) return "—";
@@ -41,12 +40,10 @@ function fmtPrice(n?: number): string {
 
 export function PriceCheckPage() {
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
-  const products = useVigiaStore((s) => s.products);
   const upsert = useVigiaStore((s) => s.upsertProduct);
 
   const [code, setCode] = useState<string | null>(null);
   const [result, setResult] = useState<LookupResult | null>(null);
-  const [inInventory, setInInventory] = useState<Product | null>(null);
   const [looking, setLooking] = useState(false);
   const [paused, setPaused] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -60,13 +57,13 @@ export function PriceCheckPage() {
   const [promotion, setPromotion] = useState<Promotion | null>(null);
   const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
 
-  const [continuous, setContinuous] = useState(true);
+  const [printing, setPrinting] = useState(false);
   const [labels, setLabels] = useState<(PriceLabelItem & { order: number })[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [pending, setPending] = useState(0);
-  const pendingCodes = useRef(new Set<string>());
+  const pendingReads = useRef(0);
   const lookupVersion = useRef(0);
-  const currentLabel = result && makePriceLabel(result, promotion);
+  const labelCount = labels.reduce((total, row) => total + row.copies, 0);
 
   function recordLabel(
     product: LookupResult,
@@ -77,55 +74,54 @@ export function PriceCheckPage() {
     const item = makePriceLabel(product, promo);
     setLabels((previous) => {
       const existing = previous.find((row) => row.barcode === product.barcode);
-      if (!item) return existing ? previous.filter((row) => row !== existing) : previous;
-      if (existing) return previous.map((row) => (row === existing ? { ...row, ...item } : row));
-      return add
-        ? [...previous, { ...item, copies: 1, order }].sort((a, b) => a.order - b.order)
-        : previous;
+      if (!item) return add || !existing ? previous : previous.filter((row) => row !== existing);
+      if (existing) {
+        const updated = {
+          ...existing,
+          ...item,
+          order: Math.min(existing.order, order),
+          copies: existing.copies + (add ? 1 : 0),
+        };
+        return previous.map((row) => (row === existing ? updated : row)).sort((a, b) => a.order - b.order);
+      }
+      return add ? [...previous, { ...item, copies: 1, order }].sort((a, b) => a.order - b.order) : previous;
     });
     return item;
   }
 
   async function handleCode(c: string) {
-    if (reviewing || adding || editingPrice || pendingCodes.current.has(c)) return;
+    if (reviewing || adding || editingPrice || (!printing && pendingReads.current > 0)) return;
     const version = ++lookupVersion.current;
-    pendingCodes.current.add(c);
-    setPending(pendingCodes.current.size);
-    setPaused(!continuous);
-    setLooking(true);
-    setPromotion(null);
-    setExpiredPromoNotice(null);
-    setCode(c);
-    setResult(null);
-    setInInventory(null);
+    setPending(++pendingReads.current);
+    if (!printing) {
+      setPaused(true);
+      setLooking(true);
+      setCode(c);
+      setPromotion(null);
+      setExpiredPromoNotice(null);
+      setResult(null);
+    }
 
     try {
-      const [r, promo] = await Promise.all([
+      const [product, promo] = await Promise.all([
         lookupProduct(c),
         useVigiaStore.getState().getActivePromotion(c),
       ]);
-      const item = recordLabel(r, promo, continuous, version);
-      if (continuous && !item)
-        toast.message(`${r.name || c}: sin precio al consumidor para imprimir.`);
-      if (version !== lookupVersion.current) return;
-      setResult(r);
-
-      const codeNorm = c.replace(/\s/g, "");
-      const found =
-        products.find((p) => p.barcode === codeNorm) ??
-        products.find((p) => p.barcode.replace(/^0+/, "") === codeNorm.replace(/^0+/, "")) ??
-        null;
-      setInInventory(found);
-
+      if (printing) {
+        if (!recordLabel(product, promo, true, version)) {
+          toast.message(`${product.name || c}: sin precio al consumidor para imprimir.`);
+        }
+        return;
+      }
+      setResult(product);
       setPromotion(promo);
       setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(c));
     } catch {
-      if (version === lookupVersion.current) setPaused(false);
+      if (!printing) setPaused(false);
       toast.error(`No se pudo consultar ${c}. Volvé a escanearlo.`);
     } finally {
-      pendingCodes.current.delete(c);
-      setPending(pendingCodes.current.size);
-      if (version === lookupVersion.current) setLooking(false);
+      setPending(--pendingReads.current);
+      if (!printing) setLooking(false);
     }
   }
 
@@ -179,7 +175,6 @@ export function PriceCheckPage() {
   function reset() {
     setCode(null);
     setResult(null);
-    setInInventory(null);
     setPaused(false);
     setDraft(null);
     setPromotion(null);
@@ -210,8 +205,8 @@ export function PriceCheckPage() {
         mood="thinking"
         onMenuClick={() => setSidebarOpen(true)}
         eyebrow="Cámara"
-        title="Precios"
-        description="Escaneá un código o escribilo para consultar e imprimir el precio."
+        title="Verificar o imprimir precios"
+        description={printing ? "Escaneá una vez por cada etiqueta que necesitás." : "Escaneá un código para consultar el precio del producto."}
       />
 
       <div className="px-4">
@@ -229,7 +224,36 @@ export function PriceCheckPage() {
             {workspaceSummary || "Aplica subidas y rebajas del precio al consumidor de los últimos 7 días."}
           </p>
         </section>
-        {(continuous || labels.length > 0) && (
+        <div className="mb-4 grid grid-cols-2 gap-2">
+          <Button
+            variant={printing ? "outline" : "default"}
+            className="h-auto min-h-11 whitespace-normal px-2"
+            aria-pressed={!printing}
+            disabled={pending > 0 || updatingWorkspace}
+            onClick={() => {
+              if (!printing) return;
+              reset();
+              setPrinting(false);
+            }}
+          >
+            Verificar precio
+          </Button>
+          <Button
+            variant={printing ? "default" : "outline"}
+            className="h-auto min-h-11 whitespace-normal px-2"
+            aria-pressed={printing}
+            disabled={pending > 0 || updatingWorkspace}
+            onClick={() => {
+              if (printing) return;
+              reset();
+              setPrinting(true);
+            }}
+          >
+            <ScanBarcode className="size-4" />
+            Escanear para imprimir
+          </Button>
+        </div>
+        {printing && (
           <section
             className="neu-panel mb-4 grid gap-3 rounded-lg p-3"
             aria-label="Lista de impresión"
@@ -238,11 +262,8 @@ export function PriceCheckPage() {
               <div role="status" className="min-w-0">
                 <h2 className="font-semibold">Lista de impresión</h2>
                 <p className="text-sm text-muted-foreground">
-                  {pending
-                    ? "Consultando códigos…"
-                    : labels.length
-                      ? `${labels.length} ${labels.length === 1 ? "producto listo" : "productos listos"}`
-                      : "Escaneá los productos que querés imprimir."}
+                  {labelCount} {labelCount === 1 ? "etiqueta lista" : "etiquetas listas"}
+                  {pending > 0 ? " · Consultando…" : ""}
                 </p>
               </div>
               {labels.length > 0 && (
@@ -256,6 +277,9 @@ export function PriceCheckPage() {
                 </Button>
               )}
             </div>
+            <p className="text-sm text-muted-foreground">
+              Para otra etiqueta del mismo producto, apartá el código un instante y volvé a apuntar.
+            </p>
             <PrintPriceLabels
               items={labels}
               pending={pending > 0}
@@ -275,11 +299,10 @@ export function PriceCheckPage() {
           showSamples={false}
           onDetect={(c) => void handleCode(c)}
           paused={paused || reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
-          continuous={continuous}
-          onContinuousChange={(enabled) => {
-            setContinuous(enabled);
-            setPaused(false);
-          }}
+          continuous={printing}
+          showBatchToggle={false}
+          repeatAfterAbsenceMs={printing ? 700 : undefined}
+          manualAction={printing ? "Agregar etiqueta" : "Buscar"}
         />
       </div>
 
@@ -367,62 +390,9 @@ export function PriceCheckPage() {
                   <p className="font-display text-3xl font-semibold text-primary">
                     {fmtPrice(result.priceC)}
                   </p>
-                  {typeof result.price === "number" && result.priceC !== result.price ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Precio interno (sin IVA): {fmtPrice(result.price)}
-                    </p>
-                  ) : null}
                 </div>
 
-                <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                  {result.department ? (
-                    <Info label="Departamento" value={result.department} />
-                  ) : null}
-                  {result.category ? (
-                    <Info label="Categoría" value={CATEGORY_LABEL[result.category]} />
-                  ) : null}
-                  {result.supplier ? (
-                    <Info label="Proveedor" value={result.supplier} />
-                  ) : null}
-                  {typeof result.cost === "number" ? (
-                    <Info label="Costo" value={fmtPrice(result.cost)} />
-                  ) : null}
-                  {typeof result.qtySnapshot === "number" ? (
-                    <Info label="Sistema (histórico)" value={`${result.qtySnapshot} u.`} />
-                  ) : null}
-                  <Info label="Código" value={result.barcode} />
-                </dl>
-
-                {inInventory ? (
-                  <div className="mt-5 rounded-lg bg-ok/10 px-4 py-3">
-                    <p className="text-xs font-medium uppercase tracking-wide text-ok">
-                      En tu inventario Vigía
-                    </p>
-                    <p className="mt-1 text-sm">
-                      <strong>{inInventory.quantity} unidades</strong> ·{" "}
-                      {formatDate(inInventory.expiresAt)} ·{" "}
-                      {daysLabel(inInventory.expiresAt)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Ubicación: {LOCATION_LABEL[inInventory.location]} ·{" "}
-                      Estado: {productStatus(inInventory, 30)}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-5 rounded-lg bg-warn-soft px-4 py-3">
-                    <p className="text-sm text-warn">
-                      Este producto no está registrado en tu inventario Vigía.
-                    </p>
-                  </div>
-                )}
-
                 <div className="mt-5 flex flex-col gap-2">
-                  {!continuous && currentLabel && (
-                    <PrintPriceLabels items={[{ ...currentLabel, copies: 1 }]} onOpenChange={setReviewing} />
-                  )}
-                  {!currentLabel && (
-                    <p className="text-sm text-muted-foreground">Agregá el precio al consumidor para imprimir la etiqueta.</p>
-                  )}
                   <Button
                     size="lg"
                     variant="secondary"
@@ -434,12 +404,6 @@ export function PriceCheckPage() {
                     <Pencil className="size-4" />
                     Editar precio manualmente
                   </Button>
-                  {!inInventory ? (
-                    <Button size="lg" onClick={startAdd}>
-                      <Plus className="size-4" />
-                      Agregar a mi inventario
-                    </Button>
-                  ) : null}
                   <Button variant="outline" size="lg" onClick={reset}>
                     <RefreshCw className="size-4" />
                     Escanear otro
@@ -615,7 +579,7 @@ export function PriceCheckPage() {
                       presentation: result.presentation,
                     });
                     const updated = { ...result, ...values };
-                    recordLabel(updated, promotion, continuous, lookupVersion.current);
+                    recordLabel(updated, promotion, false, lookupVersion.current);
                     setResult(updated);
                     setEditingPrice(false);
                     toast.success("Precio actualizado");
@@ -640,14 +604,5 @@ export function PriceCheckPage() {
         </SheetContent>
       </Sheet>
     </main>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="font-medium">{value}</dd>
-    </div>
   );
 }
