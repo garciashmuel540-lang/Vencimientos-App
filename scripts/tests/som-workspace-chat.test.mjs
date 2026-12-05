@@ -379,3 +379,11 @@ test("Pizarra despliega comentarios de avisos visibles si los piden, sin escribi
   assert.deepEqual(details[0].comments, ["Primer comentario de prueba"]);
   assert.deepEqual(calls.tables, ["tiendas", "pizarra", "pizarra_comentarios"]);
 });
+
+test("las paráfrasis conservan el ámbito de Workspace, sin capturar horarios de RITMO", () => {
+  assert.equal(workspaceChatScope("¿Y los descuentos?", ["pizarra"]), "clarify");
+  assert.equal(workspaceChatScope("¿Qué descuentos hay en Workspace?"), "clarify");
+  assert.equal(workspaceChatScope("¿Y los descuentos?"), null);
+  assert.equal(workspaceChatScope("¿Y mi turno de mañana?", ["pizarra"]), null);
+  assert.deepEqual(workspaceChatScope("¿Qué dice la pizarra de Workspace?"), ["pizarra"]);
+});

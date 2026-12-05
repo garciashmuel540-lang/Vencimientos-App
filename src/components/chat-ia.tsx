@@ -4,6 +4,7 @@ import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, worksp
 import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
 import { requestWorkspaceTable } from "@/lib/vigia/workspace-prices";
 import { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
+import { workspaceRoutingHints } from "@/lib/vigia/ai/workspace-routing";
 import { useSupabaseAuth, type SupabaseUser } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
 import { queryRitmoChat } from "@/lib/vigia/ai/ritmo-chat-source";
@@ -920,7 +921,29 @@ function SomConversation({ user }: { user: SupabaseUser }) {
         const controller = new AbortController();
         workspaceRead.current = controller;
         try {
-          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay, controller.signal, (items, token) => {
+          let selectedScope = workspaceScope;
+          // Explicit topics and notice actions stay deterministic. Only paraphrased topics
+          // go to the AI selector, and it receives only fixed labels, not the question.
+          if (workspaceScope === "clarify" || workspaceScope === "overview") {
+            const hints = workspaceRoutingHints(q);
+            if (hints.length) {
+              const route = await (async () => {
+                const { data } = (await supabase?.auth.getSession()) ?? {};
+                if (data?.session?.user.id !== user.id || controller.signal.aborted) return null;
+                const { workspaceRoutingFn } = await import("@/lib/vigia/ai/workspace-routing-api");
+                return workspaceRoutingFn({
+                  signal: controller.signal,
+                  data: { accessToken: data.session.access_token, hints },
+                });
+              })().catch(() => null);
+              if (controller.signal.aborted) return;
+              selectedScope = route?.topics ?? hints;
+              setMessages((previous) => previous.map((message) =>
+                message.workspaceTurn === placeholder.workspaceTurn
+                  ? { ...message, workspaceScope: selectedScope } : message));
+            }
+          }
+          for await (const text of streamWorkspaceChat(selectedScope, q, blackDay, controller.signal, (items, token) => {
             if (!controller.signal.aborted && user && placeholder.workspaceTurn) {
               lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner: user.id, token, items };
             }
