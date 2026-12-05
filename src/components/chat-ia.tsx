@@ -1,3 +1,6 @@
+import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, workspaceNoticeLabel, type WorkspaceNotice, type WorkspaceNoticeChoice } from "@/lib/vigia/workspace-notices";
+import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
+import { requestWorkspaceTable } from "@/lib/vigia/workspace-prices";
 import { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
@@ -158,11 +161,14 @@ export function ChatIA() {
   const [voicePreference, setVoicePreference] = useState<{ owner: string; voice: WorkspaceVoice } | null>(null);
   const [workspaceVoicePrompt, setWorkspaceVoicePrompt] = useState<number | "settings" | null>(null);
   const workspaceVoice = voicePreference && voicePreference.owner === user?.id ? voicePreference.voice : null;
+  const lastWorkspaceNotices = useRef<{ turn: string; owner: string; token: string; items: WorkspaceNotice[] } | null>(null);
+  const confirming = useRef(false);
   const [pendingAction, setPendingAction] = useState<{
     name: string;
     args: Record<string, unknown>;
     label: string;
     batch?: {lots: BatchLot[]; owner: string; operation: BatchOperation};
+    workspaceNotice?: WorkspaceNoticeChoice;
   } | null>(null);
   const [userEmails, setUserEmails] = useState<Map<string, string>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -223,6 +229,8 @@ export function ChatIA() {
 
   useEffect(() => {
     workspaceRead.current?.abort();
+    lastWorkspaceNotices.current = null;
+    setPendingAction((action) => action?.workspaceNotice ? null : action);
     ritmoPending.current = null;
     ritmoSelection.current = null;
     setMessages((previous) => previous.some(isPrivate)
@@ -735,8 +743,10 @@ export function ChatIA() {
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
     const previous = messages.at(-1);
-    const attendance = attendanceHelp(q);
-    const workspaceScope = attendance ? null : workspaceChatScope(q, previous?.workspaceScope);
+    const noticeIntent = noticeSeenIntent(q);
+    const attendance = noticeIntent ? null : attendanceHelp(q);
+    const workspaceScope: WorkspaceScope | null = noticeIntent ? ["pizarra"]
+      : attendance ? null : workspaceChatScope(q, previous?.workspaceScope);
     const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
@@ -761,6 +771,53 @@ export function ChatIA() {
     setMessages([...nextMessages, placeholder]);
 
     try {
+      if (noticeIntent) {
+        if (voiceTurn) {
+          appendToLastModel(liveReadOnly, placeholder);
+          return;
+        }
+        const owner = user?.id;
+        const account = owner ? workspaceNoticeAccount(owner) : null;
+        if (!account || !owner) {
+          appendToLastModel("Para marcar avisos, volvé a conectar tu cuenta en Workspace → Cambios de precio. Después pedime que te muestre la Pizarra.", placeholder);
+          return;
+        }
+        const previousNotices = lastWorkspaceNotices.current;
+        let items = previousNotices?.turn === previous?.workspaceTurn &&
+          previousNotices?.owner === owner && previousNotices.token === account.token
+          ? previousNotices.items : [];
+        if (noticeIntent === "latest") {
+          const controller = new AbortController();
+          workspaceRead.current = controller;
+          try {
+            for await (const _ of streamWorkspaceChat(["pizarra"], "último aviso de la pizarra", undefined, controller.signal,
+              (notices, token) => { if (token === account.token) items = notices; })) { /* Read only. */ }
+          } finally {
+            if (workspaceRead.current === controller) workspaceRead.current = null;
+          }
+          if (controller.signal.aborted) return;
+        }
+        const notice = selectWorkspaceNotice(noticeIntent, items);
+        if (!notice) {
+          if (items.length && placeholder.workspaceTurn) {
+            lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner, token: account.token, items };
+            appendToLastModel("No marqué nada. Decime cuál, por ejemplo «Marcá el aviso 1 como visto».", placeholder);
+          } else {
+            appendToLastModel("No identifiqué un aviso para marcar. Pedime «Mostrame la pizarra de Workspace» y elegí uno.", placeholder);
+          }
+          return;
+        }
+        const label = workspaceNoticeLabel(notice);
+        if (placeholder.workspaceTurn) {
+          lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner, token: account.token, items: [notice] };
+        }
+        appendToLastModel("Revisá el aviso antes de confirmarlo. Todavía no hice el cambio.", placeholder);
+        setPendingAction({
+          name: "workspace-marcar-visto", args: {}, label,
+          workspaceNotice: { notice, account, preparedAt: Date.now() },
+        });
+        return;
+      }
       if (attendance) {
         appendToLastModel(attendance);
         return;
@@ -798,7 +855,11 @@ export function ChatIA() {
         const controller = new AbortController();
         workspaceRead.current = controller;
         try {
-          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay, controller.signal)) {
+          for await (const text of streamWorkspaceChat(workspaceScope, q, blackDay, controller.signal, (items, token) => {
+            if (!controller.signal.aborted && user && placeholder.workspaceTurn) {
+              lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner: user.id, token, items };
+            }
+          })) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);
@@ -1272,10 +1333,19 @@ export function ChatIA() {
             <AlertDialogAction
               onClick={async () => {
                 const action = pendingAction;
+                if (!action || confirming.current) return;
+                confirming.current = true;
                 setPendingAction(null);
-                if (!action) return;
                 setLoading(true);
                 try {
+                  if (action.workspaceNotice) {
+                    const result = await confirmWorkspaceNotice(action.workspaceNotice, async () => {
+                      const owner = (await supabase?.auth.getUser())?.data.user?.id;
+                      return owner ? workspaceNoticeAccount(owner) : null;
+                    }, requestWorkspaceTable);
+                    appendToLastModel(result === "already-seen" ? "\n\nEse aviso ya estaba marcado como visto." : "\n\nAviso marcado como visto en Workspace.");
+                    return;
+                  }
                   const result = action.batch
                     ? await applyInventoryBatch(action.batch.lots, action.batch.operation, action.batch.owner)
                     : await runAction(action.name, action.args);
@@ -1285,11 +1355,12 @@ export function ChatIA() {
                   const msg = err instanceof Error ? err.message : "Error";
                   appendToLastModel(`\n\n⚠️ ${msg}`);
                 } finally {
+                  confirming.current = false;
                   setLoading(false);
                 }
               }}
             >
-              Sí, ejecutar
+              {pendingAction?.workspaceNotice ? "Sí, marcar como visto" : "Sí, ejecutar"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

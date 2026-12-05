@@ -1,3 +1,5 @@
+import { supabase } from "@/lib/supabase";
+import { workspaceRecordId } from "./workspace-notices";
 import { addHistory, getDb } from "./db";
 import {
   disconnectWorkspaceExpiryAgent,
@@ -28,6 +30,7 @@ export async function authenticateWorkspace(username: string, password: string) 
   }
   return {
     token: session.token as string,
+    workspaceUserId: workspaceRecordId(session.user?.id),
     username: typeof session.user?.username === "string" ? session.user.username : "",
     role: typeof session.user?.rol === "string" ? session.user.rol : "",
   };
@@ -38,8 +41,15 @@ export async function connectWorkspacePrices(
   password: string,
   rememberOnDevice = false,
 ) {
+  const before = (await supabase?.auth.getSession().catch(() => null))?.data.session?.user.id;
   const session = await authenticateWorkspace(username, password);
-  if (!saveWorkspacePriceSession(session.token, rememberOnDevice)) {
+  const owner = (await supabase?.auth.getUser().catch(() => null))?.data.user?.id;
+  if (owner !== before) {
+    throw new Error("No pude confirmar la sesión de Vigía. Volvé a conectar Workspace.");
+  }
+  const account = owner && session.workspaceUserId
+    ? { owner, workspaceUserId: session.workspaceUserId } : undefined;
+  if (!saveWorkspacePriceSession(session.token, rememberOnDevice, account)) {
     throw new Error("El navegador no permite guardar la sesión de Workspace.");
   }
 }
