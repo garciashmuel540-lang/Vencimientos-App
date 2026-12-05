@@ -74,3 +74,20 @@ servicio de push. Vigía:
 | `src/lib/vigia/notifications.ts` | alertas |
 | `src/components/scanner.tsx` | cámara html5-qrcode |
 | `public/sw-vigia.js` | worker de avisos |
+
+### OpenAI Cedar para la voz de Sôm (opcional)
+
+- Sôm usa Puck de Gemini si no hay una clave Cedar configurada o si Cedar falla.
+  Para activar Cedar, tras confirmar el costo de la API, configurar
+  `VIGIA_CEDAR_OPENAI_API_KEY` como variable **solo del servidor** en Vercel
+  y publicar de nuevo. No usar una variable prefijada con `VITE_` ni guardar
+  la clave en el repositorio. La facturación de la API es independiente de
+  ChatGPT Plus. No se necesita una suscripción de ChatGPT para el audio.
+- Probar primero con una clave de proyecto restringida y límites en la API.
+  Hacer una lectura normal y verificar la voz, las cifras, la latencia y el respaldo
+  con la clave desactivada. Si el texto no coincide con la transcripción, se usa
+  Puck en vez del audio de Cedar.
+- Los avisos de Workspace y horarios de RITMO conservan sus opciones ya
+  autorizadas: Puck de Gemini o voz local. No pasan por Cedar.
+- Si fallan los servicios, el chat normal puede usar una voz local masculina
+  en español reconocida. Esta opción depende de las voces instaladas.

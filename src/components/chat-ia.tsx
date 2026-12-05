@@ -243,11 +243,11 @@ function SomConversation({ user }: { user: SupabaseUser }) {
         return;
       }
       void live.reply(answer && message.text
-        ? () => playVoice(target, answer, { localOnly: voice === "device" })
+        ? () => playVoice(target, answer, { localOnly: voice === "device", privateText: Boolean(source) })
         : undefined);
       return;
     }
-    if (auto && voice === "som" && answer) void playVoice(target, answer);
+    if (auto && voice === "som" && answer) void playVoice(target, answer, { privateText: Boolean(source) });
   }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, voiceChoices]);
 
   useEffect(() => () => {
@@ -294,7 +294,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     if (privateVoiceSource(message) !== source || message?.privateOwner !== user.id) return;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (!answer) return;
-    const speak = () => playVoice(target, answer, { localOnly: voice === "device" });
+    const speak = () => playVoice(target, answer, { localOnly: voice === "device", privateText: Boolean(source) });
     if (live.phase) void live.reply(speak);
     else void speak();
   }
@@ -316,7 +316,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             return;
           }
           const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
-          if (answer) void playVoice(target, answer, { localOnly: voice === "device" });
+          if (answer) void playVoice(target, answer, { localOnly: voice === "device", privateText: Boolean(source) });
         }}>
         {playing ? <Square className="size-3.5" /> : status === "ready" ? <Play className="size-4" /> : <Volume2 className="size-4" />}
         {status === "playing" ? "Detener" : status === "preparing" ? "Preparando voz… · Detener" : status === "ready" ? "Reproducir audio" : idleLabel}
@@ -1224,6 +1224,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             </div>
             <div className="min-w-0 flex-1">
               <Dialog.Title className="text-lg font-bold">Sôm</Dialog.Title>
+              <p className="text-xs text-muted-foreground">Voz sintetizada por IA</p>
               {consultingWorkspace && (
                 <p className="text-xs text-muted-foreground" role="status">Consultando Workspace…</p>
               )}
