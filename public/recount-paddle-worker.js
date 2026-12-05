@@ -1,6 +1,7 @@
 import * as ort from "./ocr/ort.wasm.min.mjs";
 import { PaddleOcrService } from "./ocr/paddleocr.mjs";
 
+ort.env.logLevel = "error";
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL("./ocr/", self.location.href).href;
 let model;

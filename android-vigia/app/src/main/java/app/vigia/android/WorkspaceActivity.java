@@ -98,7 +98,8 @@ public final class WorkspaceActivity extends Activity {
         }
         screen.addView(controls);
 
-        final String mobileStyles = readMobileStyles();
+        final String mobileStyles = readAsset("workspace-mobile.css");
+        final String paletteScript = readAsset("workspace-palette.js");
         workspace = new WebView(this);
         workspace.setBackgroundColor(surface);
         WebSettings settings = workspace.getSettings();
@@ -111,12 +112,12 @@ public final class WorkspaceActivity extends Activity {
         workspace.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                applyMobileStyles(view, url, mobileStyles, dark);
+                applyMobileStyles(view, url, mobileStyles, dark, paletteScript);
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                applyMobileStyles(view, url, mobileStyles, dark);
+                applyMobileStyles(view, url, mobileStyles, dark, paletteScript);
             }
 
             @Override
@@ -151,19 +152,19 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    private String readMobileStyles() {
+    private String readAsset(String name) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("workspace-mobile.css"), StandardCharsets.UTF_8))) {
+                getAssets().open(name), StandardCharsets.UTF_8))) {
             StringBuilder css = new StringBuilder();
             String line;
-            while ((line = reader.readLine()) != null) css.append(line).append(' ');
+            while ((line = reader.readLine()) != null) css.append(line).append('\n');
             return css.toString();
         } catch (IOException ignored) {
             return "";
         }
     }
 
-    private static void applyMobileStyles(WebView view, String url, String css, boolean dark) {
+    private static void applyMobileStyles(WebView view, String url, String css, boolean dark, String paletteScript) {
         if (url == null || css.isEmpty() || !isWorkspace(Uri.parse(url))) return;
         view.evaluateJavascript("(function(){"
                 + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
@@ -173,7 +174,7 @@ public final class WorkspaceActivity extends Activity {
                 + "var style=document.createElement('style');style.id='vigia-mobile-css';"
                 + "style.textContent=" + JSONObject.quote(css) + ";"
                 + "(document.head||document.documentElement).appendChild(style);"
-                + "})();", null);
+                + paletteScript + "\n})();", null);
     }
 
     private int dp(int value) {
