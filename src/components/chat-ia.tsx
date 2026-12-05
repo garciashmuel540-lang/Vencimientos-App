@@ -981,7 +981,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
         const selected = ritmoSelection.current;
         const personId = !replyName && selected?.owner === user.id && selected.store === store &&
           selected.account === context.account ? selected.personId : undefined;
-        const answer = answerRitmoChat(scheduleScope, context, replyName ?? user.name, personId);
+        const answer = answerRitmoChat(scheduleScope, context, replyName ?? user.name, personId, undefined, Boolean(replyName));
         if (answer.needsName) ritmoPending.current = { owner: user.id, scope: scheduleScope };
         if (store && answer.personId) ritmoSelection.current = {
           owner: user.id, account: context.account, store, personId: answer.personId,

@@ -81,8 +81,9 @@ export function ritmoChatScope(
 }
 
 export function ritmoNameAnswer(text: string) {
-  const name = text.trim().replace(/^(?:soy|me llamo|mi nombre es)\s+/i, "").replace(/[.!]$/, "");
-  return /^(?:[\p{L}][\p{L}\p{M}'’-]*\s+){1,6}[\p{L}][\p{L}\p{M}'’-]*$/u.test(name) &&
+  const name = text.trim().replace(/^(?:soy|me llamo|mi nombre es)\s+/i, "").replace(/[.!?]+$/, "");
+  if (/^(?:si|no|ok|okay|vale|hola|gracias|dale|listo|mira|bueno|cancelar)$/.test(normalize(name))) return null;
+  return /^(?:[\p{L}][\p{L}\p{M}'’-]*\s+){0,6}[\p{L}][\p{L}\p{M}'’-]*$/u.test(name) &&
     !/\b(?:busca|buscame|compara|dame|dime|decime|mostrame|muestra|cual|quiero|gracias|precio|inventario|vence|turno|horario|hoy|manana|ayer|semana|workspace|pizarra|avisos?)\b/.test(
       normalize(name),
     )
@@ -109,6 +110,7 @@ export function answerRitmoChat(
   name?: string | null,
   personId?: string,
   now = new Date(),
+  allowFirstName = false,
 ): { text: string; needsName?: boolean; personId?: string } {
   if (scope === "unsupported") {
     return {
@@ -151,7 +153,9 @@ export function answerRitmoChat(
     tokens.length < 2 ? [] : schedule.staff.filter((p) => normalize(p.name) === candidate);
   const matches = personId
     ? schedule.staff.filter((person) => person.id === personId)
-    : exact.length || tokens.length < 2
+    : tokens.length === 1 && allowFirstName
+      ? schedule.staff.filter((person) => normalize(person.name).split(" ")[0] === candidate)
+      : exact.length || tokens.length < 2
       ? exact
       : schedule.staff.filter((person) => {
           const words = new Set(normalize(person.name).split(" "));
@@ -163,7 +167,9 @@ export function answerRitmoChat(
       text:
         matches.length > 1
           ? "Hay más de una persona con ese nombre. Escribí tu nombre completo tal como aparece en RITMO."
-          : "Para darte tu horario sin confundirte con otra persona, escribí tu nombre completo tal como aparece en RITMO.",
+          : allowFirstName && tokens.length === 1
+            ? "No encontré ese nombre de pila en la tienda conectada. Escribí tu nombre completo tal como figura en RITMO."
+            : "Decime tu nombre tal como aparece en RITMO. Si hay más de una persona con ese nombre, te voy a pedir los apellidos.",
     };
 
   const person = matches[0];

@@ -100,3 +100,22 @@ test("frases naturales y seguimiento conservan el día que se está consultando"
   assert.equal(ritmoNameAnswer("Soy Elena López"), "Elena López");
   assert.equal(ritmoNameAnswer("Y mañana"), null);
 });
+
+test("el nombre de pila mantiene el turno pendiente y solo se usa si es único en esa tienda", () => {
+  assert.equal(ritmoNameAnswer("Samuel"), "Samuel");
+  assert.equal(ritmoNameAnswer("Hola"), null);
+  assert.equal(ritmoNameAnswer("Inventario"), null);
+  assert.equal(ritmoNameAnswer("Soy Elena."), "Elena");
+  assert.equal(answerRitmoChat("today", context, "Elena", undefined, today).needsName, true);
+  const found = answerRitmoChat("today", context, "Elena", undefined, today, true);
+  assert.equal(found.personId, "a");
+  assert.match(found.text, /14:00 a 22:00/);
+  assert.equal(answerRitmoChat("today", context, "Samuel", undefined, today, true).needsName, true);
+  const duplicate = {
+    ...context,
+    schedule: { ...context.schedule, staff: [...context.schedule.staff, { id: "c", name: "Elena Pérez" }] },
+  };
+  const ambiguous = answerRitmoChat("today", duplicate, "Elena", undefined, today, true);
+  assert.equal(ambiguous.needsName, true);
+  assert.doesNotMatch(ambiguous.text, /14:00|Elena Pérez/);
+});
