@@ -63,9 +63,9 @@ public final class WorkspaceActivity extends Activity {
         int accent = Color.parseColor(dark ? "#FFB477" : "#A1461C");
         getWindow().setStatusBarColor(surface);
         getWindow().setNavigationBarColor(surface);
-        int bars = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (!dark && Build.VERSION.SDK_INT >= 26) bars |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        getWindow().getDecorView().setSystemUiVisibility(bars);
+        int systemUiFlags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (!dark && Build.VERSION.SDK_INT >= 26) systemUiFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(systemUiFlags);
         LinearLayout screen = new LinearLayout(this);
         screen.setBackgroundColor(surface);
         screen.setOrientation(LinearLayout.VERTICAL);
