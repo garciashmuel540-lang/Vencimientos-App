@@ -9,9 +9,11 @@ import {
 } from "./voice-text";
 import { playVoiceQueue } from "./voice-queue";
 
+export type VoiceTarget = `${number}` | `${number}:notice:${number}`;
+
 type VoiceStatus = "preparing" | "playing" | "ready";
 type Playback = {
-  index: number;
+  target: VoiceTarget;
   controller: AbortController;
   resume?: () => void;
 };
@@ -114,11 +116,11 @@ function playOnDevice(
   });
 }
 
-export function useSomVoice(open: boolean) {
+export function useSomVoice(open: boolean, owner?: string) {
   const [auto, setAuto] = useState(false);
-  const [active, setActive] = useState<{ index: number; status: VoiceStatus } | null>(null);
+  const [active, setActive] = useState<{ target: VoiceTarget; status: VoiceStatus } | null>(null);
   const playback = useRef<Playback | null>(null);
-  const interrupted = useRef<{ index: number; text: string; offset: number } | null>(null);
+  const interrupted = useRef<{ target: VoiceTarget; text: string; offset: number } | null>(null);
   const audioCache = useRef(new Map<string, string>());
 
   useEffect(() => {
@@ -138,12 +140,14 @@ export function useSomVoice(open: boolean) {
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      stop();
-      audioCache.current.clear();
-    }
-    return () => playback.current?.controller.abort();
-  }, [open, stop]);
+    stop();
+    const cache = audioCache.current;
+    cache.clear();
+    return () => {
+      playback.current?.controller.abort();
+      cache.clear();
+    };
+  }, [open, owner, stop]);
 
   const toggleAuto = () => {
     const next = !auto;
@@ -156,22 +160,22 @@ export function useSomVoice(open: boolean) {
   };
 
   const play = useCallback(
-    async (index: number, element: HTMLElement, options?: { localOnly?: boolean; cloudOnly?: boolean }) => {
-      if (playback.current?.index === index && playback.current.resume) {
+    async (target: VoiceTarget, element: HTMLElement, options?: { localOnly?: boolean; cloudOnly?: boolean }) => {
+      if (playback.current?.target === target && playback.current.resume) {
         playback.current.resume();
         return;
       }
       const text = speechText(element);
       const previous = interrupted.current;
-      const offset = previous?.index === index && previous.text === text ? previous.offset : 0;
+      const offset = previous?.target === target && previous.text === text ? previous.offset : 0;
       stop();
       const segments = splitSpeech(text, SPEECH_SEGMENT_LENGTH, 130);
       if (!segments.length) return;
-      const current: Playback = { index, controller: new AbortController() };
+      const current: Playback = { target, controller: new AbortController() };
       playback.current = current;
       const signal = current.controller.signal;
       const update = (status: VoiceStatus) => {
-        if (playback.current === current) setActive({ index, status });
+        if (playback.current === current) setActive({ target, status });
       };
       update("preparing");
       try {
@@ -209,14 +213,14 @@ export function useSomVoice(open: boolean) {
             generate,
             prepare: () => update("preparing"),
             playAudio: (wav) => playWav(wav, signal, update, current),
-            playOnDevice: (text) => options?.cloudOnly
-              ? Promise.resolve(false)
-              : playOnDevice(text, signal, update, options?.localOnly),
+            playOnDevice: options?.cloudOnly
+              ? undefined
+              : (text) => playOnDevice(text, signal, update, options?.localOnly),
           },
           offset,
         );
         if (unread < segments.length && !signal.aborted) {
-          interrupted.current = { index, text, offset: unread };
+          interrupted.current = { target, text, offset: unread };
           audioCache.current.delete(segments[unread]);
           toast.info(
             unread > 0

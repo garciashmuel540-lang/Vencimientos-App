@@ -2,7 +2,7 @@ type VoiceQueue = {
   signal: AbortSignal;
   generate: (text: string) => Promise<string | null>;
   playAudio: (audio: string) => Promise<boolean>;
-  playOnDevice: (text: string) => Promise<boolean>;
+  playOnDevice?: (text: string) => Promise<boolean>;
   prepare: () => void;
 };
 
@@ -24,7 +24,7 @@ export async function playVoiceQueue(
     // Keep at most one segment ahead so generation overlaps playback.
     nextAudio = index + 1 < segments.length ? generate(segments[index + 1]) : undefined;
     if (audio && (await playAudio(audio))) continue;
-    if (signal.aborted || !(await playOnDevice(segments[index]))) return index;
+    if (signal.aborted || !playOnDevice || !(await playOnDevice(segments[index]))) return index;
   }
   return segments.length;
 }
