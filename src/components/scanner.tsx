@@ -22,6 +22,9 @@ interface ScannerProps {
   showSamples?: boolean;
   compact?: boolean;
   continuous?: boolean;
+  showBatchToggle?: boolean;
+  manualAction?: string;
+  repeatAfterAbsenceMs?: number;
   onContinuousChange?: (enabled: boolean) => void;
 }
 
@@ -32,11 +35,15 @@ export function Scanner({
   showSamples = true,
   compact = false,
   continuous,
+  showBatchToggle = true,
+  manualAction = "Buscar",
+  repeatAfterAbsenceMs,
   onContinuousChange,
 }: ScannerProps) {
   const hostId = "vigia-reader";
   const cameraTask = useRef(Promise.resolve());
   const lastCode = useRef("");
+  const repeatGate = useRef<{ code: string; absentSince: number | null }>({ code: "", absentSince: null });
   const scanFrame = useRef<HTMLDivElement>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -59,11 +66,16 @@ export function Scanner({
   }
 
   useEffect(() => {
+    repeatGate.current = { code: "", absentSince: null };
+  }, [continuous]);
+
+  useEffect(() => {
     let active = true;
     let scanner: Html5QrcodeLike | undefined;
     let singleRead = false;
     let lastSeenAt = 0;
     lastCode.current = "";
+    repeatGate.current.absentSince = null;
 
     async function releaseCamera() {
       const owned = scanner;
@@ -111,9 +123,17 @@ export function Scanner({
             const code = decoded.replace(/\s/g, "");
             if (!active || singleRead || !code) return;
             const now = performance.now();
-            const heldInView = code === lastCode.current && now - lastSeenAt < 1500;
-            lastSeenAt = now;
-            if (heldInView) return;
+            if (repeatAfterAbsenceMs !== undefined) {
+              const gate = repeatGate.current;
+              const returned = gate.absentSince !== null && now - gate.absentSince >= repeatAfterAbsenceMs;
+              gate.absentSince = null;
+              if (code === gate.code && !returned) return;
+              gate.code = code;
+            } else {
+              const heldInView = code === lastCode.current && now - lastSeenAt < 1500;
+              lastSeenAt = now;
+              if (heldInView) return;
+            }
             lastCode.current = code;
             singleRead = !batchRef.current;
             signalRead();
@@ -123,7 +143,10 @@ export function Scanner({
               setRunning(false);
             }
           }) as never,
-          (() => undefined) as never,
+          (() => {
+            if (!active || repeatAfterAbsenceMs === undefined) return;
+            repeatGate.current.absentSince ??= performance.now();
+          }) as never,
         );
         if (active && !singleRead) setRunning(true);
       } catch (err) {
@@ -140,7 +163,7 @@ export function Scanner({
       active = false;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
-  }, [compact, facing, paused]);
+  }, [compact, facing, paused, continuous, repeatAfterAbsenceMs]);
 
   function submitManual(code: string) {
     const clean =
@@ -196,7 +219,7 @@ export function Scanner({
       )}
 
       <div className="flex items-center justify-between gap-3 rounded-lg bg-card px-3 py-2 shadow-[var(--shadow-border)]">
-        {!recount && (
+        {!recount && showBatchToggle && (
           <div className="flex items-center gap-2">
             <Switch
               id="batch"
@@ -224,7 +247,7 @@ export function Scanner({
           submitManual(manual);
         }}
       >
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Keyboard className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-10"
@@ -236,7 +259,7 @@ export function Scanner({
           />
         </div>
         <Button data-own-feedback type="submit" variant="secondary">
-          Buscar
+          {manualAction}
         </Button>
       </form>
 

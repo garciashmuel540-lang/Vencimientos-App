@@ -33,7 +33,7 @@ const NAV = [
   { to: "/food-service", label: "Food Service", icon: UtensilsCrossed },
   { to: "/recuentos", label: "Recuentos", icon: ClipboardList },
   { to: "/escanear", label: "Escanear", icon: ScanBarcode },
-  { to: "/precio", label: "Verificador de precios", icon: Tag },
+  { to: "/precio", label: "Verificar o imprimir precios", icon: Tag },
   { to: "/tienda", label: "Mi tienda", icon: Store },
   { to: "/horarios", label: "Horario semanal", icon: CalendarClock },
   { to: "/workspace", label: "Workspace", icon: PanelsTopLeft },
