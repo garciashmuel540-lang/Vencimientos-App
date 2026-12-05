@@ -1,3 +1,5 @@
+import { workspaceRecordId, type WorkspaceNoticeAccount } from "./workspace-notices.ts";
+
 const sessionKey = "vigia-workspace-price-session";
 const agentSessionKey = "vigia-workspace-expiry-agent";
 
@@ -13,12 +15,32 @@ function storage(name: StorageName): Storage | undefined {
   }
 }
 
-function read(name: StorageName): string | null {
+function sessionEntry(name: StorageName): { token: string; account?: WorkspaceNoticeAccount } | null {
   try {
-    return storage(name)?.getItem(sessionKey) || null;
+    const value = storage(name)?.getItem(sessionKey);
+    if (!value) return null;
+    if (!value.startsWith("{")) return { token: value };
+    const saved = JSON.parse(value);
+    if (typeof saved.token !== "string" || !saved.token) return null;
+    const workspaceUserId = workspaceRecordId(saved.workspaceUserId);
+    return {
+      token: saved.token,
+      ...(workspaceUserId && typeof saved.owner === "string" && saved.owner && {
+        account: { token: saved.token, owner: saved.owner, workspaceUserId },
+      }),
+    };
   } catch {
     return null;
   }
+}
+
+function read(name: StorageName) {
+  return sessionEntry(name)?.token ?? null;
+}
+
+export function workspaceNoticeAccount(owner: string) {
+  const entry = sessionEntry("sessionStorage") ?? sessionEntry("localStorage");
+  return entry?.account?.owner === owner ? entry.account : null;
 }
 
 function remove(name: StorageName) {
@@ -50,10 +72,15 @@ export function disconnectWorkspacePrices(expectedToken?: string) {
   }
 }
 
-export function saveWorkspacePriceSession(token: string, rememberOnDevice: boolean) {
+export function saveWorkspacePriceSession(
+  token: string,
+  rememberOnDevice: boolean,
+  account?: { owner: string; workspaceUserId: string },
+) {
   disconnectWorkspacePrices();
-  // Store only the server-issued session token, never the login credentials.
-  return (rememberOnDevice && write("localStorage", token)) || write("sessionStorage", token);
+  // Store the server-issued token and account binding, never login credentials.
+  const value = account ? JSON.stringify({ token, ...account }) : token;
+  return (rememberOnDevice && write("localStorage", value)) || write("sessionStorage", value);
 }
 
 function readAgentSession() {

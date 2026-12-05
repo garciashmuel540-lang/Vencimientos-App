@@ -8,6 +8,8 @@ import {
   saveWorkspaceExpiryAgent,
   workspaceExpiryAgentSession,
   workspacePriceSession,
+  workspaceNoticeAccount,
+  saveWorkspacePriceSession,
   WorkspaceAgentSessionExpired,
 } from "../../src/lib/vigia/workspace-session.ts";
 
@@ -25,6 +27,8 @@ const addHistory = async (entry) => history.push(entry);
 const code = stripTypeScriptTypes(
   source
     .replace('import { addHistory, getDb } from "./db";', mockDb)
+    .replace('import { supabase } from "@/lib/supabase";', 'const supabase = null;')
+    .replace('"./workspace-notices"', JSON.stringify(new URL("../../src/lib/vigia/workspace-notices.ts", import.meta.url).href))
     .replace(
       '"./workspace-session"',
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
@@ -207,4 +211,23 @@ test("la sesión de agente se recuerda solo para su usuario y se borra al vencer
   assert.equal(workspaceExpiryAgentSession("vigia-user")?.token, "new-token");
   disconnectWorkspaceExpiryAgent();
   assert.equal(workspaceExpiryAgentSession("vigia-user"), null);
+});
+
+test("la cuenta de escritura se liga al token activo y al dueño de Vigía", (t) => {
+  const memory = () => {
+    const values = new Map();
+    return { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
+  };
+  globalThis.window = { sessionStorage: memory(), localStorage: memory() };
+  t.after(() => delete globalThis.window);
+  saveWorkspacePriceSession("session-old", false);
+  assert.equal(workspacePriceSession(), "session-old");
+  assert.equal(workspaceNoticeAccount("owner"), null);
+  saveWorkspacePriceSession("session-new", true, { owner: "owner", workspaceUserId: "42" });
+  assert.deepEqual(workspaceNoticeAccount("owner"), { owner: "owner", token: "session-new", workspaceUserId: "42" });
+  assert.equal(workspaceNoticeAccount("other"), null);
+  disconnectWorkspacePrices("session-old");
+  assert.equal(workspacePriceSession(), "session-new");
+  disconnectWorkspacePrices("session-new");
+  assert.equal(workspaceNoticeAccount("owner"), null);
 });

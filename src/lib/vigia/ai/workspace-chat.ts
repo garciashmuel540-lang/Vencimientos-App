@@ -9,6 +9,7 @@ import {
   requestWorkspaceTable,
 } from "../workspace-prices";
 import { workspacePriceSession } from "../workspace-session";
+import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
 
 type WorkspaceTopic =
@@ -372,6 +373,7 @@ export async function* streamWorkspaceChat(
   question: string,
   blackDay = workspaceBlackDay(question),
   signal?: AbortSignal,
+  onNotices?: (items: WorkspaceNotice[], token: string) => void,
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -379,7 +381,7 @@ export async function* streamWorkspaceChat(
   }
   const activeToken = workspacePriceSession();
   if (!activeToken) {
-    yield "Conectá tu cuenta desde Workspace → Cambios de precio y volvé a preguntarme. Las consultas de Sôm son de solo lectura.";
+    yield "Conectá tu cuenta desde Workspace → Cambios de precio y volvé a preguntarme. Sôm te pedirá confirmación antes de marcar un aviso como visto.";
     return;
   }
   const token: string = activeToken;
@@ -435,9 +437,9 @@ export async function* streamWorkspaceChat(
         const isChat = section === "chat";
         const field = isChat ? "mensaje" : "texto";
         const table = isChat ? "chat_mensajes" : "pizarra";
-        type Entry = { texto?: string; mensaje?: string; created_at: string; nombre?: string };
+        type Entry = { id?: unknown; texto?: string; mensaje?: string; created_at: string; nombre?: string };
         const query = {
-          select: `${field},created_at${isChat ? ",nombre" : ""}`,
+          select: `${field},created_at${isChat ? ",nombre" : ",id"}`,
           order: "created_at.desc",
           limit: "30",
           ...(!isChat && { activa: "eq.true" }),
@@ -447,7 +449,7 @@ export async function* streamWorkspaceChat(
           zoneFilter ? read<Entry>(table, { ...query, zona_id: zoneFilter }) : Promise.resolve([]),
         ]);
         const entries = new Map(
-          [...storeRows, ...zoneRows].map((row) => [`${row.created_at}:${row[field]}`, row]),
+          [...storeRows, ...zoneRows].map((row) => [workspaceRecordId(row.id) ?? `${row.created_at}:${row[field]}`, row]),
         );
         const ordered = [...entries.values()].sort((a, b) =>
           b.created_at.localeCompare(a.created_at),
@@ -475,9 +477,17 @@ export async function* streamWorkspaceChat(
                 entry.nombre ?? "",
               ])
         ).slice(0, detailed ? 6 : 2);
+        const noticeRows: (WorkspaceNotice | null)[] = isChat ? [] : picked.map((row) => {
+          const id = workspaceRecordId(row.id);
+          const storeId = workspaceRecordId(store.id);
+          return id && storeId && typeof row.texto === "string" && Number.isFinite(Date.parse(row.created_at))
+            ? { id, storeId, text: row.texto, createdAt: row.created_at } : null;
+        });
+        const actionable = noticeRows.length > 0 && noticeRows.every((row) => row !== null);
+        if (actionable && !signal?.aborted) onNotices?.(noticeRows.filter((row) => row !== null), token);
         return picked.length
           ? picked
-              .map((row) => {
+              .map((row, index) => {
                 const when = new Date(row.created_at).toLocaleString("es-NI", {
                   timeZone: "America/Managua",
                   day: "numeric",
@@ -492,7 +502,7 @@ export async function* streamWorkspaceChat(
                     /^[•▪]\s/.test(line) ? `- ${literal(line.slice(2))}` : literal(line),
                   )
                   .join("  \n");
-                return `**${literal(when)}${author ? ` · ${literal(author)}` : ""}**\n\n${body}`;
+                return `**${actionable ? `Aviso ${index + 1} · ` : ""}${literal(when)}${author ? ` · ${literal(author)}` : ""}**\n\n${body}`;
               })
               .join("\n\n")
           : `Sin mensajes con texto${day ? ` el ${day}` : " en las entradas recientes"}.`;

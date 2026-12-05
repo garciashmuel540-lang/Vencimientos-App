@@ -5,6 +5,9 @@ import test from "node:test";
 const vigia = new URL("../../src/lib/vigia/", import.meta.url).href;
 const hook = registerHooks({
   resolve(specifier, context, next) {
+    if (context.parentURL === vigia + "workspace-prices.ts" && specifier === "@/lib/supabase") {
+      return next("data:text/javascript,export const supabase = null;", context);
+    }
     if (context.parentURL === vigia + "workspace-prices.ts" && specifier === "./db") {
       return next(
         "data:text/javascript,export function addHistory(){} export function getDb(){}",
@@ -280,4 +283,19 @@ test("asistencia resume entradas y salidas del día solicitado", async t => {
   const response = await answer("¿Cómo está la asistencia de ayer?");
   assert.match(response, /2026-12-03.*2 entradas.*1 salida/);
   assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros"]);
+});
+
+test("consultar la Pizarra solo asocia avisos mostrados y no los marca como vistos", async (t) => {
+  const calls = mockWorkspace(t, {
+    tiendas: [{ id: "7", nombre: "AMPM74", zona_id: null }],
+    pizarra: [{ id: "12", texto: "Aviso de ejemplo", created_at: "2026-12-04T13:00:00Z" }],
+  });
+  const seen = [];
+  const text = (await Array.fromAsync(streamWorkspaceChat(["pizarra"], "Mostrame la pizarra",
+    undefined, undefined, (rows, token) => seen.push({ rows, token })))).join("");
+  assert.match(text, /Aviso 1/);
+  assert.deepEqual(seen, [{ token: "session-test", rows: [{
+    id: "12", storeId: "7", text: "Aviso de ejemplo", createdAt: "2026-12-04T13:00:00Z",
+  }]}]);
+  assert.deepEqual(calls.tables, ["tiendas", "pizarra"]);
 });
