@@ -12,10 +12,15 @@ import { workspaceStoreAccount, workspacePriceSession } from "../workspace-sessi
 import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
+import {
+  hotDogBoardTargets, rankWorkspaceBoard, readWorkspaceBoard, workspaceBoardDetail,
+  type WorkspaceBoardDetail, type WorkspaceBoardRow,
+} from "../workspace-board";
 
 type WorkspaceTopic =
   | "asistencia"
   | "pizarra"
+  | "pizarra-hot-dog"
   | "chat"
   | "precios"
   | "promos"
@@ -58,6 +63,7 @@ const topics: [WorkspaceTopic, RegExp][] = [
 const titles: Record<WorkspaceTopic, string> = {
   asistencia: "Asistencia",
   pizarra: "Pizarra",
+  "pizarra-hot-dog": "Hot Dog · comunicado de Workspace",
   chat: "Chat",
   precios: "Cambios de precio",
   promos: "Promociones",
@@ -93,6 +99,16 @@ export function workspaceChatScope(
   const asksBlackChecklist = blackChecklist.test(text);
   const otherTopics = text.replace(blackChecklist, (name) => " ".repeat(name.length));
   const hotDog = /\bhot[\s-]*dogs?\b/.test(text);
+  const fromBoard = /\b(pizarra|comunicad[oa]s?|avisos?)\b/.test(text);
+  const promoTarget = /\b(meta|cuota|objetivo|promos?|promociones)\b/.test(text);
+  const explicitPlan = /\b(precisio[n]|pronostico|proyeccion|plan hot[\s-]*dog|rmh|grill)\b/.test(text);
+  if (hotDog && (fromBoard || (promoTarget && !explicitPlan))) {
+    return explicitPlan && /\b(contra|versus|diferencia|compara|tambien)\b/.test(text)
+      ? ["pizarra-hot-dog", "hot-dog"] : ["pizarra-hot-dog"];
+  }
+  if (Array.isArray(previous) && previous.some(topic => topic === "pizarra" || topic === "pizarra-hot-dog") &&
+      /^(?:y )?(?:lee(?:me)? |mostra(?:me)? |desplega(?:me)? |dame |ver )?(?:el )?(?:aviso|comunicado|texto)(?: de la pizarra)?(?: entero| completo| en detalle)$/.test(text))
+    return ["pizarra"];
   const hotDogInventory = hotDog && /\binventario\b/.test(text) && !/\b(plan|meta|pronostico|ventas?)\b/.test(text);
   const asksGeneralChecklist =
     /\b(y|tambien|ademas|junto con)\s+(?:el\s+)?check[\s-]*list\b|\bcheck[\s-]*list\s+(general|de actividades)\b/.test(
@@ -389,6 +405,7 @@ export async function* streamWorkspaceChat(
   signal?: AbortSignal,
   onNotices?: (items: WorkspaceNotice[], token: string) => void,
   vigiaOwner?: string,
+  onBoardDetails?: (items: WorkspaceBoardDetail[]) => void,
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -434,6 +451,45 @@ export async function* streamWorkspaceChat(
   const storeFilter = `eq.${store.id}`;
   const zoneFilter = store.zona_id ? `eq.${store.zona_id}` : null;
 
+  let boardLoad: ReturnType<typeof readWorkspaceBoard> | undefined;
+  const board = () => boardLoad ??= readWorkspaceBoard(read, storeFilter, zoneFilter, signal, storeCode);
+  const boardNotice = (row: WorkspaceBoardRow): WorkspaceNotice | null => {
+    const id = workspaceRecordId(row.id);
+    const storeId = workspaceRecordId(store.id);
+    return id && storeId && typeof row.texto === "string"
+      ? { id, storeId, text: row.texto, createdAt: row.created_at } : null;
+  };
+  async function collectBoard(items: Parameters<typeof workspaceBoardDetail>[0][], comments = false) {
+    if (signal?.aborted || workspacePriceSession() !== token) return;
+    const details = await Promise.all(items.map(async (entry, i) => {
+      const detail = workspaceBoardDetail(entry, i + 1);
+      const id = workspaceRecordId(entry.row.id);
+      if (!comments || !id) return detail;
+      try {
+        const rows = await read<{ texto?: string }>("pizarra_comentarios", {
+          select: "texto,created_at", pizarra_id: `eq.${id}`, order: "created_at.asc", limit: "100",
+        });
+        return {
+          ...detail,
+          comments: rows.flatMap(row => typeof row.texto === "string" && row.texto.trim() ? [row.texto.slice(0, 3000)] : []),
+          commentsPartial: rows.length >= 100 || rows.some(row => typeof row.texto === "string" && row.texto.length > 3000),
+        };
+      } catch {
+        return { ...detail, commentsPartial: true };
+      }
+    }));
+    if (signal?.aborted || workspacePriceSession() !== token) return;
+    onBoardDetails?.(details);
+    const notices = items.map(entry => boardNotice(entry.row));
+    if (notices.length && notices.every(row => row !== null)) {
+      onNotices?.(notices.filter(row => row !== null), token);
+    }
+  }
+  const boardText = (text: string, length: number) => noticeExcerpt(text, length)
+    .split("\n")
+    .map(line => /^[•▪]\s/.test(line) ? `- ${literal(line.slice(2))}` : literal(line))
+    .join("  \n");
+
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "asistencia": {
@@ -447,80 +503,76 @@ export async function* streamWorkspaceChat(
         if (!rows.length) return `No hay marcajes visibles para el ${day.date}. Workspace puede tardar unos cinco minutos en reflejarlos.`;
         return `El ${day.date} figuran **${entries} ${entries === 1 ? "entrada" : "entradas"}** y **${exits} ${exits === 1 ? "salida" : "salidas"}** en los marcajes visibles de la tienda.`;
       }
-      case "pizarra":
-      case "chat": {
-        const isChat = section === "chat";
-        const field = isChat ? "mensaje" : "texto";
-        const table = isChat ? "chat_mensajes" : "pizarra";
-        type Entry = { id?: unknown; texto?: string; mensaje?: string; created_at: string; nombre?: string };
-        const query = {
-          select: `${field},created_at${isChat ? ",nombre" : ",id"}`,
-          order: "created_at.desc",
-          limit: "30",
-          ...(!isChat && { activa: "eq.true" }),
-        };
-        const [storeRows, zoneRows] = await Promise.all([
-          read<Entry>(table, { ...query, tienda_id: storeFilter }),
-          zoneFilter ? read<Entry>(table, { ...query, zona_id: zoneFilter }) : Promise.resolve([]),
-        ]);
-        const entries = new Map(
-          [...storeRows, ...zoneRows].map((row) => [workspaceRecordId(row.id) ?? `${row.created_at}:${row[field]}`, row]),
-        );
-        const ordered = [...entries.values()].sort((a, b) =>
-          b.created_at.localeCompare(a.created_at),
-        );
-        const day = /\bayer\b/.test(wording)
-          ? format(addDays(date, -1), "yyyy-MM-dd")
-          : /\bhoy\b/.test(wording)
-            ? today
-            : null;
-        const textEntries = ordered.filter(
-          (row) =>
-            /[\p{L}\p{N}]/u.test(excerpt(row[field])) &&
-            (!day ||
-              new Date(row.created_at).toLocaleDateString("sv-SE", {
-                timeZone: "America/Managua",
-              }) === day),
-        );
-        if (overview || countOnly)
-          return `${textEntries.length} avisos con texto en las entradas recientes.`;
-        const picked = (
-          /\b(ultim[oa]s?|recientes?)\b/.test(wording)
-            ? textEntries
-            : chooseRows(textEntries, question, (entry) => [
-                excerpt(entry[field]),
-                entry.nombre ?? "",
-              ])
-        ).slice(0, detailed ? 6 : 2);
-        const noticeRows: (WorkspaceNotice | null)[] = isChat ? [] : picked.map((row) => {
-          const id = workspaceRecordId(row.id);
-          const storeId = workspaceRecordId(store.id);
-          return id && storeId && typeof row.texto === "string" && Number.isFinite(Date.parse(row.created_at))
-            ? { id, storeId, text: row.texto, createdAt: row.created_at } : null;
+      case "pizarra-hot-dog": {
+        const requested = wording.match(/\btienda\s+(a[\s-]*\d{1,4})\b/i)?.[1]
+          ?? wording.match(/\b(?:(?:ampm|pm)[\s-]*|a)\d{1,4}\b/i)?.[0];
+        if (requested && hotDogStoreCode(requested) !== storeCode)
+          return `Solo puedo verificar este objetivo para **${storeCode}**, la tienda de esta consulta.`;
+        const { entries, partial } = await board();
+        const matches = hotDogBoardTargets(entries, storeCode).slice(0, 3);
+        if (!matches.length)
+          return `No encontré una meta o promoción de Hot Dog para **${storeCode}** en los avisos activos consultados${partial ? " (búsqueda parcial)" : ""}. No la voy a sustituir por el pronóstico de RMH.`;
+        const notices = [...new Set(matches.map(match => match.entry))];
+        await collectBoard(notices, /\b(comentarios|respuestas)\b/.test(wording));
+        return [
+          ...matches.map(match => {
+            const detail = workspaceBoardDetail(match.entry, notices.indexOf(match.entry) + 1);
+            return `**${literal(detail.source)} · ${literal(detail.date)} · Aviso ${detail.number}**\n\n${literal(match.line)}`;
+          }),
+          "Es lo que figura en el comunicado, no el pronóstico de RMH. Podés desplegar el aviso para ver el texto y el período publicados.",
+        ].join("\n\n");
+      }
+      case "pizarra": {
+        const { entries, partial } = await board();
+        const day = wording.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0] ??
+          (/\bayer\b/.test(wording) ? format(addDays(date, -1), "yyyy-MM-dd")
+            : /\bhoy\b/.test(wording) ? today : null);
+        const withImage = /\bcon (?:imagen(?:es)?|fotos?|adjuntos?)\b/.test(wording);
+        const urgent = /\burgentes?\b/.test(wording);
+        const withComments = /\b(comentarios|respuestas)\b/.test(wording);
+        const visible = entries.filter(({ row }) => (!withImage || row.imagen_url) &&
+          (!urgent || row.tag === "urgente") && (!day ||
+          new Date(row.created_at).toLocaleDateString("sv-SE", { timeZone: "America/Managua" }) === day));
+        const requestedPage = Number(wording.match(/\b(?:pagina|pag)\s+(\d{1,3})\b/)?.[1] ?? 1);
+        const query = wording.replace(/\b(?:pagina|pag)\s+\d{1,3}\b/g, "")
+          .replace(/\b\d{4}-\d{2}-\d{2}\b|\bayer\b|\bcon (?:imagen(?:es)?|fotos?|adjuntos?|comentarios|respuestas)\b|\b(?:urgentes?|comentarios|respuestas)\b/g, "");
+        const matches = rankWorkspaceBoard(visible, query);
+        if (overview || countOnly) return `${matches.length}${partial ? " o más" : ""} avisos activos visibles.`;
+        const pageSize = 8;
+        const page = Math.max(1, requestedPage);
+        const picked = matches.slice((page - 1) * pageSize, page * pageSize);
+        if (!picked.length) return `No encontré avisos coincidentes${day ? ` del ${day}` : ""} en esta página.${partial ? " Workspace devolvió una parte de la Pizarra." : ""}`;
+        await collectBoard(picked, withComments);
+        const body = picked.map((entry, index) => {
+          const detail = workspaceBoardDetail(entry, index + 1);
+          return `**Aviso ${detail.number} · ${literal(detail.source)} · ${literal(detail.date)}**\n\n` +
+            (detail.body ? boardText(detail.body, complete ? 48_000 : 220) : "Aviso con adjunto de Workspace.");
         });
-        const actionable = noticeRows.length > 0 && noticeRows.every((row) => row !== null);
-        if (actionable && !signal?.aborted) onNotices?.(noticeRows.filter((row) => row !== null), token);
-        return picked.length
-          ? picked
-              .map((row, index) => {
-                const when = new Date(row.created_at).toLocaleString("es-NI", {
-                  timeZone: "America/Managua",
-                  day: "numeric",
-                  month: "short",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                });
-                const author = excerpt(row.nombre, 70);
-                const body = noticeExcerpt(row[field], complete ? Infinity : detailed ? 650 : 180)
-                  .split("\n")
-                  .map((line) =>
-                    /^[•▪]\s/.test(line) ? `- ${literal(line.slice(2))}` : literal(line),
-                  )
-                  .join("  \n");
-                return `**${actionable ? `Aviso ${index + 1} · ` : ""}${literal(when)}${author ? ` · ${literal(author)}` : ""}**\n\n${body}`;
-              })
-              .join("\n\n")
-          : `Sin mensajes con texto${day ? ` el ${day}` : " en las entradas recientes"}.`;
+        if (matches.length > page * pageSize)
+          body.push(`Mostré ${picked.length} de ${matches.length} avisos coincidentes. Pedime «Pizarra, página ${page + 1}» para seguir.`);
+        if (partial) body.push("La consulta llegó al límite de páginas de esta revisión; puede haber más avisos.");
+        return body.join("\n\n");
+      }
+      case "chat": {
+        const query = { select: "mensaje,created_at,nombre", order: "created_at.desc", limit: "30" };
+        type Entry = { mensaje?: string; created_at: string; nombre?: string };
+        const [storeRows, zoneRows] = await Promise.all([
+          read<Entry>("chat_mensajes", { ...query, tienda_id: storeFilter }),
+          zoneFilter ? read<Entry>("chat_mensajes", { ...query, zona_id: zoneFilter }) : Promise.resolve([]),
+        ]);
+        const ordered = [...new Map([...storeRows, ...zoneRows].map(row => [`${row.created_at}:${row.mensaje}`, row])).values()]
+          .filter(row => typeof row.mensaje === "string" && row.mensaje.trim() && Number.isFinite(Date.parse(row.created_at)))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const day = /\bayer\b/.test(wording) ? format(addDays(date, -1), "yyyy-MM-dd")
+          : /\bhoy\b/.test(wording) ? today : null;
+        const visible = ordered.filter(row => !day || new Date(row.created_at).toLocaleDateString("sv-SE", {
+          timeZone: "America/Managua",
+        }) === day);
+        if (countOnly) return `${visible.length} mensajes de las entradas recientes.`;
+        const picked = (/\b(ultim[oa]s?|recientes?)\b/.test(wording) ? visible
+          : chooseRows(visible, question, entry => [entry.mensaje ?? "", entry.nombre ?? ""])).slice(0, detailed ? 6 : 2);
+        return picked.map(row => `**${literal(new Date(row.created_at).toLocaleString("es-NI", { timeZone: "America/Managua" }))}${row.nombre ? ` · ${literal(excerpt(row.nombre, 70))}` : ""}**\n\n${boardText(row.mensaje ?? "", complete ? 48_000 : detailed ? 650 : 180)}`)
+          .join("\n\n") || "Sin mensajes con texto en las entradas recientes.";
       }
       case "precios": {
         const rows = await readWorkspacePriceHistory();
@@ -913,7 +965,9 @@ export async function* streamWorkspaceChat(
   const sections = overview ? overviewTopics : scope;
   // Las lecturas pueden terminar en cualquier orden. La respuesta sigue el de la pregunta.
   const results = sections.map((section) =>
-    show(section).catch(() => section === "hot-dog"
+    show(section).catch(() => section === "pizarra-hot-dog"
+      ? "No pude consultar la Pizarra de Workspace para verificar la meta de Hot Dog. No confirmé ninguna cifra."
+      : section === "hot-dog"
       ? "No pude leer el Plan Hot Dog en Workspace. Revisá la conexión de la cuenta y volvé a preguntar; no confirmé ninguna cifra."
       : "Workspace no devolvió los datos de esta consulta."),
   );
