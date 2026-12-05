@@ -23,6 +23,7 @@ function playWav(
   signal: AbortSignal,
   update: (status: VoiceStatus) => void,
   session: Playback,
+  waitForGesture = true,
 ) {
   return new Promise<boolean>((resolve) => {
     const bytes = Uint8Array.from(atob(wav), (character) => character.charCodeAt(0));
@@ -51,7 +52,7 @@ function playWav(
         })
         .catch((error) => {
           if (finished || signal.aborted) return;
-          if (error instanceof Error && error.name === "NotAllowedError") {
+          if (waitForGesture && error instanceof Error && error.name === "NotAllowedError") {
             session.resume = play;
             update("ready");
           } else finish(false);
@@ -64,24 +65,37 @@ function playWav(
   });
 }
 
-function playOnDevice(text: string, signal: AbortSignal, update: (status: VoiceStatus) => void) {
+function playOnDevice(
+  text: string,
+  signal: AbortSignal,
+  update: (status: VoiceStatus) => void,
+  localOnly = false,
+) {
   return new Promise<boolean>((resolve) => {
     if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
       resolve(false);
       return;
     }
     const engine = window.speechSynthesis;
-    const voice = selectSpanishMaleVoice(engine.getVoices());
-    if (!voice) {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const voices = engine.getVoices();
+    const available = localOnly ? voices.filter((option) => option.localService) : voices;
+    const voice = selectSpanishMaleVoice(available) ??
+      (localOnly ? available.find((option) => /^es(?:[-_]|$)/i.test(option.lang)) : undefined);
+    if (localOnly && !voice) {
       resolve(false);
       return;
     }
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice?.lang ?? "es-NI";
     utterance.rate = 0.94;
     utterance.pitch = 1.1;
     const finish = (played: boolean) => {
+      window.clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       utterance.onstart = null;
       utterance.onend = null;
@@ -92,6 +106,7 @@ function playOnDevice(text: string, signal: AbortSignal, update: (status: VoiceS
       finish(false);
       engine.cancel();
     };
+    const timer = window.setTimeout(abort, 32_000);
     utterance.onstart = () => update("playing");
     utterance.onend = () => finish(true);
     utterance.onerror = () => finish(false);
@@ -142,7 +157,7 @@ export function useSomVoice(open: boolean) {
   };
 
   const play = useCallback(
-    async (index: number, element: HTMLElement) => {
+    async (index: number, element: HTMLElement, options?: { live?: boolean; localOnly?: boolean }) => {
       if (playback.current?.index === index && playback.current.resume) {
         playback.current.resume();
         return;
@@ -187,16 +202,23 @@ export function useSomVoice(open: boolean) {
           }
           return wav;
         };
-        const unread = await playVoiceQueue(
+        let first = offset;
+        if (options?.live) {
+          while (first < segments.length && !signal.aborted) {
+            if (!(await playOnDevice(segments[first], signal, update, options.localOnly))) break;
+            first++;
+          }
+        }
+        const unread = options?.localOnly ? first : await playVoiceQueue(
           segments,
           {
             signal,
             generate,
             prepare: () => update("preparing"),
-            playAudio: (wav) => playWav(wav, signal, update, current),
+            playAudio: (wav) => playWav(wav, signal, update, current, !options?.live),
             playOnDevice: (text) => playOnDevice(text, signal, update),
           },
-          offset,
+          first,
         );
         if (unread < segments.length && !signal.aborted) {
           interrupted.current = { index, text, offset: unread };
@@ -204,7 +226,9 @@ export function useSomVoice(open: boolean) {
           toast.info(
             unread > 0
               ? "Se pausó la voz. Tocá «Escuchar» para continuar."
-              : "No se pudo reproducir la voz. Tocá «Escuchar» para volver a intentar.",
+              : options?.localOnly
+                ? "La respuesta privada está en el chat. No hay una voz en español instalada en este dispositivo."
+                : "No se pudo reproducir la voz. Tocá «Escuchar» para volver a intentar.",
           );
         }
       } catch {
