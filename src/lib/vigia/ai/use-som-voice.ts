@@ -156,7 +156,7 @@ export function useSomVoice(open: boolean) {
   };
 
   const play = useCallback(
-    async (index: number, element: HTMLElement, options?: { localOnly?: boolean }) => {
+    async (index: number, element: HTMLElement, options?: { localOnly?: boolean; cloudOnly?: boolean }) => {
       if (playback.current?.index === index && playback.current.resume) {
         playback.current.resume();
         return;
@@ -209,7 +209,9 @@ export function useSomVoice(open: boolean) {
             generate,
             prepare: () => update("preparing"),
             playAudio: (wav) => playWav(wav, signal, update, current),
-            playOnDevice: (text) => playOnDevice(text, signal, update, options?.localOnly),
+            playOnDevice: (text) => options?.cloudOnly
+              ? Promise.resolve(false)
+              : playOnDevice(text, signal, update, options?.localOnly),
           },
           offset,
         );
@@ -221,7 +223,9 @@ export function useSomVoice(open: boolean) {
               ? "Se pausó la voz. Tocá «Escuchar» para continuar."
               : options?.localOnly
                 ? "La respuesta privada está en el chat. No hay una voz en español instalada en este dispositivo."
-                : "No se pudo reproducir la voz. Tocá «Escuchar» para volver a intentar.",
+                : options?.cloudOnly
+                  ? "La voz de Sôm no está disponible en este momento. Podés leer esta respuesta en el chat."
+                  : "No se pudo reproducir la voz. Tocá «Escuchar» para volver a intentar.",
           );
         }
       } catch {
