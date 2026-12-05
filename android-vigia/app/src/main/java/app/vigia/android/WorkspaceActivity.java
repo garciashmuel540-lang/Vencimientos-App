@@ -4,9 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.content.res.Configuration;
 import android.view.View;
 import android.os.Build;
 import android.os.Bundle;
@@ -54,21 +52,7 @@ public final class WorkspaceActivity extends Activity {
         Uri destination = new Uri.Builder().scheme("https").authority(HOST)
                 .path(entry.getPath()).build();
 
-        String preference = getIntent().getStringExtra("vigia_palette");
-        boolean dark = "dark".equals(preference) || (!"light".equals(preference)
-                && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES);
-        int surface = Color.parseColor(dark ? "#262824" : "#EAE6DF");
-        int border = Color.parseColor(dark ? "#3E3A33" : "#D3CDC4");
-        int ink = Color.parseColor(dark ? "#F8F1E7" : "#302C28");
-        int accent = Color.parseColor(dark ? "#FFB477" : "#A1461C");
-        getWindow().setStatusBarColor(surface);
-        getWindow().setNavigationBarColor(surface);
-        int systemUiFlags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (!dark && Build.VERSION.SDK_INT >= 26) systemUiFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        getWindow().getDecorView().setSystemUiVisibility(systemUiFlags);
         LinearLayout screen = new LinearLayout(this);
-        screen.setBackgroundColor(surface);
         screen.setOrientation(LinearLayout.VERTICAL);
         screen.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -97,18 +81,11 @@ public final class WorkspaceActivity extends Activity {
             button.setTextSize(14);
             button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         }
-        close.setTextColor(accent);
-        browser.setTextColor(ink);
         screen.addView(controls);
-        View divider = new View(this);
-        divider.setBackgroundColor(border);
-        screen.addView(divider, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
 
         final String mobileStyles = readAsset("workspace-mobile.css");
-        final String paletteScript = readAsset("workspace-palette.js");
+        final String frameScript = readAsset("workspace-frames.js");
         workspace = new WebView(this);
-        workspace.setBackgroundColor(surface);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -119,12 +96,12 @@ public final class WorkspaceActivity extends Activity {
         workspace.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                applyMobileStyles(view, url, mobileStyles, dark, paletteScript);
+                applyMobileStyles(view, url, mobileStyles, frameScript);
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                applyMobileStyles(view, url, mobileStyles, dark, paletteScript);
+                applyMobileStyles(view, url, mobileStyles, frameScript);
             }
 
             @Override
@@ -171,17 +148,16 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    private static void applyMobileStyles(WebView view, String url, String css, boolean dark, String paletteScript) {
+    private static void applyMobileStyles(WebView view, String url, String css, String frameScript) {
         if (url == null || css.isEmpty() || !isWorkspace(Uri.parse(url))) return;
         view.evaluateJavascript("(function(){"
                 + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
                 + "document.documentElement.setAttribute('data-vigia-workspace-route',location.pathname);"
-                + "document.documentElement.setAttribute('data-vigia-palette','" + (dark ? "dark" : "light") + "');"
                 + "if(document.getElementById('vigia-mobile-css'))return;"
                 + "var style=document.createElement('style');style.id='vigia-mobile-css';"
                 + "style.textContent=" + JSONObject.quote(css) + ";"
                 + "(document.head||document.documentElement).appendChild(style);"
-                + paletteScript + "\n})();", null);
+                + frameScript + "\n})();", null);
     }
 
     private int dp(int value) {
