@@ -3,6 +3,8 @@ import { workspaceRecordId, type WorkspaceNoticeAccount } from "./workspace-noti
 const sessionKey = "vigia-workspace-price-session";
 const agentSessionKey = "vigia-workspace-expiry-agent";
 
+type WorkspaceStoreAccess = { workspaceRole?: string; username?: string; zoneId?: string };
+type BoundWorkspaceAccount = WorkspaceNoticeAccount & WorkspaceStoreAccess;
 type StorageName = "sessionStorage" | "localStorage";
 export type WorkspaceExpiryAgentSession = { token: string; storeCode: string };
 
@@ -15,7 +17,7 @@ function storage(name: StorageName): Storage | undefined {
   }
 }
 
-function sessionEntry(name: StorageName): { token: string; account?: WorkspaceNoticeAccount } | null {
+function sessionEntry(name: StorageName): { token: string; account?: BoundWorkspaceAccount } | null {
   try {
     const value = storage(name)?.getItem(sessionKey);
     if (!value) return null;
@@ -26,7 +28,12 @@ function sessionEntry(name: StorageName): { token: string; account?: WorkspaceNo
     return {
       token: saved.token,
       ...(workspaceUserId && typeof saved.owner === "string" && saved.owner && {
-        account: { token: saved.token, owner: saved.owner, workspaceUserId },
+        account: {
+          token: saved.token, owner: saved.owner, workspaceUserId,
+          ...(typeof saved.workspaceRole === "string" && { workspaceRole: saved.workspaceRole }),
+          ...(typeof saved.username === "string" && { username: saved.username }),
+          ...(typeof saved.zoneId === "string" && { zoneId: saved.zoneId }),
+        },
       }),
     };
   } catch {
@@ -75,7 +82,7 @@ export function disconnectWorkspacePrices(expectedToken?: string) {
 export function saveWorkspacePriceSession(
   token: string,
   rememberOnDevice: boolean,
-  account?: { owner: string; workspaceUserId: string },
+  account?: { owner: string; workspaceUserId: string } & WorkspaceStoreAccess,
 ) {
   disconnectWorkspacePrices();
   // Store the server-issued token and account binding, never login credentials.

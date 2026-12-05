@@ -33,6 +33,7 @@ export async function authenticateWorkspace(username: string, password: string) 
     workspaceUserId: workspaceRecordId(session.user?.id),
     username: typeof session.user?.username === "string" ? session.user.username : "",
     role: typeof session.user?.rol === "string" ? session.user.rol : "",
+    zoneId: workspaceRecordId(session.user?.zona_id),
   };
 }
 
@@ -48,7 +49,10 @@ export async function connectWorkspacePrices(
     throw new Error("No pude confirmar la sesión de Vigía. Volvé a conectar Workspace.");
   }
   const account = owner && session.workspaceUserId
-    ? { owner, workspaceUserId: session.workspaceUserId } : undefined;
+    ? {
+      owner, workspaceUserId: session.workspaceUserId, username: session.username,
+      workspaceRole: session.role, zoneId: session.zoneId ?? undefined,
+    } : undefined;
   if (!saveWorkspacePriceSession(session.token, rememberOnDevice, account)) {
     throw new Error("El navegador no permite guardar la sesión de Workspace.");
   }

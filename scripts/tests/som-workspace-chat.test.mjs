@@ -299,3 +299,34 @@ test("consultar la Pizarra solo asocia avisos mostrados y no los marca como vist
   }]}]);
   assert.deepEqual(calls.tables, ["tiendas", "pizarra"]);
 });
+
+test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Service", async (t) => {
+  const q = "según el workspace Cuál es la meta de hot dog para la tienda a74";
+  assert.deepEqual(workspaceChatScope(q), ["hot-dog"]);
+  assert.deepEqual(workspaceChatScope("¿Y mañana?", ["hot-dog"]), ["hot-dog"]);
+  assert.deepEqual(workspaceChatScope("Inventario de hot dog en Workspace"), ["food-service"]);
+
+  const dates = { dias: 29, desde: "2026-11-02", generado: "2026-11-30 10:00:00" };
+  const daily = Array.from({length: 29}, (_, i) => i >= 7 && i < 14 ? 8 : 4).join(";");
+  const calls = mockWorkspace(t, {
+    paginas_datos: [{ data: {...dates, tiendas: [{c: "AMPM74", h: daily}]} }],
+  });
+  const identity = { owner: "vigia-test", token: "session-test", workspaceUserId: "1", workspaceRole: "gerente_tienda", username: "ampm74" };
+  window.sessionStorage.getItem = () => JSON.stringify(identity);
+
+  const reply = (await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner))).join("");
+  assert.match(reply, /Plan Hot Dog/);
+  assert.match(reply, /estima \*\*8 hot dogs/);
+  assert.doesNotMatch(reply, /registros de inventario/);
+  assert.deepEqual(calls.tables, ["tiendas", "paginas_datos"]);
+
+  calls.tables.length = 0;
+  const denied = (await Array.fromAsync(streamWorkspaceChat(["hot-dog"], "meta de hot dog de la tienda A72", undefined, undefined, undefined, identity.owner))).join("");
+  assert.match(denied, /No te voy a dar datos de otra tienda/);
+  assert.deepEqual(calls.tables, ["tiendas"]);
+  window.sessionStorage.getItem = () => JSON.stringify({...identity, username: "ampm72"});
+  calls.tables.length = 0;
+  const deniedAccount = await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner));
+  assert.match(deniedAccount.join(""), /no tiene un permiso/);
+  assert.deepEqual(calls.tables, ["tiendas"]);
+});
