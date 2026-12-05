@@ -47,6 +47,27 @@ async function requestVoice(key: string, path: string, payload: unknown, timeout
   return response.json();
 }
 
+async function generateLegacyVoice(key: string, model: string, text: string) {
+  const result = (await requestVoice(
+    key,
+    `models/${model}:generateContent`,
+    {
+      contents: [
+        { role: "user", parts: [{ text: `${style}\n\nTexto para leer:\n${text}` }] },
+      ],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: somVoice } } },
+      },
+    },
+    18_000,
+  )) as {
+    candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[];
+  };
+  const audio = result.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;
+  return audio?.data ? wavFromAudio(audio.data, audio.mimeType) : null;
+}
+
 export async function synthesizeSomVoice(text: string): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
@@ -60,15 +81,11 @@ export async function synthesizeSomVoice(text: string): Promise<string | null> {
           {
             model: "gemini-3.8-flash-lite-tts",
             store: false,
-            input: [
-              {
-                type: "user_input",
-                content: [
-                  { type: "text", text, annotations: [{ type: "speech_metadata", style }] },
-                ],
-              },
-            ],
-            response_format: { type: "audio", mime_type: "audio/wav" },
+            input: [{
+              type: "user_input",
+              content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }],
+            }],
+            response_format: { type: "audio" },
             generation_config: { speech_config: [{ voice: somVoice }] },
           },
           9_000,
@@ -76,37 +93,17 @@ export async function synthesizeSomVoice(text: string): Promise<string | null> {
         const part = result.steps
           ?.filter((step) => step.type === "model_output")
           .flatMap((step) => step.content ?? [])
-          .find((part) => part.type === "audio" && part.data);
+          .reverse().find((part) => part.type === "audio" && part.data);
         return part?.data ? wavFromAudio(part.data, part.mime_type) : null;
       },
     },
     {
-      name: "Gemini 3.1 TTS",
-      run: async () => {
-        const result = (await requestVoice(
-          key,
-          "models/gemini-3.1-flash-tts-preview:generateContent",
-          {
-            contents: [
-              { role: "user", parts: [{ text: `${style}\n\nTexto para leer:\n${text}` }] },
-            ],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: somVoice } } },
-            },
-          },
-          // This fallback needs more time to render long segments.
-          25_000,
-        )) as {
-          candidates?: {
-            content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] };
-          }[];
-        };
-        const audio = result.candidates?.[0]?.content?.parts?.find(
-          (part) => part.inlineData?.data,
-        )?.inlineData;
-        return audio?.data ? wavFromAudio(audio.data, audio.mimeType) : null;
-      },
+      name: "Gemini 3.1 Flash TTS",
+      run: () => generateLegacyVoice(key, "gemini-3.1-flash-tts-preview", text),
+    },
+    {
+      name: "Gemini 2.5 Flash TTS",
+      run: () => generateLegacyVoice(key, "gemini-2.5-flash-preview-tts", text),
     },
   ]);
 }
