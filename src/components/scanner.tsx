@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label";
 import { SAMPLE_BARCODES } from "@/lib/vigia/types";
 import { cn } from "@/lib/utils";
 
+const BARCODE_VIEW_HEIGHT = 104;
+
 type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
 type FocusSettings = MediaTrackSettings & { focusMode?: string };
 
@@ -64,6 +66,8 @@ export function Scanner({
   const lastCode = useRef("");
   const repeatGate = useRef<{ code: string; absentSince: number | null }>({ code: "", absentSince: null });
   const scanFrame = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [manual, setManual] = useState("");
@@ -85,6 +89,16 @@ export function Scanner({
       { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" },
     );
   }
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const measureWidth = () => setViewportWidth(element.clientWidth);
+    measureWidth();
+    const observer = new ResizeObserver(measureWidth);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     repeatGate.current = { code: "", absentSince: null };
@@ -114,7 +128,7 @@ export function Scanner({
     cameraTask.current = cameraTask.current.then(async () => {
       if (!active) return;
       setRunning(false);
-      if (paused) return;
+      if (paused || viewportWidth < 50) return;
       setCameraError(null);
       try {
         const { Html5Qrcode, Html5QrcodeSupportedFormats: Format } = await import("html5-qrcode");
@@ -144,8 +158,8 @@ export function Scanner({
               },
             }),
             qrbox: (width, height) => ({
-              width: Math.min(fastPriceScan ? 340 : 280, Math.floor(width * (fastPriceScan ? 0.9 : 0.8))),
-              height: Math.min(compact ? 96 : 140, Math.floor(height * 0.7)),
+              width,
+              height: Math.min(BARCODE_VIEW_HEIGHT, height),
             }),
           },
           (decoded) => {
@@ -204,7 +218,7 @@ export function Scanner({
       active = false;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
-  }, [compact, facing, paused, continuous, repeatAfterAbsenceMs, fastPriceScan]);
+  }, [facing, paused, continuous, repeatAfterAbsenceMs, fastPriceScan, viewportWidth]);
 
   function submitManual(code: string) {
     const clean =
@@ -220,21 +234,18 @@ export function Scanner({
 
   return (
     <div className={cn("flex flex-col", compact ? "gap-2" : "gap-4")}>
-      <div className="relative overflow-hidden rounded-xl bg-foreground">
-        <div
-          id={hostId}
-          className={cn(
-            "w-full overflow-hidden",
-            fastPriceScan
-              ? "min-h-36 [&_video]:h-auto"
-              : cn(
-                  "[&_video]:h-full [&_video]:w-full [&_video]:object-cover",
-                  compact ? "h-36 sm:h-44" : "aspect-[4/3]",
-                ),
-          )}
-        />
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className={cn("relative", fastPriceScan ? "w-[90%] max-w-[340px]" : "w-4/5 max-w-[280px]", compact ? "h-24" : "h-28")}>
+      <div
+        ref={viewport}
+        className="relative mx-auto w-full max-w-[340px] overflow-hidden rounded-xl bg-foreground"
+        style={{ height: BARCODE_VIEW_HEIGHT }}
+      >
+        {/* Clip the native-ratio video instead of stretching it. The visible
+            strip and the decoder sample the same center of the image. */}
+        <div className="absolute inset-x-0 top-1/2 -translate-y-1/2">
+          <div id={hostId} className="w-full [&_video]:h-auto" />
+        </div>
+        <div className="pointer-events-none absolute inset-0">
+          <div className="relative size-full">
             {running && !capturePaused && (
               <span aria-hidden="true" className="absolute inset-x-3 inset-y-2 overflow-hidden">
                 <span className="vigia-price-scan-line absolute inset-x-0 top-0 h-px bg-primary-foreground shadow-[0_0_12px_currentColor] motion-reduce:hidden" />
@@ -247,21 +258,23 @@ export function Scanner({
             <span className="absolute bottom-0 right-0 size-6 rounded-br-md border-b-2 border-r-2 border-primary-foreground" />
           </div>
         </div>
-        {running ? (
-          <span className="absolute left-3 top-3 rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
-            {capturePaused ? "Lectura en pausa" : "Cámara lista"}
-          </span>
-        ) : null}
       </div>
 
       {cameraError ? (
         <p className="rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">{cameraError}</p>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          {batch
-            ? "Apuntá a cada código de barras, uno tras otro."
-            : "Apuntá al código de barras. La lectura se pausa al reconocerlo."}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            {batch
+              ? "Apuntá a cada código de barras, uno tras otro."
+              : "Apuntá al código de barras. La lectura se pausa al reconocerlo."}
+          </p>
+          {running && (
+            <span className="rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
+              {capturePaused ? "Lectura en pausa" : "Cámara lista"}
+            </span>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-between gap-3 rounded-lg bg-card px-3 py-2 shadow-[var(--shadow-border)]">
