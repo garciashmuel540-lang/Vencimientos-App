@@ -8,7 +8,8 @@ import {
   readWorkspacePromotionsPage,
   requestWorkspaceTable,
 } from "../workspace-prices";
-import { workspacePriceSession } from "../workspace-session";
+import { workspaceNoticeAccount, workspacePriceSession } from "../workspace-session";
+import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
 
@@ -22,6 +23,7 @@ type WorkspaceTopic =
   | "inventario"
   | "semaforo"
   | "semaforo-negro"
+  | "hot-dog"
   | "food-service"
   | "quejas"
   | "comprobantes"
@@ -47,7 +49,8 @@ const topics: [WorkspaceTopic, RegExp][] = [
   ["precios", /\b(precios?|subidas?|rebajas?)\b/],
   ["semaforo", /\bsemaforos?\b/],
   ["semaforo-negro", blackChecklist],
-  ["food-service", /\b(food service|hot dog)\b/],
+  ["hot-dog", /\bhot[\s-]*dogs?\b/],
+  ["food-service", /\bfood[\s-]*service\b/],
   ["inventario", /\binventarios?\b(?!\s+(?:de|del)\s+food service\b)/],
   ["checklist", /\b(check[\s-]*list|tareas)\b/],
 ];
@@ -62,6 +65,7 @@ const titles: Record<WorkspaceTopic, string> = {
   inventario: "Inventario",
   semaforo: "Semáforo de agentes",
   "semaforo-negro": "Semáforo negro del Checklist",
+  "hot-dog": "Plan Hot Dog",
   "food-service": "Food Service",
   quejas: "Quejas",
   comprobantes: "Comprobantes",
@@ -88,12 +92,15 @@ export function workspaceChatScope(
     .trim();
   const asksBlackChecklist = blackChecklist.test(text);
   const otherTopics = text.replace(blackChecklist, (name) => " ".repeat(name.length));
+  const hotDog = /\bhot[\s-]*dogs?\b/.test(text);
+  const hotDogInventory = hotDog && /\binventario\b/.test(text) && !/\b(plan|meta|pronostico|ventas?)\b/.test(text);
   const asksGeneralChecklist =
     /\b(y|tambien|ademas|junto con)\s+(?:el\s+)?check[\s-]*list\b|\bcheck[\s-]*list\s+(general|de actividades)\b/.test(
       text,
     );
   const explicitlyWorkspace =
-    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra|asistencia|marcajes?)\b/.test(text);
+    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra|asistencia|marcajes?)\b/.test(text) ||
+    (hotDog && /\b(meta|plan|pronostico|ventas?|vendieron|esperan|grill)\b/.test(text));
   const mentioned = topics
     .flatMap(([topic, pattern]) => {
       if (topic === "checklist" && asksBlackChecklist && !asksGeneralChecklist) return [];
@@ -101,7 +108,10 @@ export function workspaceChatScope(
       return index < 0 ? [] : [{ topic, index }];
     })
     .sort((a, b) => a.index - b.index)
-    .map(({ topic }) => topic);
+    .map(({ topic }) => topic)
+    .filter((topic) => !hotDog || (topic !== "inventario" &&
+      (hotDogInventory ? topic !== "hot-dog" : topic !== "food-service")));
+  if (hotDogInventory && !mentioned.includes("food-service")) mentioned.push("food-service");
   if (previous && !explicitlyWorkspace) {
     const topicOnly = text.replace(/^(?:y |tambien |de(?:l)? |la |el |los |las )+/u, "");
     const shortTopic = topics.some(([, pattern]) => pattern.exec(topicOnly)?.[0] === topicOnly);
@@ -117,6 +127,8 @@ export function workspaceChatScope(
         /^(?:y )?(?:quienes|(?:quienes (?:estan|quedaron) )?(?:negros?|en cero|(?:en )?0\s*%))$/.test(
           text,
         )) ||
+      (last === "hot-dog" &&
+        /^(?:y )?(?:hoy|manana|ayer|anteayer|ahora|(?:esta|la otra|la proxima|la pasada) semana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)|(?:cuantos|cuanto) (?:se )?vendieron)(?: entonces)?$/.test(text)) ||
       (last === "asistencia" && /^(?:y )?(?:ayer|anteayer|\d{4}-\d{2}-\d{2})$/.test(text)) ||
       (last === "semaforo-negro" && blackFollowUp.test(text)) ||
       (last === "inventario" &&
@@ -374,6 +386,7 @@ export async function* streamWorkspaceChat(
   blackDay = workspaceBlackDay(question),
   signal?: AbortSignal,
   onNotices?: (items: WorkspaceNotice[], token: string) => void,
+  vigiaOwner?: string,
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -668,14 +681,68 @@ export async function* streamWorkspaceChat(
         }
         return sections.join("\n\n");
       }
-      case "food-service": {
-        const rows = await read<{ id: string }>("fs_registros", {
-          select: "id",
-          tienda_id: storeFilter,
-          semana: `eq.${week}`,
-          limit: "500",
+      case "hot-dog": {
+        const explicitStore = wording.match(/\btienda\s+(a[\s-]*\d{1,4})\b/i)?.[1]
+          ?? wording.match(/\b(?:(?:ampm|pm)[\s-]*|a)\d{1,4}\b/i)?.[0];
+        if (explicitStore && hotDogStoreCode(explicitStore) !== storeCode) {
+          return `Esta conexión de Sôm consulta **${storeCode}**. No te voy a dar datos de otra tienda.`;
+        }
+        const account = vigiaOwner ? workspaceNoticeAccount(vigiaOwner) : null;
+        if (!account?.workspaceRole || account.token !== token) {
+          return "Para consultar el Plan Hot Dog, volvé a conectar tu cuenta en **Workspace → Cambios de precio**. No pude verificar qué tienda tiene autorizada esta sesión.";
+        }
+        const storeRole = ["gerente_tienda", "turno_pm"].includes(account.workspaceRole);
+        const zoneRole = ["gerente_zona", "gerente_distrito"].includes(account.workspaceRole);
+        const allowed = storeRole ? hotDogStoreCode(account.username) === storeCode
+          : zoneRole ? Boolean(account.zoneId && account.zoneId === String(store.zona_id))
+          : account.workspaceRole === "admin";
+        if (!allowed) return `La cuenta conectada no tiene un permiso de tienda verificable para el Plan Hot Dog de **${storeCode}**.`;
+        const target = workspaceHotDogDay(wording, today);
+        if (!target) return "No pude reconocer la fecha. Escribila en formato AAAA-MM-DD.";
+        if (signal?.aborted) return "";
+        const snapshot = await read<{ data: unknown }>("paginas_datos", {
+          select: "data", pagina: "eq.hotdog", limit: "2",
         });
-        return `**${rows.length}** registros de inventario visibles esta semana.`;
+        if (signal?.aborted) return "";
+        const hour = Number(new Intl.DateTimeFormat("en-GB", {
+          timeZone: "America/Managua", hour: "2-digit", hourCycle: "h23",
+        }).format(new Date()));
+        const result = snapshot.length === 1
+          ? workspaceHotDogReading(snapshot[0].data, storeCode, target, hour) : null;
+        return result
+          ? answerWorkspaceHotDog(result, wording, storeCode, hour, today)
+          : `No encontré un plan de Hot Dog verificable para **${storeCode}** en el corte de Workspace. No lo voy a sustituir por el conteo de inventario.`;
+      }
+      case "food-service": {
+        if (!overview && !/\binventario\b/.test(wording) && /\b(meta|cuota|ventas?|pronostico)\b/.test(wording)) {
+          return "Food Service muestra conteos de inventario, no metas de venta. ¿Querés el pronóstico de **Plan Hot Dog** o una meta de otro producto?";
+        }
+        const scoped = { tienda_id: storeFilter, semana: `eq.${week}`, limit: "500" };
+        if (overview || countOnly || /\bregistros?\b/.test(wording)) {
+          const rows = await read<{ id: string }>("fs_registros", { select: "id", ...scoped });
+          return `**${rows.length}${rows.length === 500 ? " o más" : ""}** registros de inventario visibles esta semana.`;
+        }
+        const [rows, products] = await Promise.all([
+          read<{ producto_id: string; inventario: number | null; guardado_en: string | null }>("fs_registros", {
+            select: "producto_id,inventario,guardado_en", ...scoped, order: "guardado_en.desc",
+          }),
+          read<{ id: string; descripcion: string; categoria?: string }>("fs_productos", {
+            select: "id,descripcion,categoria", activo: "eq.true", order: "orden.asc",
+          }),
+        ]);
+        const names = new Map(products.map(p => [String(p.id), p]));
+        const visible = rows.flatMap(row => {
+          const product = names.get(String(row.producto_id));
+          const description = excerpt(product?.descripcion);
+          if (!description || !Number.isFinite(row.inventario)) return [];
+          if (/\bhot[\s-]*dogs?\b/.test(wording) && !/\bhot[\s-]*dogs?\b/.test(normalize(description + " " + (product?.categoria ?? "")))) return [];
+          return [{ description, value: row.inventario }];
+        });
+        if (!visible.length) return "No encontré cantidades registradas para ese inventario de Food Service esta semana.";
+        return [`Inventario registrado · **${week}**`, ...visible.slice(0, 24).map(row =>
+          `- **${literal(row.description)}:** ${row.value}`),
+          ...(visible.length > 24 ? [`Mostré 24 de ${visible.length} registros visibles.`] : []),
+        ].join("\n");
       }
       case "quejas": {
         const counts = await readWorkspaceComplaintCounts(token, storeCode);
@@ -844,7 +911,9 @@ export async function* streamWorkspaceChat(
   const sections = overview ? overviewTopics : scope;
   // Las lecturas pueden terminar en cualquier orden. La respuesta sigue el de la pregunta.
   const results = sections.map((section) =>
-    show(section).catch(() => "Workspace no devolvió los datos de esta consulta."),
+    show(section).catch(() => section === "hot-dog"
+      ? "No pude leer el Plan Hot Dog en Workspace. Revisá la conexión de la cuenta y volvé a preguntar; no confirmé ninguna cifra."
+      : "Workspace no devolvió los datos de esta consulta."),
   );
   if (overview) yield "### Resumen de Workspace\n\n";
   for (const [index, result] of results.entries()) {

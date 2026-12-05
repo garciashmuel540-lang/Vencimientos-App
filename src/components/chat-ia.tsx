@@ -859,7 +859,7 @@ export function ChatIA() {
             if (!controller.signal.aborted && user && placeholder.workspaceTurn) {
               lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner: user.id, token, items };
             }
-          })) {
+          }, user?.id)) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);
