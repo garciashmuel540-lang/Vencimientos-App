@@ -387,3 +387,41 @@ test("las paráfrasis conservan el ámbito de Workspace, sin capturar horarios d
   assert.equal(workspaceChatScope("¿Y mi turno de mañana?", ["pizarra"]), null);
   assert.deepEqual(workspaceChatScope("¿Qué dice la pizarra de Workspace?"), ["pizarra"]);
 });
+
+test("la promoción singular de A74 devuelve una ficha con los mismos datos de la lectura", async (t) => {
+  const calls = mockWorkspace(t, { pagina_datos_ver: { ofertas: [
+    { cod: "12345", desc: "Combo propio de prueba", desde: "2026-12-04T08:00", hasta: "2026-12-04T12:00", lleva: 2 },
+    { cod: "99999", desc: "Oferta vencida de prueba", desde: "2026-12-03T08:00", hasta: "2026-12-03T12:00" },
+  ], qd: [] } });
+  const q = "¿Cuál es la promoción para la tienda A74?";
+  const scope = workspaceChatScope(q);
+  assert.deepEqual(scope, ["promos"]);
+  const proofs = [];
+  const text = (await Array.fromAsync(streamWorkspaceChat(
+    scope, q, undefined, undefined, undefined, undefined, undefined, (item) => proofs.push(item),
+  ))).join("");
+  assert.match(text, /Combo propio de prueba/);
+  assert.doesNotMatch(text, /Oferta vencida/);
+  assert.deepEqual(calls.tables, ["tiendas", "pagina_datos_ver"]);
+  assert.equal(proofs.length, 1);
+  assert.equal(proofs[0].section, "promos");
+  assert.equal(proofs[0].path, "/promos-tienda");
+  assert.equal(proofs[0].store, "AMPM74");
+  assert.equal(proofs[0].readAt, "2026-12-04 09:00");
+  assert.match(proofs[0].text, /Combo propio de prueba · código 12345 · al llevar 2.*hasta 2026-12-04T12:00/);
+  assert.doesNotMatch(JSON.stringify(proofs), /Oferta vencida|session-test|\*\*/);
+});
+
+test("no genera una ficha de promociones para otra tienda ni ante datos incompletos", async (t) => {
+  const calls = mockWorkspace(t, { pagina_datos_ver: {} });
+  const proofs = [];
+  async function consult(q) {
+    return (await Array.fromAsync(streamWorkspaceChat(
+      workspaceChatScope(q), q, undefined, undefined, undefined, undefined, undefined, (item) => proofs.push(item),
+    ))).join("");
+  }
+  assert.match(await consult("¿Cuál es la promoción para la tienda A99?"), /No confirmé promociones de otra tienda/);
+  assert.deepEqual(calls.tables, ["tiendas"]);
+  assert.match(await consult("¿Cuál es la promoción para la tienda A74?"), /no devolvió los datos/);
+  assert.deepEqual(proofs, []);
+});
