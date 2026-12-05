@@ -1,4 +1,5 @@
 import { firstModelResult } from "./fallback";
+import { requestCedarPcm } from "./cedar-voice";
 
 const somVoice = "Puck";
 const style =
@@ -68,10 +69,27 @@ async function generateLegacyVoice(key: string, model: string, text: string) {
   return audio?.data ? wavFromAudio(audio.data, audio.mimeType) : null;
 }
 
-export async function synthesizeSomVoice(text: string): Promise<string | null> {
+export async function synthesizeSomVoice(
+  text: string,
+  scope: "general" | "private" = "private",
+  cedar = requestCedarPcm,
+): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY;
-  if (!key) return null;
+  const cedarKey = scope === "general" ? process.env.VIGIA_CEDAR_OPENAI_API_KEY?.trim() : undefined;
   return firstModelResult([
+    ...(cedarKey ? [{
+      name: "OpenAI Cedar",
+      run: async () => {
+        const pcm = await cedar(cedarKey, text);
+        return pcm ? wavFromAudio(pcm.toString("base64"), "audio/pcm;rate=24000") : null;
+      },
+    }] : []),
+    ...(key ? geminiVoiceModels(key, text) : []),
+  ]);
+}
+
+function geminiVoiceModels(key: string, text: string) {
+  return [
     {
       name: "Gemini Flash-Lite TTS",
       run: async () => {
@@ -105,5 +123,5 @@ export async function synthesizeSomVoice(text: string): Promise<string | null> {
       name: "Gemini 2.5 Flash TTS",
       run: () => generateLegacyVoice(key, "gemini-2.5-flash-preview-tts", text),
     },
-  ]);
+  ];
 }

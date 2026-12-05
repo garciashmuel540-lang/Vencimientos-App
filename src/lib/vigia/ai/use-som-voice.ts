@@ -70,7 +70,7 @@ function playOnDevice(
   text: string,
   signal: AbortSignal,
   update: (status: VoiceStatus) => void,
-  localOnly = false,
+  maleOnly = false,
 ) {
   return new Promise<boolean>((resolve) => {
     if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
@@ -82,11 +82,10 @@ function playOnDevice(
       resolve(false);
       return;
     }
-    const voices = engine.getVoices();
-    const available = localOnly ? voices.filter((option) => option.localService) : voices;
+    const available = engine.getVoices().filter((option) => option.localService);
     const voice = selectSpanishMaleVoice(available) ??
-      (localOnly ? available.find((option) => /^es(?:[-_]|$)/i.test(option.lang)) : undefined);
-    if (localOnly && !voice) {
+      (maleOnly ? undefined : available.find((option) => /^es(?:[-_]|$)/i.test(option.lang)));
+    if (!voice) {
       resolve(false);
       return;
     }
@@ -160,7 +159,7 @@ export function useSomVoice(open: boolean, owner?: string) {
   };
 
   const play = useCallback(
-    async (target: VoiceTarget, element: HTMLElement, options?: { localOnly?: boolean }) => {
+    async (target: VoiceTarget, element: HTMLElement, options?: { localOnly?: boolean; privateText?: boolean }) => {
       if (playback.current?.target === target && playback.current.resume) {
         playback.current.resume();
         return;
@@ -179,8 +178,11 @@ export function useSomVoice(open: boolean, owner?: string) {
       };
       update("preparing");
       try {
-        // The phone's voice is only used when explicitly selected or required for local privacy.
+        // Ordinary chat can fall back to a known local Spanish male voice.
+        // Private Workspace/RITMO keeps the person's explicit voice choice.
         const localOnly = options?.localOnly === true;
+        const scope = options?.privateText === false ? "general" : "private";
+        let announcedBackup = false;
         const prepareCloud = localOnly ? null : Promise.all([
           supabase?.auth.getSession().catch(() => null),
           import("./voice-api").catch(() => null),
@@ -188,20 +190,21 @@ export function useSomVoice(open: boolean, owner?: string) {
         const generate = async (text: string) => {
           if (!prepareCloud) return null;
           const cache = audioCache.current;
-          const cached = cache.get(text);
+          const cacheKey = `${scope}:${text}`;
+          const cached = cache.get(cacheKey);
           if (cached) {
-            cache.delete(text);
-            cache.set(text, cached);
+            cache.delete(cacheKey);
+            cache.set(cacheKey, cached);
             return cached;
           }
           const [session, api] = await prepareCloud;
           const token = session?.data.session?.access_token;
           if (signal.aborted || !token || !api) return null;
           const wav = await api
-            .somVoiceFn({ data: { accessToken: token, text }, signal })
+            .somVoiceFn({ data: { accessToken: token, text, scope }, signal })
             .catch(() => null);
           if (!wav || signal.aborted) return null;
-          cache.set(text, wav);
+          cache.set(cacheKey, wav);
           if (cache.size > 4) {
             const oldest = cache.keys().next().value;
             if (oldest) cache.delete(oldest);
@@ -215,15 +218,21 @@ export function useSomVoice(open: boolean, owner?: string) {
             generate,
             prepare: () => update("preparing"),
             playAudio: (wav) => playWav(wav, signal, update, current),
-            playOnDevice: localOnly
-              ? (text) => playOnDevice(text, signal, update, true)
+            playOnDevice: localOnly || scope === "general"
+              ? (text) => playOnDevice(text, signal, (status) => {
+                  if (!localOnly && !announcedBackup && status === "playing") {
+                    announcedBackup = true;
+                    toast.info("Sôm está usando una voz local de respaldo.");
+                  }
+                  update(status);
+                }, !localOnly)
               : undefined,
           },
           offset,
         );
         if (unread < segments.length && !signal.aborted) {
           interrupted.current = { target, text, offset: unread };
-          audioCache.current.delete(segments[unread]);
+          audioCache.current.delete(`${scope}:${segments[unread]}`);
           toast.info(
             unread > 0
               ? "Se pausó la voz. Tocá «Escuchar» para continuar."

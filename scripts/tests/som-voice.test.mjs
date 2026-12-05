@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { playVoiceQueue } from "../../src/lib/vigia/ai/voice-queue.ts";
@@ -11,10 +12,13 @@ const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "./fallback" && context.parentURL?.endsWith("/voice-provider.ts"))
       return next("./fallback.ts", context);
+    if (specifier === "./cedar-voice" && context.parentURL?.endsWith("/voice-provider.ts"))
+      return next("./cedar-voice.ts", context);
     return next(specifier, context);
   },
 });
 const { synthesizeSomVoice, wavFromAudio } = await import("../../src/lib/vigia/ai/voice-provider.ts");
+const { requestCedarPcm } = await import("../../src/lib/vigia/ai/cedar-voice.ts");
 hooks.deregister();
 
 test("Sôm keeps Puck when both preferred voice endpoints fail", async (t) => {
@@ -269,4 +273,91 @@ test("both speech providers receive the original warm Puck voice, never a defaul
   const wav = await synthesizeSomVoice("Hola, soy Sôm.");
   assert.equal(requests.mock.callCount(), 2);
   assert.equal(Buffer.from(wav, "base64").toString("ascii", 0, 4), "RIFF");
+});
+
+test("Cedar is opt-in, first for ordinary text only, with Puck on a failed request", async (t) => {
+  for (const key of ["VIGIA_CEDAR_OPENAI_API_KEY", "GEMINI_API_KEY"]) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+    delete process.env[key];
+  }
+  process.env.GEMINI_API_KEY = "gemini-test";
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    calls.push(request.generation_config.speech_config[0].voice);
+    return Response.json({
+      steps: [{ type: "model_output", content: [{ type: "audio", data: "AAABAA==", mime_type: "audio/L16" }] }],
+    });
+  });
+  const cedar = async (key, text) => {
+    assert.equal(key, "cedar-test");
+    calls.push(text);
+    return text === "Agotado" ? null : Buffer.from([0, 0, 1, 0]);
+  };
+  assert.ok(await synthesizeSomVoice("Sin clave", "general", cedar));
+  process.env.VIGIA_CEDAR_OPENAI_API_KEY = "cedar-test";
+  assert.ok(await synthesizeSomVoice("General", "general", cedar));
+  assert.ok(await synthesizeSomVoice("Privado", "private", cedar));
+  assert.ok(await synthesizeSomVoice("Cliente anterior", undefined, cedar));
+  assert.ok(await synthesizeSomVoice("Agotado", "general", cedar));
+  assert.deepEqual(calls, ["Puck", "General", "Puck", "Puck", "Agotado", "Puck"]);
+});
+
+function mockRealtime() {
+  const ws = new EventEmitter();
+  ws.readyState = 1;
+  ws.send = (data) => { ws.payload = JSON.parse(data); };
+  ws.close = () => { ws.closed = true; };
+  const event = (data) => ws.emit("message", Buffer.from(JSON.stringify(data)));
+  return { ws, event };
+}
+
+test("Cedar uses a one-turn read-only Realtime request and returns only completed audio", async () => {
+  const { ws, event } = mockRealtime();
+  const pending = requestCedarPcm("fake", "Revisá el inventario.", (url, options) => {
+    assert.match(url, /gpt-realtime-2\.1-mini$/);
+    assert.equal(options.headers.Authorization, "Bearer fake");
+    return ws;
+  });
+  event({ type: "session.created" });
+  assert.equal(ws.payload.response.conversation, "none");
+  assert.deepEqual(ws.payload.response.tools, []);
+  assert.equal(ws.payload.response.input[0].content[0].text, "Revisá el inventario.");
+  assert.equal(ws.payload.response.audio.output.voice, "cedar");
+  event({ type: "response.created", response: { id: "voice" } });
+  event({ type: "response.output_audio.delta", response_id: "other", delta: "AQI=" });
+  event({ type: "response.output_audio.delta", response_id: "voice", delta: "AAABAA==" });
+  event({ type: "response.output_audio_transcript.done", response_id: "voice", transcript: "Revisá el inventario" });
+  event({ type: "response.done", response: { id: "voice", status: "completed" } });
+  assert.deepEqual(await pending, Buffer.from([0, 0, 1, 0]));
+  assert.equal(ws.closed, true);
+});
+
+test("Cedar discards incomplete audio and exposes rate limits for fallback", async () => {
+  const { ws, event } = mockRealtime();
+  const pending = requestCedarPcm("fake", "Hola", () => ws);
+  event({ type: "session.created" });
+  event({ type: "response.created", response: { id: "voice" } });
+  event({ type: "response.output_audio.delta", response_id: "voice", delta: "AAABAA==" });
+  event({ type: "response.done", response: { id: "voice", status: "failed", status_details: { error: { code: "rate_limit_exceeded" } } } });
+  await assert.rejects(pending, { status: 429 });
+  assert.equal(ws.closed, true);
+});
+
+test("Cedar stops waiting on an unresponsive provider", async () => {
+  const { ws } = mockRealtime();
+  assert.equal(await requestCedarPcm("fake", "Hola", () => ws, 15), null);
+  assert.equal(ws.closed, true);
+});
+
+test("Cedar never substitutes a rewritten sentence", async () => {
+  const { ws, event } = mockRealtime();
+  const pending = requestCedarPcm("fake", "Quedan tres unidades", () => ws);
+  event({ type: "session.created" });
+  event({ type: "response.created", response: { id: "voice" } });
+  event({ type: "response.output_audio.delta", response_id: "voice", delta: "AAABAA==" });
+  event({ type: "response.output_audio_transcript.done", response_id: "voice", transcript: "Quedan cuatro unidades" });
+  event({ type: "response.done", response: { id: "voice", status: "completed" } });
+  assert.equal(await pending, null);
 });

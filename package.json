@@ -89,6 +89,7 @@
     "tesseract.js": "^6.0.1",
     "tw-animate-css": "^1.3.4",
     "vaul": "^1.1.2",
+    "ws": "^8.23.1",
     "xlsx": "^0.18.5",
     "zod": "^4.4.0",
     "zustand": "^5.0.0"
@@ -99,6 +100,7 @@
     "@types/pg": "^8.11.10",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^5.2.0",
     "eslint": "^9.20.0",
     "eslint-config-prettier": "^10.1.1",
