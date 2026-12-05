@@ -244,3 +244,29 @@ test("Sôm-only Workspace audio stops if a segment cannot use the configured voi
   assert.equal(unread, 1);
   assert.deepEqual(spoken, [parts[0]]);
 });
+
+test("both speech providers receive the original warm Puck voice, never a default speaker", async (t) => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test-only";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  });
+  const requests = t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/interactions")) {
+      assert.deepEqual(body.generation_config.speech_config, [{ voice: "Puck" }]);
+      assert.equal(body.store, false);
+      assert.match(body.input[0].content[0].annotations[0].style, /alegría suave y un ritmo conversado/);
+      return new Response("{}", { status: 200 }); // Simulate no audio from the first provider.
+    }
+    assert.equal(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
+    assert.match(body.contents[0].parts[0].text, /alegría suave y un ritmo conversado/);
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: {
+      mimeType: "audio/L16;rate=24000", data: Buffer.from([0, 0]).toString("base64"),
+    } }] } }] });
+  });
+  const wav = await synthesizeSomVoice("Hola, soy Sôm.");
+  assert.equal(requests.mock.callCount(), 2);
+  assert.equal(Buffer.from(wav, "base64").toString("ascii", 0, 4), "RIFF");
+});

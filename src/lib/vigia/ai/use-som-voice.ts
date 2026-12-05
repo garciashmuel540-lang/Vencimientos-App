@@ -179,7 +179,9 @@ export function useSomVoice(open: boolean, owner?: string) {
       };
       update("preparing");
       try {
-        const prepareCloud = options?.localOnly ? null : Promise.all([
+        // The phone's voice is only used when explicitly selected or required for local privacy.
+        const localOnly = options?.localOnly === true;
+        const prepareCloud = localOnly ? null : Promise.all([
           supabase?.auth.getSession().catch(() => null),
           import("./voice-api").catch(() => null),
         ]);
@@ -213,7 +215,9 @@ export function useSomVoice(open: boolean, owner?: string) {
             generate,
             prepare: () => update("preparing"),
             playAudio: (wav) => playWav(wav, signal, update, current),
-            playOnDevice: options?.localOnly ? (text) => playOnDevice(text, signal, update, true) : undefined,
+            playOnDevice: localOnly
+              ? (text) => playOnDevice(text, signal, update, true)
+              : undefined,
           },
           offset,
         );
@@ -223,9 +227,9 @@ export function useSomVoice(open: boolean, owner?: string) {
           toast.info(
             unread > 0
               ? "Se pausó la voz. Tocá «Escuchar» para continuar."
-              : options?.localOnly
-                ? "La respuesta privada está en el chat. No hay una voz en español instalada en este dispositivo."
-                : "La voz de Sôm no está disponible en este momento. Podés leer la respuesta o volver a tocar «Escuchar».",
+              : localOnly
+                ? "No se pudo usar la voz local en español. Podés leer la respuesta en el chat."
+                : "La voz de Sôm no está disponible en este momento. Tocá «Escuchar» para volver a intentar.",
           );
         }
       } catch {

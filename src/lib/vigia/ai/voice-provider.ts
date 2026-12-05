@@ -2,7 +2,7 @@ import { firstModelResult } from "./fallback";
 
 const somVoice = "Puck";
 const style =
-  "Decí el texto en español latinoamericano con voz masculina de adulto joven, ligera, tierna y natural. Hablá con calidez y ritmo de conversación. Usá la puntuación para hacer pausas, sin nombrar signos. Pronunciá los números con claridad. Sôm se pronuncia som.";
+  "Leé únicamente el texto en español latinoamericano con voz masculina de adulto joven, ligera, tierna y natural. Soná como si sonrieras un poquito, con calidez, alegría suave y un ritmo conversado. Pronunciá los números con claridad. Sôm se pronuncia som.";
 
 type AudioPart = { type?: string; data?: string; mime_type?: string };
 
