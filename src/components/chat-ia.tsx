@@ -4,7 +4,7 @@ import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Send, X, Volume2, VolumeX, Square, Play } from "lucide-react";
+import { Send, X, Volume2, VolumeX, Square, Play, Mic } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import { runSomQuery } from "@/lib/vigia/ai/client-queries";
 import { chooseChatSources } from "@/lib/vigia/ai/chat-sources";
 import { markdownTable } from "@/lib/vigia/ai/markdown-table";
 import { useSomVoice } from "@/lib/vigia/ai/use-som-voice";
+import { useSomLive } from "@/lib/vigia/ai/use-som-live";
 import { ranked, relevance } from "@/lib/vigia/ai/context";
 import { productStatus, statusOf } from "@/lib/vigia/dates";
 import { askVigiaFn, type ChatProduct } from "@/lib/vigia/ai-chat";
@@ -53,6 +54,7 @@ import { applyInventoryBatch } from "@/lib/vigia/inventory-batch";
 
 interface Message {
   listedLots?: BatchLot[];
+  voiceTurn?: boolean;
   listOwner?: string;
   role: "user" | "model";
   text: string;
@@ -62,6 +64,13 @@ interface Message {
   workspaceTurn?: string;
   privateOwner?: string;
 }
+
+const liveReadTools = new Set([
+  "buscarCatalogo", "consultarFS", "listarFS", "listarProductos", "contarProductos",
+  "estadisticas", "buscarProducto", "verPromociones", "consultarRecuentos",
+  "verAjustes", "listarUsuarios", "verHistorial", "calcularFaltantes", "compararFS",
+]);
+const liveReadOnly = "Podés hacer consultas por voz. Para cambiar datos, terminá la conversación en vivo y escribí la solicitud.";
 
 const isPrivate = (message?: Message) => Boolean(message?.localSchedule || message?.workspaceScope);
 
@@ -140,7 +149,9 @@ export function ChatIA() {
   const [streaming, setStreaming] = useState(false);
   const [completedTurn, setCompletedTurn] = useState(0);
   const observedTurn = useRef(0);
+  const sending = useRef(false);
   const { auto, active: activeVoice, play: playVoice, stop: stopVoice, toggleAuto } = useSomVoice(open);
+  const live = useSomLive(open, user?.id, (text) => void send(text, true), stopVoice);
   const [pendingAction, setPendingAction] = useState<{
     name: string;
     args: Record<string, unknown>;
@@ -183,12 +194,18 @@ export function ChatIA() {
   useEffect(() => {
     if (observedTurn.current === completedTurn) return;
     observedTurn.current = completedTurn;
-    if (!auto || !open || pendingAction || messages.at(-1)?.role !== "model") return;
-    if (isPrivate(messages.at(-1))) return;
+    const message = messages.at(-1);
+    if (!open || pendingAction || message?.role !== "model") return;
     const index = messages.length - 1;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-answer="${index}"]`);
-    if (answer) void playVoice(index, answer);
-  }, [auto, completedTurn, messages, open, pendingAction, playVoice]);
+    if (message.voiceTurn) {
+      void live.reply(answer && message.text
+        ? () => playVoice(index, answer, { live: true, localOnly: isPrivate(message) })
+        : undefined);
+      return;
+    }
+    if (auto && !isPrivate(message) && answer) void playVoice(index, answer);
+  }, [auto, completedTurn, live, messages, open, pendingAction, playVoice]);
 
   useEffect(() => {
     workspaceRead.current?.abort();
@@ -665,9 +682,10 @@ export function ChatIA() {
     return `⚠️ Acción desconocida: ${name}`;
   }
 
-  async function send(question: string) {
+  async function send(question: string, voiceTurn = false) {
     const q = question.trim();
-    if (!q || loading) return;
+    if (!q || sending.current || loading || pendingAction || (!voiceTurn && live.phase)) return;
+    sending.current = true;
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
     const replyName = pending ? ritmoNameAnswer(q) : null;
@@ -692,7 +710,7 @@ export function ChatIA() {
     setInput("");
     setLoading(true);
     const placeholder: Message = {
-      role: "model", text: "", ...privateContext,
+      role: "model", text: "", voiceTurn, ...privateContext,
       ...(workspaceScope && { workspaceTurn: crypto.randomUUID() }),
     };
     setMessages([...nextMessages, placeholder]);
@@ -705,6 +723,10 @@ export function ChatIA() {
       const retireExpired = /^(?:borr[aá]|elimin[aá]|retir[aá]|quit[aá]) todos los (?:productos |lotes )?vencidos[.!]?$/i.test(q);
       const batch = retireExpired ? "remove" : inventoryBatchIntent(q);
       if (batch) {
+        if (voiceTurn) {
+          appendToLastModel(liveReadOnly);
+          return;
+        }
         await useVigiaStore.getState().inventorySync;
         const lots = retireExpired
           ? useVigiaStore.getState().products.filter(p => p.quantity > 0 && (!p.userId || p.userId === user?.id) && productStatus(p, soonWithin) === "expired").map(snapshotLot)
@@ -763,7 +785,9 @@ export function ChatIA() {
         return;
       }
       if (direct?.action) {
-        appendToLastModel(await runAction(direct.action, direct.args));
+        const text = await runAction(direct.action, direct.args);
+        const date = new Intl.DateTimeFormat("es-NI", { timeZone: "America/Managua", dateStyle: "long" }).format(new Date());
+        appendToLastModel(voiceTurn ? `${text}\n\n_Vigía · consulta del ${date}_` : text);
         return;
       }
       const session = (await supabase?.auth.getSession())?.data.session;
@@ -935,7 +959,9 @@ export function ChatIA() {
           } else if (chunk.type === "error") {
             appendToLastModel(`⚠️ ${chunk.content}`);
           } else if (chunk.type === "action") {
-            if (chunk.requiresConfirmation) {
+            if (voiceTurn && !liveReadTools.has(chunk.name)) {
+              appendToLastModel(`\n\n${liveReadOnly}`);
+            } else if (chunk.requiresConfirmation && !voiceTurn) {
               setPendingAction({
                 name: chunk.name,
                 args: chunk.args,
@@ -952,6 +978,7 @@ export function ChatIA() {
       const msg = e instanceof Error ? e.message : "Error desconocido";
       appendToLastModel(`⚠️ ${msg}`, workspaceScope ? placeholder : undefined);
     } finally {
+      sending.current = false;
       setStreaming(false);
       setLoading(false);
       setCompletedTurn((turn) => turn + 1);
@@ -960,7 +987,13 @@ export function ChatIA() {
 
   return (
     <>
-      <Dialog.Root open={open} onOpenChange={(next) => next ? openChat() : clearFocus()}>
+      <Dialog.Root open={open} onOpenChange={(next) => {
+        if (next) openChat();
+        else {
+          live.stop();
+          clearFocus();
+        }
+      }}>
         <Dialog.Portal>
           <Dialog.Overlay className="no-print fixed inset-0 z-50 bg-black/20" />
           <Dialog.Content aria-describedby={undefined}
@@ -988,6 +1021,27 @@ export function ChatIA() {
             </Button>
             <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Cerrar conversación"><X className="size-5"/></Button></Dialog.Close>
           </header>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+            <Button type="button" size="sm" variant={live.phase ? "outline" : "secondary"}
+              disabled={!live.phase && (loading || Boolean(pendingAction))}
+              onClick={() => {
+                if (live.phase) live.stop();
+                else {
+                  stopVoice();
+                  live.start();
+                }
+              }}>
+              {live.phase ? <Square className="size-4" /> : <Mic className="size-4" />}
+              {live.phase ? "Terminar conversación" : "Conversar en vivo"}
+            </Button>
+            {live.phase === "speaking" && (
+              <Button type="button" size="sm" variant="ghost" onClick={stopVoice}>Interrumpir</Button>
+            )}
+            <p role="status" className="min-w-0 text-xs text-muted-foreground">
+              {live.phase === "listening" ? "Escuchando…" : live.phase === "thinking" ? "Sôm está consultando…" :
+                live.phase === "speaking" ? "Sôm está respondiendo…" : live.notice}
+            </p>
+          </div>
           <div
             ref={scrollRef}
             className="flex-1 space-y-3 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
@@ -1004,6 +1058,7 @@ export function ChatIA() {
                       key={s}
                       type="button"
                       onClick={() => send(s)}
+                      disabled={Boolean(live.phase)}
                       className="rounded-full border border-border bg-background px-3 py-1.5 text-xs hover:bg-accent"
                     >
                       {s}
@@ -1052,7 +1107,7 @@ export function ChatIA() {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
-                      {!isPrivate(m) && (!loading || !isLast) && m.text && (
+                      {!live.phase && !isPrivate(m) && (!loading || !isLast) && m.text && (
                         <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
                           onClick={(event) => {
                             if (voice === "playing" || voice === "preparing") { stopVoice(); return; }
@@ -1094,13 +1149,13 @@ export function ChatIA() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Escribe tu pregunta o pídele algo…"
-              disabled={loading}
+              disabled={loading || Boolean(live.phase)}
               className="neu-well min-w-0 flex-1 rounded-full border border-input/60 bg-background px-4 py-2 text-sm outline-none focus:border-primary"
             />
             <Button
               type="submit"
               size="icon"
-              disabled={loading || !hasDraft}
+              disabled={loading || Boolean(live.phase) || !hasDraft}
               aria-label="Enviar"
             >
               <Send className="size-4" />
