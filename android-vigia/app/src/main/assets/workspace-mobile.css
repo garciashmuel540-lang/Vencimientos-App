@@ -123,3 +123,124 @@
     transform-origin: right bottom;
   }
 }
+
+/* Only Vigía's opt-in Workspace WebView sets this attribute. These tokens
+   mirror src/styles.css. Status badges keep Workspace's semantic colors. */
+html[data-vigia-palette] {
+  color-scheme: light;
+  --vg-page: #eae6df;
+  --vg-card: #ede9e3;
+  --vg-text: #302c28;
+  --vg-muted: #665e54;
+  --vg-well: #e1dcd4;
+  --vg-border: #d3cdc4;
+  --vg-primary: #a1461c;
+  --vg-brand: #a1461c;
+  --vg-on-brand: #fffaf5;
+  --vg-accent: #f2decb;
+}
+html[data-vigia-palette="dark"] {
+  color-scheme: dark;
+  --vg-page: #262824;
+  --vg-card: #292b27;
+  --vg-text: #f8f1e7;
+  --vg-muted: #c0b8aa;
+  --vg-well: #232520;
+  --vg-border: #3e3a33;
+  --vg-primary: #ffb477;
+  --vg-brand: #382b20;
+  --vg-on-brand: #ffddb9;
+  --vg-accent: #2b3029;
+}
+html[data-vigia-palette] body { background: var(--vg-page); color: var(--vg-text); }
+html[data-vigia-palette] :is(
+  .bg-gray-100,
+  .bg-slate-100,
+  [style*="background: rgb(240, 244, 248)"],
+  [style*="background: rgb(241, 245, 249)"],
+  [style*="background: rgb(238, 244, 250)"],
+  [style*="background: rgb(238, 242, 247)"],
+  [style*="background: rgb(238, 243, 248)"]
+) { background-color: var(--vg-page) !important; }
+html[data-vigia-palette] :is(
+  .bg-white,
+  .bg-gray-50,
+  .bg-slate-50,
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),
+  textarea,
+  select,
+  [style*="background: rgb(255, 255, 255)"],
+  [style*="background: rgb(247, 250, 252)"],
+  [style*="background: rgb(248, 250, 252)"],
+  [style*="background: rgb(250, 251, 252)"],
+  [style*="background: rgb(244, 247, 250)"],
+  [style*="background-color: rgb(255, 255, 255)"],
+  [style*="background-color: rgb(247, 250, 252)"]
+) { background-color: var(--vg-card) !important; }
+html[data-vigia-palette] :is(
+  [style*="background: rgb(226, 237, 245)"],
+  [style*="background: rgb(230, 238, 245)"],
+  [style*="background: rgb(235, 243, 250)"],
+  [style*="background: rgb(234, 241, 247)"],
+  [style*="background: rgb(239, 246, 255)"],
+  [style*="background: rgb(238, 244, 251)"]
+) { background-color: var(--vg-accent) !important; }
+html[data-vigia-palette] :is(
+  [style*="background: rgb(26, 58, 92)"],
+  [style*="background: rgb(20, 48, 77)"],
+  [style*="background: rgb(15, 36, 64)"],
+  [style*="background: rgb(46, 134, 193)"],
+  [style*="background: rgb(37, 99, 235)"]
+) { background-color: var(--vg-brand) !important; }
+html[data-vigia-palette] :is(
+  [style*="background: rgb(26, 58, 92)"],
+  [style*="background: rgb(20, 48, 77)"],
+  [style*="background: rgb(15, 36, 64)"],
+  [style*="background: rgb(46, 134, 193)"],
+  [style*="background: rgb(37, 99, 235)"]
+) { color: var(--vg-on-brand) !important; }
+html[data-vigia-palette] :is(
+  .text-slate-900,
+  .text-slate-800,
+  .text-gray-900,
+  .text-gray-800,
+  input,
+  textarea,
+  select,
+  [style*="color: rgb(26, 58, 92)"],
+  [style*="color: rgb(30, 41, 59)"],
+  [style*="color: rgb(15, 23, 42)"],
+  [style*="color: rgb(51, 65, 85)"],
+  [style*="color: rgb(20, 48, 77)"]
+) { color: var(--vg-text) !important; }
+html[data-vigia-palette] :is(
+  .text-gray-500,
+  .text-gray-600,
+  .text-slate-500,
+  [style*="color: rgb(100, 116, 139)"],
+  [style*="color: rgb(148, 163, 184)"],
+  [style*="color: rgb(127, 155, 173)"],
+  [style*="color: rgb(74, 98, 117)"],
+  [style*="color: rgb(71, 85, 105)"]
+) { color: var(--vg-muted) !important; }
+html[data-vigia-palette] :is(
+  [style*="color: rgb(37, 99, 235)"],
+  [style*="color: rgb(46, 134, 193)"]
+) { color: var(--vg-primary) !important; }
+html[data-vigia-palette] :is(
+  .border-gray-200,
+  .border-slate-200,
+  input,
+  select,
+  textarea,
+  [style*="border-color: rgb(197, 216, 232)"],
+  [style*="border-color: rgb(226, 237, 245)"],
+  [style*="border-color: rgb(226, 232, 240)"],
+  [style*="border-color: rgb(203, 213, 225)"],
+  [style*="solid rgb(197, 216, 232)"],
+  [style*="solid rgb(226, 237, 245)"],
+  [style*="solid rgb(226, 232, 240)"],
+  [style*="solid rgb(203, 213, 225)"]
+) { border-color: var(--vg-border) !important; }
+html[data-vigia-palette] [style*="linear-gradient"][style*="rgb(15, 36, 64)"] { background: var(--vg-page) !important; }
+html[data-vigia-palette] :is(aside, [style*="background: rgb(26, 58, 92)"]) :is(.text-white, [style*="color: rgba(255, 255, 255"], [style*="color: rgb(93, 173, 226)"]) { color: var(--vg-on-brand) !important; }

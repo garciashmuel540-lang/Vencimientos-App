@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
+import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.view.View;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowInsets;
@@ -31,7 +35,7 @@ public final class WorkspaceActivity extends Activity {
     private static final List<String> ENTRY_PATHS = Arrays.asList(
             "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
             "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
-            "/report", "/semaforo-agentes", "/comprobantes");
+            "/report", "/semaforo-agentes", "/comprobantes", "/localizacion");
 
     private WebView workspace;
     private ValueCallback<Uri[]> fileCallback;
@@ -50,7 +54,20 @@ public final class WorkspaceActivity extends Activity {
         Uri destination = new Uri.Builder().scheme("https").authority(HOST)
                 .path(entry.getPath()).build();
 
+        String preference = getIntent().getStringExtra("vigia_palette");
+        boolean dark = "dark".equals(preference) || (!"light".equals(preference)
+                && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES);
+        int surface = Color.parseColor(dark ? "#262824" : "#EAE6DF");
+        int card = Color.parseColor(dark ? "#292B27" : "#EDE9E3");
+        int accent = Color.parseColor(dark ? "#FFB477" : "#A1461C");
+        getWindow().setStatusBarColor(surface);
+        getWindow().setNavigationBarColor(surface);
+        int bars = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (!dark && Build.VERSION.SDK_INT >= 26) bars |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(bars);
         LinearLayout screen = new LinearLayout(this);
+        screen.setBackgroundColor(surface);
         screen.setOrientation(LinearLayout.VERTICAL);
         screen.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -75,10 +92,15 @@ public final class WorkspaceActivity extends Activity {
             openBrowser(isWorkspace(current) ? current : destination);
         });
         controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
+        for (Button button : new Button[]{close, browser}) {
+            button.setBackgroundTintList(ColorStateList.valueOf(card));
+            button.setTextColor(accent);
+        }
         screen.addView(controls);
 
         final String mobileStyles = readMobileStyles();
         workspace = new WebView(this);
+        workspace.setBackgroundColor(surface);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -89,12 +111,12 @@ public final class WorkspaceActivity extends Activity {
         workspace.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                applyMobileStyles(view, url, mobileStyles);
+                applyMobileStyles(view, url, mobileStyles, dark);
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                applyMobileStyles(view, url, mobileStyles);
+                applyMobileStyles(view, url, mobileStyles, dark);
             }
 
             @Override
@@ -141,11 +163,12 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    private static void applyMobileStyles(WebView view, String url, String css) {
+    private static void applyMobileStyles(WebView view, String url, String css, boolean dark) {
         if (url == null || css.isEmpty() || !isWorkspace(Uri.parse(url))) return;
         view.evaluateJavascript("(function(){"
                 + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
                 + "document.documentElement.setAttribute('data-vigia-workspace-route',location.pathname);"
+                + "document.documentElement.setAttribute('data-vigia-palette','" + (dark ? "dark" : "light") + "');"
                 + "if(document.getElementById('vigia-mobile-css'))return;"
                 + "var style=document.createElement('style');style.id='vigia-mobile-css';"
                 + "style.textContent=" + JSONObject.quote(css) + ";"

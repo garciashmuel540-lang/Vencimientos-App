@@ -19,3 +19,9 @@ await copyFile(
   join(target, "spa.traineddata.gz"),
 );
 console.log("OCR assets ready");
+
+// Serve the browser inference runtime from Vigía along with its matching WASM.
+const runtime = dirname(require.resolve("onnxruntime-web/ort-wasm-simd-threaded.wasm"));
+for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"])
+  await copyFile(join(runtime, name), join(target, name));
+await copyFile(join(dirname(require.resolve("paddleocr")), "index.mjs"), join(target, "paddleocr.mjs"));

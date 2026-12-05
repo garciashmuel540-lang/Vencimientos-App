@@ -1,0 +1,8 @@
+PaddleOCR PP-OCRv5 mobile text detector and Latin-script text recognizer
+Copyright PaddlePaddle Authors. Apache License 2.0 (LICENSE.txt).
+From https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/
+PP-OCRv5_mobile_det_onnx_infer.tar and latin_PP-OCRv5_mobile_rec_onnx_infer.tar
+ONNX weights are unmodified. characters.json reproduces the Latin model's inference.yml character_dict.
+
+Browser runtime: paddleocr.js (x3zvawq), MIT, https://github.com/x3zvawq/paddleocr.js
+ONNX Runtime Web (Microsoft), MIT, see ONNX-Runtime-LICENSE.txt.

@@ -1,3 +1,4 @@
+import { readPaddlePage, type PageReading } from "./paddle-reader";
 import { flattenDocument } from "./document-perspective";
 import { createWorker, PSM, type Worker } from "tesseract.js";
 import { circledStockCell } from "./recount-circles";
@@ -390,6 +391,13 @@ export async function readRecountPhotos(
 ) {
   const base = new URL("/ocr/", window.location.origin).href;
   let localWorker: Worker | undefined;
+  let paddle: globalThis.Worker | undefined;
+  let paddleUnavailable = false;
+  async function detailWorker() {
+    return localWorker ??= await createWorker("spa", 1, {
+      workerPath: base + "worker.min.js", corePath: base, langPath: base,
+    });
+  }
   try {
     for (let i = 0; i < images.length; i++) {
       signal?.throwIfAborted();
@@ -419,17 +427,28 @@ export async function readRecountPhotos(
           flat.width = flat.height = 0;
         }
         visionPromise = readVision?.(flat ? canvas.toDataURL("image/jpeg", .9) : photo).catch(() => null);
-        const worker = (localWorker ??= await createWorker("spa", 1, {
-          workerPath: base + "worker.min.js",
-          corePath: base,
-          langPath: base,
-        }));
         straightenInventoryPage(canvas);
-        const page = await readPageWords(worker, canvas, PSM.SPARSE_TEXT);
+        let page: PageReading | undefined;
+        if (!paddleUnavailable) {
+          try {
+            onProgress(`PaddleOCR · Leyendo página ${i + 1} de ${images.length}…`);
+            paddle ??= new globalThis.Worker("/recount-paddle-worker.js", {type: "module"});
+            page = await readPaddlePage(paddle, ctx.getImageData(0, 0, canvas.width, canvas.height), signal);
+          } catch {
+            signal?.throwIfAborted();
+            paddle?.terminate();
+            paddleUnavailable = true;
+          }
+        }
+        if (!page?.words.length) {
+          onProgress("Leyendo la hoja con el motor local de respaldo…");
+          page = await readPageWords(await detailWorker(), canvas, PSM.SPARSE_TEXT);
+        }
         signal?.throwIfAborted();
         const table = readDocumentTable(page.words);
         local = { text: page.text, items: table.items };
-        await readPrintedCells(worker, canvas, table.cells, signal);
+        const uncertain = table.cells.filter(({item, field}) => !item[field]);
+        if (uncertain.length) await readPrintedCells(await detailWorker(), canvas, uncertain, signal);
         const vision = await visionPromise;
         signal?.throwIfAborted();
         if (
@@ -438,7 +457,7 @@ export async function readRecountPhotos(
         ) {
           if (needsDetail(local.items)) {
             const grid = await readGrid(
-              worker,
+              await detailWorker(),
               ctx.getImageData(0, 0, canvas.width, canvas.height),
               page.words,
               onProgress,
@@ -449,16 +468,18 @@ export async function readRecountPhotos(
           if (needsDetail(local.items)) {
             signal?.throwIfAborted();
             onProgress("Revisando columnas y cantidades pendientes…");
-            const alternate = await readPageWords(worker, canvas, PSM.SINGLE_BLOCK);
+            const alternate = await readPageWords(await detailWorker(), canvas, PSM.SINGLE_BLOCK);
             const table = readDocumentTable(alternate.words);
-            await readPrintedCells(worker, canvas, table.cells, signal);
+            await readPrintedCells(await detailWorker(), canvas, table.cells, signal);
             local.items = mergeDocumentRows(local.items, table.items);
             if (!local.text.trim()) local.text = alternate.text;
           }
         }
-        circles = await checkCircledStock(
-          worker,
-          ctx.getImageData(0, 0, canvas.width, canvas.height),
+        const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const grid = detectInventoryGrid(image, page.words);
+        if (grid && !grid.stockRight) circles = await checkCircledStock(
+          await detailWorker(),
+          image,
           page.words,
           signal,
         );
@@ -496,6 +517,7 @@ export async function readRecountPhotos(
       }
     }
   } finally {
+    paddle?.terminate();
     await localWorker?.terminate();
   }
 }
