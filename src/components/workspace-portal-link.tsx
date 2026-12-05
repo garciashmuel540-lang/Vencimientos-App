@@ -40,9 +40,8 @@ export function WorkspacePortalLink({ path, ...props }: Props) {
         )
           return;
         event.preventDefault();
-        const palette = document.documentElement.classList.contains("dark") ? "dark" : "light";
         window.location.assign(
-          `intent://${workspaceHost}${path}#Intent;scheme=vigia-workspace;package=app.vigia.android;S.vigia_palette=${palette};S.browser_fallback_url=${encodeURIComponent(url)};end`,
+          `intent://${workspaceHost}${path}#Intent;scheme=vigia-workspace;package=app.vigia.android;S.browser_fallback_url=${encodeURIComponent(url)};end`,
         );
       }}
     />
