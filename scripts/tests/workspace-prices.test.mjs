@@ -9,6 +9,7 @@ import {
   workspaceExpiryAgentSession,
   workspacePriceSession,
   workspaceNoticeAccount,
+  workspaceStoreAccount,
   saveWorkspacePriceSession,
   WorkspaceAgentSessionExpired,
 } from "../../src/lib/vigia/workspace-session.ts";
@@ -27,14 +28,17 @@ const addHistory = async (entry) => history.push(entry);
 const code = stripTypeScriptTypes(
   source
     .replace('import { addHistory, getDb } from "./db";', mockDb)
-    .replace('import { supabase } from "@/lib/supabase";', 'const supabase = null;')
+    .replace('import { supabase } from "@/lib/supabase";', `
+        let supabase = null;
+        export function useTestVigiaAuth(next) { supabase = next; }
+    `)
     .replace('"./workspace-notices"', JSON.stringify(new URL("../../src/lib/vigia/workspace-notices.ts", import.meta.url).href))
     .replace(
       '"./workspace-session"',
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
     ),
 );
-const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, requestWorkspaceTable, useTestDb } =
+const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, requestWorkspaceTable, useTestDb, useTestVigiaAuth } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
@@ -230,4 +234,35 @@ test("la cuenta de escritura se liga al token activo y al dueño de Vigía", (t)
   assert.equal(workspacePriceSession(), "session-new");
   disconnectWorkspacePrices("session-new");
   assert.equal(workspaceNoticeAccount("owner"), null);
+});
+
+test("verificar la conexión conserva el perfil de tienda aunque no haya ID de avisos", async (t) => {
+  const memory = () => {
+    const values = new Map();
+    return { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
+  };
+  globalThis.window = { sessionStorage: memory(), localStorage: memory() };
+  const user = { id: "owner" };
+  useTestVigiaAuth({ auth: {
+    getSession: async () => ({ data: { session: { user } } }),
+    getUser: async () => ({ data: { user } }),
+  } });
+  t.after(() => { delete globalThis.window; useTestVigiaAuth(null); });
+  saveWorkspacePriceSession("old-token", false);
+  let success = false;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    assert.match(String(input), /app_login$/);
+    return success
+      ? Response.json({ ok: true, token: "new-token", user: { username: "ampm74", rol: "gerente_tienda" } })
+      : Response.json({ ok: false });
+  });
+  await assert.rejects(connectWorkspacePrices("ampm74", "test-only"));
+  assert.equal(workspacePriceSession(), "old-token");
+  success = true;
+  await connectWorkspacePrices("ampm74", "test-only");
+  assert.deepEqual(workspaceStoreAccount("owner"), {
+    owner: "owner", token: "new-token", username: "ampm74", workspaceRole: "gerente_tienda",
+  });
+  assert.equal(workspaceNoticeAccount("owner"), null);
+  assert.equal(workspaceStoreAccount("other-owner"), null);
 });

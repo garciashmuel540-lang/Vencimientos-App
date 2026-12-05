@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, workspaceNoticeLabel, type WorkspaceNotice, type WorkspaceNoticeChoice } from "@/lib/vigia/workspace-notices";
 import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
 import { requestWorkspaceTable } from "@/lib/vigia/workspace-prices";
@@ -1234,6 +1235,15 @@ export function ChatIA() {
                       {m.text}
                         </ReactMarkdown>}
                       </div>
+                      {isLast && !loading && Array.isArray(m.workspaceScope) &&
+                        m.workspaceScope.includes("hot-dog") && m.text.includes("no incluye la tienda autorizada") && (
+                          <Button asChild size="sm" variant="outline" className="mt-2">
+                            <Link to="/workspace-precios" search={{ verificar: true }} onClick={() => {
+                              live.stop();
+                              clearFocus();
+                            }}>Verificar conexión</Link>
+                          </Button>
+                      )}
                       {!live.phase && (!loading || !isLast) && m.text && (
                         <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-background"
                           onClick={(event) => {

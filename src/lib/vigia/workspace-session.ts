@@ -4,7 +4,7 @@ const sessionKey = "vigia-workspace-price-session";
 const agentSessionKey = "vigia-workspace-expiry-agent";
 
 type WorkspaceStoreAccess = { workspaceRole?: string; username?: string; zoneId?: string };
-type BoundWorkspaceAccount = WorkspaceNoticeAccount & WorkspaceStoreAccess;
+type BoundWorkspaceAccount = Omit<WorkspaceNoticeAccount, "workspaceUserId"> & WorkspaceStoreAccess & { workspaceUserId?: string };
 type StorageName = "sessionStorage" | "localStorage";
 export type WorkspaceExpiryAgentSession = { token: string; storeCode: string };
 
@@ -27,9 +27,9 @@ function sessionEntry(name: StorageName): { token: string; account?: BoundWorksp
     const workspaceUserId = workspaceRecordId(saved.workspaceUserId);
     return {
       token: saved.token,
-      ...(workspaceUserId && typeof saved.owner === "string" && saved.owner && {
+      ...(typeof saved.owner === "string" && saved.owner && {
         account: {
-          token: saved.token, owner: saved.owner, workspaceUserId,
+          token: saved.token, owner: saved.owner, ...(workspaceUserId && { workspaceUserId }),
           ...(typeof saved.workspaceRole === "string" && { workspaceRole: saved.workspaceRole }),
           ...(typeof saved.username === "string" && { username: saved.username }),
           ...(typeof saved.zoneId === "string" && { zoneId: saved.zoneId }),
@@ -45,9 +45,16 @@ function read(name: StorageName) {
   return sessionEntry(name)?.token ?? null;
 }
 
-export function workspaceNoticeAccount(owner: string) {
+export function workspaceStoreAccount(owner: string) {
   const entry = sessionEntry("sessionStorage") ?? sessionEntry("localStorage");
   return entry?.account?.owner === owner ? entry.account : null;
+}
+
+export function workspaceNoticeAccount(owner: string): WorkspaceNoticeAccount | null {
+  const account = workspaceStoreAccount(owner);
+  return account?.workspaceUserId ? {
+    owner: account.owner, token: account.token, workspaceUserId: account.workspaceUserId,
+  } : null;
 }
 
 function remove(name: StorageName) {
@@ -82,12 +89,17 @@ export function disconnectWorkspacePrices(expectedToken?: string) {
 export function saveWorkspacePriceSession(
   token: string,
   rememberOnDevice: boolean,
-  account?: { owner: string; workspaceUserId: string } & WorkspaceStoreAccess,
+  account?: Omit<BoundWorkspaceAccount, "token">,
 ) {
-  disconnectWorkspacePrices();
-  // Store the server-issued token and account binding, never login credentials.
+  // Keep the previous connection if writing the new one fails. Never save credentials.
   const value = account ? JSON.stringify({ token, ...account }) : token;
-  return (rememberOnDevice && write("localStorage", value)) || write("sessionStorage", value);
+  if (rememberOnDevice && write("localStorage", value)) {
+    remove("sessionStorage");
+    return workspacePriceSession() === token;
+  }
+  if (!write("sessionStorage", value)) return false;
+  remove("localStorage");
+  return true;
 }
 
 function readAgentSession() {
