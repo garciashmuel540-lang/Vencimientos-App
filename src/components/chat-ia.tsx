@@ -1,3 +1,4 @@
+import { SomDriveMemory } from "@/components/som-drive-memory";
 import type { WorkspaceEvidence } from "@/lib/vigia/ai/workspace-evidence";
 import { WorkspaceEvidenceCards } from "@/components/workspace-evidence-card";
 import type { WorkspaceBoardDetail } from "@/lib/vigia/workspace-board";
@@ -1271,6 +1272,11 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                 live.phase === "speaking" ? "Sôm está respondiendo…" : live.notice}
             </p>
           </div>
+          <SomDriveMemory owner={user.id} email={user.email} messages={messages}
+            busy={loading || Boolean(pendingAction) || Boolean(live.phase)}
+            restore={(turns) => setMessages((current) => [
+              ...turns, ...current.filter((message) => isPrivate(message)),
+            ].slice(-SOM_TRANSCRIPT_LIMIT))} />
           {privateVoicePrompt !== null && (
             <section aria-label={`Voz para ${privateVoicePrompt.source}`} className="grid gap-2 border-b border-border bg-background px-4 py-3">
               <p className="text-sm">
