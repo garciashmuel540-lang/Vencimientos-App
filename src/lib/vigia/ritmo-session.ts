@@ -7,6 +7,7 @@ type Location = (typeof locations)[number];
 export interface SavedRitmoSession extends RitmoConnection {
   owner: string;
   location: Location;
+  store?: string;
 }
 
 function read(location: Location) {
@@ -29,17 +30,20 @@ function read(location: Location) {
     ) {
       return null;
     }
-    return { owner: saved.owner, email: saved.email, refreshToken: saved.refreshToken, location };
+    return {
+      owner: saved.owner, email: saved.email, refreshToken: saved.refreshToken, location,
+      store: "store" in saved && typeof saved.store === "string" ? saved.store : undefined,
+    };
   } catch {
     // Browser privacy settings may make storage unavailable.
     return null;
   }
 }
 
-function write(owner: string, { email, refreshToken }: RitmoConnection, location: Location) {
+function write(owner: string, { email, refreshToken }: RitmoConnection, location: Location, store?: string) {
   try {
-    window[location].setItem(key, JSON.stringify({ owner, email, refreshToken }));
-    return { owner, email, refreshToken, location };
+    window[location].setItem(key, JSON.stringify({ owner, email, refreshToken, store }));
+    return { owner, email, refreshToken, location, store };
   } catch {
     return null;
   }
@@ -89,5 +93,11 @@ export function replaceRitmoSession(previous: SavedRitmoSession, connection: Rit
   ) {
     return null;
   }
-  return write(previous.owner, connection, previous.location);
+  return write(previous.owner, connection, previous.location, current.store);
+}
+
+// The caller must first verify this store against the RITMO account's current assignments.
+export function selectRitmoSessionStore(owner: string, store: string) {
+  const current = readRitmoSession(owner);
+  if (current) write(owner, current, current.location, store);
 }

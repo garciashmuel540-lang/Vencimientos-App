@@ -4,8 +4,10 @@ import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, worksp
 import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
 import { requestWorkspaceTable } from "@/lib/vigia/workspace-prices";
 import { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
-import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
-import { answerRitmoChat, readRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
+import { useSupabaseAuth, type SupabaseUser } from "@/lib/auth/supabase-auth";
+import { answerRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
+import { queryRitmoChat } from "@/lib/vigia/ai/ritmo-chat-source";
+import { readSomTranscript, regularSomTranscript, saveSomTranscript, SOM_CONTEXT_LIMIT, SOM_TRANSCRIPT_LIMIT } from "@/lib/vigia/ai/som-transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -64,6 +66,7 @@ interface Message {
   role: "user" | "model";
   text: string;
   localSchedule?: boolean;
+  scheduleScope?: NonNullable<ReturnType<typeof ritmoChatScope>>;
   workspaceScope?: WorkspaceScope;
   workspaceBlackDate?: string;
   workspaceTurn?: string;
@@ -152,13 +155,17 @@ function animateSomArrival(target: HTMLDivElement | null) {
 }
 
 export function ChatIA() {
+  const { user } = useSupabaseAuth();
+  return user ? <SomConversation key={user.id} user={user} /> : null;
+}
+
+function SomConversation({ user }: { user: SupabaseUser }) {
   const open = useChatFocus((s) => s.autoOpen);
   const openChat = useChatFocus((s) => s.openChat);
   const [input, setInput] = useState("");
-  const { user } = useSupabaseAuth();
-  const ritmoSelection = useRef<{ owner: string; store: string; personId: string } | null>(null);
+  const ritmoSelection = useRef<{ owner: string; account?: string; store: string; personId: string } | null>(null);
   const ritmoPending = useRef<{ owner: string; scope: NonNullable<ReturnType<typeof ritmoChatScope>> } | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(() => readSomTranscript(user.id));
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [completedTurn, setCompletedTurn] = useState(0);
@@ -194,6 +201,8 @@ export function ChatIA() {
   const hasDraft = Boolean(input.trim());
   const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceScope);
   const workspaceRead = useRef<AbortController | null>(null);
+  const activeTurn = useRef<AbortController | null>(null);
+  const announcedFocus = useRef<Product | null>(null);
   let mascotMood: MascotMood = hasDraft ? "attentive" : "happy";
   if (activeVoice?.status === "playing") mascotMood = "speaking";
   if (loading) mascotMood = streaming ? "replying" : "thinking";
@@ -237,15 +246,18 @@ export function ChatIA() {
     if (auto && voice === "som" && answer) void playVoice(target, answer);
   }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, voiceChoices]);
 
-  useEffect(() => {
+  useEffect(() => () => {
     workspaceRead.current?.abort();
-    lastWorkspaceNotices.current = null;
-    setPendingAction((action) => action?.workspaceNotice ? null : action);
-    ritmoPending.current = null;
-    ritmoSelection.current = null;
-    setMessages((previous) => previous.some(isPrivate)
-      ? previous.filter((m) => !isPrivate(m)) : previous);
-  }, [open, user?.id]);
+    activeTurn.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!loading) saveSomTranscript(user.id, messages);
+  }, [loading, messages, user.id]);
+
+  useEffect(() => {
+    if (!open) setPendingAction((action) => action?.workspaceNotice ? null : action);
+  }, [open]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -338,18 +350,28 @@ export function ChatIA() {
     };
   }, [open]);
 
-  // Auto-abrir cuando se enfoca un producto desde ProductSheet
+  // Opening a product adds context without replacing the ongoing conversation.
   useEffect(() => {
-    if (open && focus) {
-      stopVoice();
-      setMessages([
-        {
-          role: "model",
-          text: `Pregúntame sobre **${focus.name}** (${focus.quantity} u., vence ${focus.expiresAt}).`,
-        },
-      ]);
-    }
-  }, [open, focus, stopVoice]);
+    if (!open || !focus) { announcedFocus.current = null; return; }
+    if (loading || pendingAction || announcedFocus.current === focus) return;
+    announcedFocus.current = focus;
+    stopVoice();
+    setMessages((previous) => [...previous.slice(1 - SOM_TRANSCRIPT_LIMIT), {
+      role: "model",
+      text: `Pregúntame sobre **${focus.name}** (${focus.quantity} u., vence ${focus.expiresAt}).`,
+    }]);
+  }, [open, focus, loading, pendingAction, stopVoice]);
+
+  function newConversation() {
+    if (sending.current || pendingAction || live.phase) return;
+    stopVoice();
+    ritmoPending.current = null;
+    ritmoSelection.current = null;
+    lastWorkspaceNotices.current = null;
+    setPrivateVoicePrompt(null);
+    setInput("");
+    setMessages([]);
+  }
 
   function appendToLastModel(text: string, expected?: Message) {
     setMessages((prev) => {
@@ -779,6 +801,8 @@ export function ChatIA() {
     const q = question.trim();
     if (!q || sending.current || loading || pendingAction || (!voiceTurn && live.phase)) return;
     sending.current = true;
+    const turn = new AbortController();
+    activeTurn.current = turn;
     setPrivateVoicePrompt(null);
     stopVoice();
     const pending = ritmoPending.current?.owner === user?.id ? ritmoPending.current : null;
@@ -792,17 +816,17 @@ export function ChatIA() {
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
     const scheduleScope = workspaceScope ? null :
-      ritmoChatScope(q, Boolean(messages.at(-1)?.localSchedule)) ?? (replyName ? pending?.scope : null);
+      ritmoChatScope(q, Boolean(previous?.localSchedule), previous?.scheduleScope) ??
+      (replyName ? pending?.scope : null);
     ritmoPending.current = null;
     const privateContext = workspaceScope ? {
       workspaceScope,
       workspaceBlackDate: blackDay && "date" in blackDay ? blackDay.date : undefined,
       privateOwner: user?.id,
     } :
-      scheduleScope ? { localSchedule: true, privateOwner: user?.id } : {};
+      scheduleScope ? { localSchedule: true, scheduleScope, privateOwner: user.id } : {};
     const userMsg: Message = { role: "user", text: q, ...privateContext };
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
+    const nextMessages = [...messages.slice(2 - SOM_TRANSCRIPT_LIMIT), userMsg];
     setInput("");
     setLoading(true);
     const placeholder: Message = {
@@ -920,15 +944,18 @@ export function ChatIA() {
           appendToLastModel("Iniciá sesión en Vigía para consultar tu horario.");
           return;
         }
-        const context = readRitmoChat(user.id);
+        const context = await queryRitmoChat(user.id, turn.signal);
+        if (turn.signal.aborted) return;
         const store = context?.schedule?.store;
         const selected = ritmoSelection.current;
-        const personId = !replyName && selected?.owner === user.id && selected.store === store
-          ? selected.personId : undefined;
+        const personId = !replyName && selected?.owner === user.id && selected.store === store &&
+          selected.account === context.account ? selected.personId : undefined;
         const answer = answerRitmoChat(scheduleScope, context, replyName ?? user.name, personId);
         if (answer.needsName) ritmoPending.current = { owner: user.id, scope: scheduleScope };
-        if (store && answer.personId) ritmoSelection.current = { owner: user.id, store, personId: answer.personId };
-        appendToLastModel(answer.text);
+        if (store && answer.personId) ritmoSelection.current = {
+          owner: user.id, account: context.account, store, personId: answer.personId,
+        };
+        appendToLastModel(answer.text, placeholder);
         return;
       }
       const direct = localIntent(q);
@@ -943,7 +970,8 @@ export function ChatIA() {
         return;
       }
       const session = (await supabase?.auth.getSession())?.data.session;
-      if (!session) throw new Error("Iniciá sesión para consultar a Sôm.");
+      if (!session || session.user.id !== user.id) throw new Error("Iniciá sesión para consultar a Sôm.");
+      turn.signal.throwIfAborted();
       const now = new Date();
       const localTime = { timeZone: "America/Managua" };
       const today = new Intl.DateTimeFormat("en-CA", {
@@ -1046,12 +1074,13 @@ export function ChatIA() {
       const historyRows = [...(history.status === "fulfilled" ? history.value : useVigiaStore.getState().history)]
         .sort((a, b) => b.at.localeCompare(a.at));
       const stream = await askVigiaFn({
+        signal: turn.signal,
         data: {
           accessToken: session.access_token,
           context: {
             storeName: settings.storeName, today, nowISO: now.toISOString(), dayOfWeek, question: q,
             products: ranked(chatProducts, (p) => score(p.name, p.brand, p.barcode, p.category, p.location), 60),
-            history: messages.filter((m) => m.text && !isPrivate(m)).slice(-12).map(({ role, text }) => ({ role, text })),
+            history: regularSomTranscript(messages, SOM_CONTEXT_LIMIT),
             catalogMatches,
             focusedProduct: focus ? {
               name: focus.name, quantity: focus.quantity, expiresAt: focus.expiresAt,
@@ -1085,6 +1114,7 @@ export function ChatIA() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (turn.signal.aborted) { await reader.cancel(); return; }
         buffer += value;
 
         let newlineIndex: number;
@@ -1128,12 +1158,15 @@ export function ChatIA() {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Error desconocido";
-      appendToLastModel(`⚠️ ${msg}`, workspaceScope ? placeholder : undefined);
+      if (!turn.signal.aborted) appendToLastModel(`⚠️ ${msg}`, workspaceScope || scheduleScope ? placeholder : undefined);
     } finally {
-      sending.current = false;
-      setStreaming(false);
-      setLoading(false);
-      setCompletedTurn((turn) => turn + 1);
+      if (activeTurn.current === turn) activeTurn.current = null;
+      if (!turn.signal.aborted) {
+        sending.current = false;
+        setStreaming(false);
+        setLoading(false);
+        setCompletedTurn((count) => count + 1);
+      }
     }
   }
 
@@ -1197,6 +1230,10 @@ export function ChatIA() {
                 )}
                 <Button type="button" size="sm" variant="ghost" onClick={stopVoice}>Interrumpir</Button>
               </>
+            )}
+            {messages.length > 0 && !live.phase && (
+              <Button type="button" variant="ghost" size="sm" disabled={loading || Boolean(pendingAction)}
+                onClick={newConversation}>Nuevo chat</Button>
             )}
             <p role="status" className="min-w-0 text-xs text-muted-foreground">
               {live.phase === "listening" ? "Escuchando…" : live.phase === "thinking" ? (privateVoicePrompt ? `Elegí la voz de ${privateVoicePrompt.source}` : "Sôm está consultando…") :
@@ -1309,6 +1346,14 @@ export function ChatIA() {
                             voiceButton(`${i}:notice:${item.number}`, m, "Escuchar aviso")}
                         </details>
                       ))}
+                      {isLast && !loading && m.localSchedule && /conectá|conectarte|Elegí tu tienda|Horario semanal/.test(m.text) && (
+                        <Button asChild size="sm" variant="outline" className="mt-2">
+                          <Link to="/horarios" onClick={() => {
+                            live.stop();
+                            clearFocus();
+                          }}>Abrir Horario semanal</Link>
+                        </Button>
+                      )}
                       {isLast && !loading && Array.isArray(m.workspaceScope) &&
                         m.workspaceScope.includes("hot-dog") && m.text.includes("no incluye la tienda autorizada") && (
                           <Button asChild size="sm" variant="outline" className="mt-2">

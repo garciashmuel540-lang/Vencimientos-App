@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import type { ChatContext, ChatChunk } from "./ai/types";
 import { streamSom } from "./ai/providers";
+import { SOM_CONTEXT_LIMIT } from "./ai/som-transcript";
 
 export type { ChatContext, ChatChunk, ChatProduct, ChatHistoryMsg, CatalogMatch } from "./ai/types";
 
@@ -29,7 +30,7 @@ export const askVigiaFn = createServerFn({ method: "POST" })
         dayOfWeek: ctx.dayOfWeek,
         question: ctx.question.trim().slice(0, 1000),
         products: bounded(ctx.products, 30),
-        history: (Array.isArray(ctx.history) ? ctx.history.slice(-8) : [])
+        history: (Array.isArray(ctx.history) ? ctx.history.slice(-SOM_CONTEXT_LIMIT) : [])
           .filter((m) => (m?.role === "user" || m?.role === "model") && typeof m.text === "string")
           .map(({ role, text }) => ({ role, text: text.slice(0, 2000) })),
         focusedProduct: ctx.focusedProduct,
