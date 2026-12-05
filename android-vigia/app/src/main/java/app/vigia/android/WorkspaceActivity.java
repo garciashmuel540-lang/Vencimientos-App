@@ -5,7 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.graphics.Color;
-import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.content.res.Configuration;
 import android.view.View;
 import android.os.Build;
@@ -59,7 +59,8 @@ public final class WorkspaceActivity extends Activity {
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES);
         int surface = Color.parseColor(dark ? "#262824" : "#EAE6DF");
-        int card = Color.parseColor(dark ? "#292B27" : "#EDE9E3");
+        int border = Color.parseColor(dark ? "#3E3A33" : "#D3CDC4");
+        int ink = Color.parseColor(dark ? "#F8F1E7" : "#302C28");
         int accent = Color.parseColor(dark ? "#FFB477" : "#A1461C");
         getWindow().setStatusBarColor(surface);
         getWindow().setNavigationBarColor(surface);
@@ -78,12 +79,12 @@ public final class WorkspaceActivity extends Activity {
         });
 
         LinearLayout controls = new LinearLayout(this);
-        Button close = new Button(this);
+        Button close = new Button(this, null, android.R.attr.borderlessButtonStyle);
         close.setText("Volver a Vigía");
         close.setAllCaps(false);
         close.setOnClickListener(view -> finish());
         controls.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Button browser = new Button(this);
+        Button browser = new Button(this, null, android.R.attr.borderlessButtonStyle);
         browser.setText("Abrir en navegador");
         browser.setAllCaps(false);
         browser.setOnClickListener(view -> {
@@ -93,10 +94,16 @@ public final class WorkspaceActivity extends Activity {
         });
         controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
         for (Button button : new Button[]{close, browser}) {
-            button.setBackgroundTintList(ColorStateList.valueOf(card));
-            button.setTextColor(accent);
+            button.setTextSize(14);
+            button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         }
+        close.setTextColor(accent);
+        browser.setTextColor(ink);
         screen.addView(controls);
+        View divider = new View(this);
+        divider.setBackgroundColor(border);
+        screen.addView(divider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
 
         final String mobileStyles = readAsset("workspace-mobile.css");
         final String paletteScript = readAsset("workspace-palette.js");

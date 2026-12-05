@@ -12,18 +12,45 @@ function colors(groups) {
   return result;
 }
 const surfaces = colors({
-  page: "F0F4F8 F1F5F9 EEF4FA EEF2F7 EEF3F8",
+  page: "F0F4F8 F1F5F9 EEF4FA EEF2F7 F5F8FB",
   card: "FFFFFF F7FAFC F8FAFC FAFBFC F4F7FA",
-  accent: "E2EDF5 E6EEF5 EBF3FA EAF1F7 EFF6FF EEF4FB",
+  accent: "E2EDF5 E6EEF5 EBF3FA EAF1F7 EFF6FF EEF4FB EAF3FB EEF3F8",
   brand: "1A3A5C 14304D 0F2440 2E86C1 2563EB"
 });
 const inks = colors({
   text: "1A3A5C 1E293B 0F172A 334155 14304D",
-  muted: "64748B 94A3B8 7F9BAD 4A6275 475569",
-  primary: "2563EB 2E86C1",
-  "on-brand": "5DADE2 FFFFFF"
+  muted: "64748B 94A3B8 7F9BAD 4A6275 475569 4A6A85 B0C4D4",
+  primary: "2563EB 2E86C1 5DADE2 7FC4F0",
+  white: "FFFFFF"
 });
-const borders = colors({neutral: "C5D8E8 E2EDF5 E2E8F0 CBD5E1"});
+const borders = colors({neutral: "C5D8E8 E2EDF5 E2E8F0 CBD5E1 BFD4F6"});
+// CSSOM keeps named colors as keywords and serializes hex colors as RGB.
+surfaces.set("white", "card");
+inks.set("white", "white");
+
+const gradientSurfaces = colors({
+  feature: "0F2440 1A3A5C 14304D",
+  page: "F7FAFC",
+  note: "EEF4FF"
+});
+
+function backgroundRole(style) {
+  const { backgroundImage, backgroundColor } = style;
+  if (backgroundImage && backgroundImage !== "none" && backgroundImage !== "initial") {
+    if (backgroundImage.startsWith("linear-gradient(")) {
+      const firstStop = backgroundImage.match(/rgb\([^)]+\)/)?.[0];
+      const role = gradientSurfaces.get(firstStop);
+      if (role) return role;
+    }
+    return "original";
+  }
+  if (/^rgba\(255, 255, 255,/.test(backgroundColor)) return "tint";
+  // An untouched solid badge keeps its own white foreground even when nested
+  // inside an adapted card or panel.
+  return surfaces.get(backgroundColor) ||
+    (backgroundColor && backgroundColor !== "transparent" && backgroundColor !== "initial" && !backgroundColor.startsWith("rgba(") ? "original" : null);
+}
+
 function setRole(element, attribute, role) {
   if (role) element.setAttribute(attribute, role);
   else element.removeAttribute(attribute);
@@ -31,9 +58,9 @@ function setRole(element, attribute, role) {
 function classify(element) {
   const s = element.style;
   if (!s) return;
-  const loginGradient = s.backgroundImage.includes("linear-gradient") && s.backgroundImage.includes("rgb(15, 36, 64)");
-  setRole(element, "data-vigia-bg", loginGradient ? "page" : surfaces.get(s.backgroundColor));
-  setRole(element, "data-vigia-ink", inks.get(s.color) || (s.color.startsWith("rgba(255, 255, 255,") ? "on-brand" : null));
+  setRole(element, "data-vigia-bg", backgroundRole(s));
+  setRole(element, "data-vigia-ink", inks.get(s.color) ||
+    (s.color.startsWith("rgba(255, 255, 255,") ? "light-muted" : null));
   setRole(element, "data-vigia-border", borders.get(s.borderColor));
 }
 function scan(root) {
