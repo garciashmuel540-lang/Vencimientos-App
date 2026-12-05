@@ -58,6 +58,7 @@ export function PriceCheckPage() {
   const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
 
   const [printing, setPrinting] = useState(false);
+  const [continuousVerification, setContinuousVerification] = useState(true);
   const [labels, setLabels] = useState<(PriceLabelItem & { order: number })[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [pending, setPending] = useState(0);
@@ -90,11 +91,11 @@ export function PriceCheckPage() {
   }
 
   async function handleCode(c: string) {
-    if (reviewing || adding || editingPrice || (!printing && pendingReads.current > 0)) return;
+    if (reviewing || adding || editingPrice) return;
     const version = ++lookupVersion.current;
     setPending(++pendingReads.current);
     if (!printing) {
-      setPaused(true);
+      setPaused(!continuousVerification);
       setLooking(true);
       setCode(c);
       setPromotion(null);
@@ -113,15 +114,17 @@ export function PriceCheckPage() {
         }
         return;
       }
+      if (version !== lookupVersion.current) return;
       setResult(product);
       setPromotion(promo);
       setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(c));
     } catch {
+      if (!printing && version !== lookupVersion.current) return;
       if (!printing) setPaused(false);
       toast.error(`No se pudo consultar ${c}. Volvé a escanearlo.`);
     } finally {
       setPending(--pendingReads.current);
-      if (!printing) setLooking(false);
+      if (!printing && version === lookupVersion.current) setLooking(false);
     }
   }
 
@@ -301,8 +304,12 @@ export function PriceCheckPage() {
           showSamples={false}
           onDetect={(c) => void handleCode(c)}
           paused={reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
-          continuous={printing}
-          showBatchToggle={false}
+          continuous={printing || continuousVerification}
+          showBatchToggle={!printing}
+          onContinuousChange={(enabled) => {
+            setContinuousVerification(enabled);
+            if (enabled) setPaused(false);
+          }}
           repeatAfterAbsenceMs={printing ? 700 : undefined}
           manualAction={printing ? "Agregar etiqueta" : "Buscar"}
         />
@@ -406,10 +413,12 @@ export function PriceCheckPage() {
                     <Pencil className="size-4" />
                     Editar precio manualmente
                   </Button>
-                  <Button variant="outline" size="lg" onClick={reset}>
-                    <RefreshCw className="size-4" />
-                    Escanear otro
-                  </Button>
+                  {!continuousVerification && (
+                    <Button variant="outline" size="lg" onClick={reset}>
+                      <RefreshCw className="size-4" />
+                      Escanear otro
+                    </Button>
+                  )}
                 </div>
               </>
             ) : (
@@ -426,10 +435,12 @@ export function PriceCheckPage() {
                     <Plus className="size-4" />
                     Registrar producto
                   </Button>
-                  <Button variant="outline" size="lg" onClick={reset}>
-                    <RefreshCw className="size-4" />
-                    Escanear otro
-                  </Button>
+                  {!continuousVerification && (
+                    <Button variant="outline" size="lg" onClick={reset}>
+                      <RefreshCw className="size-4" />
+                      Escanear otro
+                    </Button>
+                  )}
                 </div>
               </>
             )}
