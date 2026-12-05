@@ -31,10 +31,14 @@ El APK de producción se descarga de la última publicación de GitHub Releases.
 Vigía abre el sitio de producción usando Chrome cuando está disponible y conserva el acceso
 a la cuenta y a los datos del sitio en ese navegador.
 
-GitHub Actions genera y publica el APK y su manifiesto juntos después de un despliegue
-exitoso de `main` en producción. Cada publicación aumenta la versión mínima requerida.
-Cuando el APK instalado queda por debajo, Vigía pide actualizar y abre la descarga.
-Android solicita la confirmación de la instalación.
+GitHub Actions publica el APK firmado y sus manifiestos después de un despliegue
+exitoso de `main`. Vigía conserva la misma dirección de producción. Los cambios web
+se cargan al abrir la app. La app también avisa de nuevas versiones sin bloquear
+la sesión. El lanzamiento de Android no consulta GitHub para decidir si abre.
+
+El manifiesto antiguo ya no incrementa la versión mínima. Si una copia antigua
+guardó el bloqueo antes de este cambio, abre el sitio de producción o instala
+encima el APK firmado actual, sin desinstalar la versión instalada.
 
 El flujo usa el secreto de repositorio `VIGIA_ANDROID_SIGNING` con las propiedades
 `keystore` (archivo PKCS#12 en base64) y `password`. Mantén la misma clave y el alias
