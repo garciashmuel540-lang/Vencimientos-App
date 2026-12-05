@@ -123,3 +123,43 @@
     transform-origin: right bottom;
   }
 }
+
+/* Only Vigía's opt-in Workspace WebView sets this attribute. These tokens
+   mirror src/styles.css. Status badges keep Workspace's semantic colors. */
+html[data-vigia-palette] {
+  color-scheme: light;
+  --vg-page: #eae6df;
+  --vg-card: #ede9e3;
+  --vg-text: #302c28;
+  --vg-muted: #665e54;
+  --vg-well: #e1dcd4;
+  --vg-border: #d3cdc4;
+  --vg-primary: #a1461c;
+  --vg-brand: #a1461c;
+  --vg-on-brand: #fffaf5;
+  --vg-accent: #f2decb;
+}
+html[data-vigia-palette="dark"] {
+  color-scheme: dark;
+  --vg-page: #262824;
+  --vg-card: #292b27;
+  --vg-text: #f8f1e7;
+  --vg-muted: #c0b8aa;
+  --vg-well: #232520;
+  --vg-border: #3e3a33;
+  --vg-primary: #ffb477;
+  --vg-brand: #382b20;
+  --vg-on-brand: #ffddb9;
+  --vg-accent: #2b3029;
+}
+html[data-vigia-palette] body { background: var(--vg-page); color: var(--vg-text); }
+html[data-vigia-palette] :is([data-vigia-bg="page"], .bg-gray-100, .bg-slate-100) { background: var(--vg-page) !important; }
+html[data-vigia-palette] :is([data-vigia-bg="card"], .bg-white, .bg-gray-50, .bg-slate-50) { background-color: var(--vg-card) !important; }
+html[data-vigia-palette] [data-vigia-bg="accent"] { background-color: var(--vg-accent) !important; }
+html[data-vigia-palette] [data-vigia-bg="brand"] { background-color: var(--vg-brand) !important; color: var(--vg-on-brand) !important; }
+html[data-vigia-palette] :is([data-vigia-ink="text"], .text-gray-800, .text-gray-900, .text-slate-800, .text-slate-900) { color: var(--vg-text) !important; }
+html[data-vigia-palette] :is([data-vigia-ink="muted"], .text-gray-500, .text-gray-600, .text-slate-500) { color: var(--vg-muted) !important; }
+html[data-vigia-palette] [data-vigia-ink="primary"] { color: var(--vg-primary) !important; }
+html[data-vigia-palette] :is([data-vigia-border], .border-gray-200, .border-slate-200) { border-color: var(--vg-border) !important; }
+html[data-vigia-palette] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select) { background-color: var(--vg-card) !important; color: var(--vg-text) !important; border-color: var(--vg-border) !important; }
+html[data-vigia-palette] [data-vigia-bg="brand"] :is(.text-white, [data-vigia-ink="on-brand"]) { color: var(--vg-on-brand) !important; }

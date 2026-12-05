@@ -72,9 +72,8 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
   const [readyImages, setReadyImages] = useState<File[]>([]),
     [sources, setSources] = useState(false);
   const [documentCamera, setDocumentCamera] = useState(false);
-  const [useVision, setUseVision] = useState(true);
-  const camera = useRef<HTMLInputElement>(null),
-    upload = useRef<HTMLInputElement>(null);
+  const [useVision, setUseVision] = useState(false);
+  const upload = useRef<HTMLInputElement>(null);
   const scanController = useRef<AbortController | null>(null);
   const mounted = useRef(true),
     lock = useRef(false);
@@ -430,7 +429,6 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       lock.current = false;
       if (mounted.current) setBusy("");
       scanController.current = null;
-      if (camera.current) camera.current.value = "";
       if (upload.current) upload.current.value = "";
     }
   }
@@ -647,7 +645,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 <div className="neu-panel rounded-2xl p-4 space-y-3">
                   <h2 className="font-semibold">Escanear documento</h2>
                   <p className="text-sm text-muted-foreground">
-                    Incluí las cuatro esquinas sobre un fondo oscuro para enderezar la hoja automáticamente. Podés agregar varias páginas.
+                    PaddleOCR lee las páginas en tu dispositivo. La primera lectura descarga el motor y los modelos.
                   </p>
                   <label className="flex items-start gap-2 text-sm">
                     <input
@@ -657,10 +655,9 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                       onChange={(event) => setUseVision(event.target.checked)}
                     />
                     <span>
-                      <span className="font-medium">Lectura con IA</span>
+                      <span className="font-medium">Segunda lectura con IA en línea</span>
                       <span className="block text-xs text-muted-foreground">
-                        Combina la lectura de la foto en el dispositivo con IA para recuperar filas
-                        y anotaciones. Desmarcá para usar solo la lectura en el dispositivo.
+                        Envía la página al servicio de IA para revisar filas y anotaciones difíciles.
                       </span>
                     </span>
                   </label>
@@ -681,16 +678,8 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                   {documentCamera && <DocumentCamera
                     onClose={() => setDocumentCamera(false)}
                     onCapture={file => { setDocumentCamera(false); void scan([file]); }}
-                    onSystemCamera={() => { setDocumentCamera(false); camera.current?.click(); }}
+                    onChooseFile={() => { setDocumentCamera(false); upload.current?.click(); }}
                   />}
-                  <input
-                    ref={camera}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    capture="environment"
-                    className="hidden"
-                    onChange={(e) => void scan(e.target.files)}
-                  />
                   <input
                     ref={upload}
                     type="file"

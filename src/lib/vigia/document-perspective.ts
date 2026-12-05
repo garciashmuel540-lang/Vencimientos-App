@@ -1,7 +1,7 @@
 // Project a photographed, flat sheet back onto a rectangle. Only accept a bright
 // page with four supported edges and a margin; leave ambiguous photos alone.
 type Point = { x: number; y: number };
-type Corners = [Point, Point, Point, Point];
+export type Corners = [Point, Point, Point, Point];
 export function documentCorners(
   image: Pick<ImageData, "data" | "width" | "height">,
 ): Corners | null {
@@ -79,9 +79,29 @@ export function flattenDocument(source: HTMLCanvasElement): HTMLCanvasElement | 
   sample.drawImage(source, 0, 0, small.width, small.height);
   const corners = documentCorners(sample.getImageData(0, 0, small.width, small.height));
   if (!corners) return null;
+  return projectDocument(
+    source,
+    corners.map((p) => ({ x: p.x / small.width, y: p.y / small.height })) as Corners,
+  );
+}
+
+// Normalized corners run clockwise from the upper left of the source.
+export function validDocumentCrop(points: Corners) {
+  return points.every((a, i) => {
+    const b = points[(i + 1) % 4],
+      c = points[(i + 2) % 4];
+    return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.015;
+  });
+}
+
+export function projectDocument(
+  source: HTMLCanvasElement,
+  corners: Corners,
+): HTMLCanvasElement | null {
+  if (!validDocumentCrop(corners)) return null;
   const [a, b, c, d] = corners.map((p) => ({
-    x: (p.x * source.width) / small.width,
-    y: (p.y * source.height) / small.height,
+    x: p.x * (source.width - 1),
+    y: p.y * (source.height - 1),
   }));
   const distance = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y);
   const output = document.createElement("canvas");
@@ -115,8 +135,8 @@ export function flattenDocument(source: HTMLCanvasElement): HTMLCanvasElement | 
         w = g * u + h * v + 1;
       const sx = (ax * u + bx * v + a.x) / w,
         sy = (ay * u + by * v + a.y) / w;
-      const ix = Math.floor(sx),
-        iy = Math.floor(sy),
+      const ix = Math.max(0, Math.min(source.width - 2, Math.floor(sx))),
+        iy = Math.max(0, Math.min(source.height - 2, Math.floor(sy))),
         fx = sx - ix,
         fy = sy - iy;
       const base = (iy * source.width + ix) * 4,
