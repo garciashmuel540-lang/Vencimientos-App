@@ -1,9 +1,5 @@
 <resources>
     <string name="app_name">Vigía</string>
-    <string name="checking">Comprobando la versión de Vigía…</string>
-    <string name="update_required">Actualización obligatoria</string>
-    <string name="install_instructions">Abre el APK descargado y confirma la instalación en Android. Tus datos siguen en Vigía.</string>
-    <string name="update_action">Toca para actualizar la aplicación</string>
     <string name="no_browser">Abre Vigía con un navegador compatible como Chrome.</string>
     <string name="retry">Reintentar</string>
     <string name="open_vigia">Abrir Vigía</string>

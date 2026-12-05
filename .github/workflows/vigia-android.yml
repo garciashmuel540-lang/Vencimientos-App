@@ -140,7 +140,10 @@ jobs:
                 any(.target.sha256_cert_fingerprints[]; gsub(":"; "") | ascii_downcase == $fingerprint))' \
             >/dev/null
           jq -n --argjson version "$VIGIA_VERSION_CODE" '{versionCode: $version}' \
-            > android-vigia/out/vigia-android.json
+            > android-vigia/out/vigia-android-update.json
+          # Older launchers treat the legacy feed as a mandatory minimum. Keep
+          # it permanently neutral so releases no longer lock those copies.
+          printf '%s\n' '{"versionCode":1}' > android-vigia/out/vigia-android.json
 
       - name: Publish the APK and its update manifest together
         if: steps.deployment.outputs.version != ''
@@ -167,5 +170,8 @@ jobs:
               --title "Vigía 1.0.$VIGIA_VERSION_CODE" \
               --notes 'Descarga Vigia.apk y confirma la instalación en Android.'
           fi
-          gh release upload "$tag" android-vigia/out/Vigia.apk android-vigia/out/vigia-android.json --clobber
+          gh release upload "$tag" \
+            android-vigia/out/Vigia.apk \
+            android-vigia/out/vigia-android.json \
+            android-vigia/out/vigia-android-update.json --clobber
           gh release edit "$tag" --draft=false --latest

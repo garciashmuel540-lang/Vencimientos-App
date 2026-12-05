@@ -146,7 +146,13 @@ function authPopupPlugin(): Plugin {
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
+// The build and the public version file must identify the same deployment.
+const vigiaWebVersion = process.env.VERCEL_GIT_COMMIT_SHA
+  ? createHash("sha256").update(process.env.VERCEL_GIT_COMMIT_SHA).digest("hex").slice(0, 20)
+  : "";
+
 export default defineConfig(({ command, isPreview }) => ({
+  define: { "import.meta.env.VITE_VIGIA_WEB_VERSION": JSON.stringify(vigiaWebVersion) },
   server: {
     host: "0.0.0.0",
     port: 8080,
@@ -167,7 +173,7 @@ export default defineConfig(({ command, isPreview }) => ({
         // Client asset hashes change whenever a new web version ships.
         const assets = Object.keys(bundle).filter(name => name.endsWith(".js")).sort();
         this.emitFile({type: "asset", fileName: "vigia-version.json", source: JSON.stringify({
-          version: createHash("sha256").update(process.env.VERCEL_GIT_COMMIT_SHA || assets.join("\n")).digest("hex").slice(0, 20)
+          version: vigiaWebVersion || createHash("sha256").update(assets.join("\n")).digest("hex").slice(0, 20)
         })});
       },
     },

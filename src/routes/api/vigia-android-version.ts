@@ -20,7 +20,7 @@ export const Route = createFileRoute("/api/vigia-android-version")({
             );
           }
         } catch {
-          // Keep a known update active during a temporary outage.
+          // Release information is advisory. An outage must not affect app access.
         }
         return new Response(null, { status: 503 });
       },
