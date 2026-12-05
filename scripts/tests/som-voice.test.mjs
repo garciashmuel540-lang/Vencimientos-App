@@ -249,7 +249,7 @@ test("Sôm-only Workspace audio stops if a segment cannot use the configured voi
   assert.deepEqual(spoken, [parts[0]]);
 });
 
-test("both speech providers receive the original warm Puck voice, never a default speaker", async (t) => {
+test("both Gemini speech paths preserve the approved conversational style and Puck voice", async (t) => {
   const previousKey = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = "test-only";
   t.after(() => {
@@ -261,11 +261,11 @@ test("both speech providers receive the original warm Puck voice, never a defaul
     if (url.endsWith("/interactions")) {
       assert.deepEqual(body.generation_config.speech_config, [{ voice: "Puck" }]);
       assert.equal(body.store, false);
-      assert.match(body.input[0].content[0].annotations[0].style, /alegría suave y un ritmo conversado/);
+      assert.match(body.input[0].content[0].annotations[0].style, /audio entre amigos.*voseo sutil.*sin alargar palabras ni exagerar el acento/);
       return new Response("{}", { status: 200 }); // Simulate no audio from the first provider.
     }
     assert.equal(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
-    assert.match(body.contents[0].parts[0].text, /alegría suave y un ritmo conversado/);
+    assert.match(body.contents[0].parts[0].text, /audio entre amigos.*voseo sutil.*sin alargar palabras ni exagerar el acento/);
     return Response.json({ candidates: [{ content: { parts: [{ inlineData: {
       mimeType: "audio/L16;rate=24000", data: Buffer.from([0, 0]).toString("base64"),
     } }] } }] });

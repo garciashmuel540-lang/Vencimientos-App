@@ -3,7 +3,9 @@ import { requestCedarPcm } from "./cedar-voice";
 
 const somVoice = "Puck";
 const style =
-  "Leé únicamente el texto en español latinoamericano con voz masculina de adulto joven, ligera, tierna y natural. Soná como si sonrieras un poquito, con calidez, alegría suave y un ritmo conversado. Pronunciá los números con claridad. Sôm se pronuncia som.";
+  "Leé únicamente el texto en español latinoamericano. " +
+  "Voz masculina joven, suave, ligera y cercana, como un audio entre amigos. Hablá con un ritmo natural y voseo sutil, sin alargar palabras ni exagerar el acento. Solo una media sonrisa en la última frase. " +
+  "Pronunciá los números con claridad. Sôm se pronuncia som.";
 
 type AudioPart = { type?: string; data?: string; mime_type?: string };
 
