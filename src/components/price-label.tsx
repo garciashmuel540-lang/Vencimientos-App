@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactElement } from "react";
 import { fitShelfSheet, defaultShelfSize, isShelfSize, shelfGrid, shelfLimits, type ShelfSize } from "@/lib/vigia/shelf-size";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import JsBarcode from "jsbarcode";
 import { ArrowLeft, Download, Minus, Plus, Printer, Share2, Trash2 } from "lucide-react";
@@ -16,9 +16,32 @@ import {
 } from "@/components/ui/sheet";
 import type { PriceLabelItem } from "@/lib/vigia/shelf-price";
 
+function fitShelfName(frame: HTMLElement, text: HTMLElement) {
+  const available = frame.getBoundingClientRect().height;
+  if (!available || !frame.clientWidth) return;
+
+  text.style.removeProperty("font-size");
+  const preferred = Number.parseFloat(getComputedStyle(text).fontSize);
+  const fits = () => text.getBoundingClientRect().height <= available + 0.01;
+  if (!Number.isFinite(preferred) || fits()) return;
+
+  // Use the browser's own line wrapping; the full name stays in the document.
+  let low = 0;
+  let high = preferred;
+  for (let i = 0; i < 12; i++) {
+    const candidate = (low + high) / 2;
+    text.style.fontSize = `${candidate}px`;
+    if (fits()) low = candidate;
+    else high = candidate;
+  }
+  text.style.fontSize = `${low}px`;
+}
+
 function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolean; size: ShelfSize }) {
   const { barcode, name, brand, presentation, amount } = item;
   const price = amount.toFixed(2);
+  const nameFrame = useRef<HTMLDivElement>(null);
+  const nameText = useRef<HTMLDivElement>(null);
   const drawBarcode = useCallback(
     (svg: SVGSVGElement | null) => {
       if (!svg) return;
@@ -38,6 +61,28 @@ function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolea
   const details = [brand, presentation]
     .filter((value) => value && !name?.toLowerCase().includes(value.toLowerCase()))
     .join(" · ");
+  useLayoutEffect(() => {
+    const frame = nameFrame.current;
+    const text = nameText.current;
+    if (!frame || !text) return;
+    if (large) {
+      text.style.removeProperty("font-size");
+      return;
+    }
+    let active = true;
+    const fit = () => { if (active) fitShelfName(frame, text); };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(frame);
+    void document.fonts?.ready.then(fit);
+    window.addEventListener("beforeprint", fit);
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.removeEventListener("beforeprint", fit);
+    };
+  }, [large, name, barcode, details, size.width, size.height]);
+
   const dimensions = large ? undefined : {
     width: `${size.width}mm`,
     height: `${size.height}mm`,
@@ -48,7 +93,9 @@ function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolea
     <article className="shelf-label" style={dimensions} data-compact={!large} aria-label="Etiqueta de precio">
       <div className="shelf-label-content">
         <div className="shelf-label-info">
-          <div className="shelf-label-name">{name || barcode}</div>
+          <div ref={nameFrame} className="shelf-label-name-frame">
+            <div ref={nameText} className="shelf-label-name">{name || barcode}</div>
+          </div>
           {details && <div className="shelf-label-detail">{details}</div>}
           <div className="shelf-label-code">
             {/^[ -~]+$/.test(barcode) && (
@@ -86,6 +133,8 @@ function PrintDestinations({ job, onBack }: { job: PrintJob; onBack: () => void 
     async function preparePdf() {
       try {
         const { createPriceLabelPdf } = await import("@/lib/vigia/price-label-pdf");
+        await document.fonts?.ready;
+        if (controller.signal.aborted) return;
         const file = await createPriceLabelPdf(labels, job.large, job.size, controller.signal);
         if (controller.signal.aborted) return;
         url = URL.createObjectURL(file);
@@ -364,7 +413,7 @@ export function PrintPriceLabels({
       </SheetContent>
       {open &&
         createPortal(
-          <div className="price-print-sheet" data-large={job?.large ?? large}>
+          <div className="price-print-sheet" aria-hidden="true" data-large={job?.large ?? large}>
             {printPages.map((page, index) => (
               <div key={index} className="price-print-page" style={{ gridTemplateColumns: `repeat(${grid.columns}, ${(job?.size ?? size).width}mm)` }}>
                 {page}

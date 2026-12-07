@@ -506,11 +506,15 @@ a,
 .shelf-label-content {
   --unit: var(--label-unit, 1cqw);
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   line-height: 1.1;
   min-height: 42cqw;
 }
-.shelf-label[data-compact="true"] .shelf-label-content { height: 100%; min-height: 0; }
+.shelf-label[data-compact="true"] .shelf-label-content {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
 .shelf-label-info {
   justify-content: center;
   min-width: 0;
@@ -519,25 +523,32 @@ a,
   padding: calc(2 * var(--unit));
   overflow-wrap: anywhere;
 }
-.shelf-label-name, .shelf-label-detail, .shelf-label-promotion strong {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.shelf-label-name-frame {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
 }
+.shelf-label[data-compact="true"] .shelf-label-name-frame { flex: 1 1 0; }
 .shelf-label-name {
-  -webkit-line-clamp: 2;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
   font-size: calc(10 * var(--unit));
-  line-height: 1.02;
+  line-height: 1.06;
   font-weight: 700;
 }
 .shelf-label-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
+  overflow: hidden;
   margin-top: calc(.7 * var(--unit));
   font-size: calc(4.1 * var(--unit));
+  flex-shrink: 0;
 }
-.shelf-label-promotion { margin-top: calc(.6 * var(--unit)); font-size: calc(3.2 * var(--unit)); }
-.shelf-label-promotion strong { -webkit-line-clamp: 1; }
 .shelf-label-code {
+  flex-shrink: 0;
   padding-top: calc(1.5 * var(--unit));
   text-align: center;
   font-size: calc(3.5 * var(--unit));
@@ -553,7 +564,15 @@ a,
   border-left: 1px solid #000;
 }
 .shelf-label-price svg { display: block; width: 100%; height: auto; max-height: 100%; fill: #000; }
-.price-print-sheet { display: none; }
+/* Lay out the paper copy off-screen so names also fit before native printing. */
+.price-print-sheet {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 215.9mm;
+  visibility: hidden;
+  pointer-events: none;
+}
 @page vigia-shelf { size: letter portrait; margin: 5mm; }
 @page vigia-labels { size: A4 portrait; margin: 10mm; }
 @media print {
@@ -563,7 +582,14 @@ a,
     padding: 0 !important;
     overflow: visible !important;
   }
-  .price-print-sheet { page: vigia-labels; display: block; font-size: 0; }
+  .price-print-sheet {
+    page: vigia-labels;
+    position: static;
+    width: auto;
+    visibility: visible;
+    display: block;
+    font-size: 0;
+  }
   .price-print-sheet[data-large="false"] { page: vigia-shelf; line-height: 0; }
   .price-print-sheet .shelf-label {
     display: inline-block;
