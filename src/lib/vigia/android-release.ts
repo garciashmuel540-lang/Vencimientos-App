@@ -1,3 +1,4 @@
+export const ANDROID_MARCAJE_ENTRY_KEY = "vigia:android:marcaje-entrada";
 export const ANDROID_PRIVATE_MARCAJE_KEY = "vigia:android:marcaje-privado";
 export const ANDROID_INSTALLED_KEY = "vigia:android:installed";
 

@@ -2,6 +2,7 @@ package app.vigia.android;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -38,6 +39,7 @@ public final class WorkspaceActivity extends Activity {
     private static final String MARCAJE_HOST = "marcajeampm.vercel.app";
     private static final int PICK_FILE = 501;
     private static final int MARCAJE_CAMERA = 502;
+    private static final int MARCAJE_LOCATION = 503;
     private static final List<String> ENTRY_PATHS = Arrays.asList(
             "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
             "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
@@ -46,24 +48,35 @@ public final class WorkspaceActivity extends Activity {
     private WebView workspace;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingCamera;
+    private GeolocationPermissions.Callback pendingLocation;
+    private String pendingLocationOrigin;
+    private boolean entryShortcutLoaded;
+    private AlertDialog locationPrompt;
+    private Boolean locationApproved;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Uri entry = getIntent().getData();
-        boolean privateMarcaje = entry != null && "vigia-marcaje".equals(entry.getScheme())
+        String path = entry == null ? null : entry.getPath();
+        boolean entryShortcut = "/entrada".equals(path);
+        boolean marcaje = entry != null && "vigia-marcaje".equals(entry.getScheme())
                 && MARCAJE_HOST.equals(entry.getHost())
-                && (entry.getPath() == null || entry.getPath().isEmpty() || "/".equals(entry.getPath()));
+                && (path == null || path.isEmpty() || "/".equals(path) || entryShortcut);
+        // Only the entry shortcut can request location, and only when Vigía's
+        // location-blocking preference explicitly allows it.
+        boolean locationAllowed = marcaje && entryShortcut
+                && "true".equals(getIntent().getStringExtra("permitir_ubicacion"));
         boolean workspaceEntry = entry != null && "vigia-workspace".equals(entry.getScheme())
                 && HOST.equals(entry.getHost()) && ENTRY_PATHS.contains(entry.getPath());
-        if (!privateMarcaje && !workspaceEntry) {
+        if (!marcaje && !workspaceEntry) {
             finish();
             return;
         }
 
         Uri destination = new Uri.Builder().scheme("https")
-                .authority(privateMarcaje ? MARCAJE_HOST : HOST)
-                .path(privateMarcaje ? "/" : entry.getPath()).build();
+                .authority(marcaje ? MARCAJE_HOST : HOST)
+                .path(marcaje ? "/" : entry.getPath()).build();
 
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -83,9 +96,9 @@ public final class WorkspaceActivity extends Activity {
         controls.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
         close.setTextSize(14);
         close.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        if (privateMarcaje) {
+        if (marcaje) {
             TextView status = new TextView(this);
-            status.setText("Ubicación bloqueada");
+            status.setText(locationAllowed ? "Marcar entrada" : "Ubicación bloqueada");
             status.setGravity(Gravity.CENTER);
             status.setTextSize(14);
             controls.addView(status, new LinearLayout.LayoutParams(0, dp(48), 1));
@@ -104,8 +117,9 @@ public final class WorkspaceActivity extends Activity {
         }
         screen.addView(controls);
 
-        final String mobileStyles = privateMarcaje ? "" : readAsset("workspace-mobile.css");
-        final String frameScript = privateMarcaje ? "" : readAsset("workspace-frames.js");
+        final String mobileStyles = marcaje ? "" : readAsset("workspace-mobile.css");
+        final String frameScript = marcaje ? "" : readAsset("workspace-frames.js");
+        final String entryScript = marcaje && entryShortcut ? readAsset("marcaje-entry.js") : "";
         workspace = new WebView(this);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -113,12 +127,17 @@ public final class WorkspaceActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(false);
         settings.setAllowFileAccess(false);
-        if (privateMarcaje) settings.setGeolocationEnabled(false);
+        settings.setGeolocationEnabled(locationAllowed);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         workspace.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 applyMobileStyles(view, url, mobileStyles, frameScript);
+                if (!entryScript.isEmpty() && !entryShortcutLoaded && url != null
+                        && isMarcaje(Uri.parse(url)) && "/".equals(Uri.parse(url).getPath())) {
+                    entryShortcutLoaded = true;
+                    view.evaluateJavascript(entryScript, null);
+                }
             }
 
             @Override
@@ -129,7 +148,7 @@ public final class WorkspaceActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
-                if (privateMarcaje) return !isMarcaje(request.getUrl());
+                if (marcaje) return !isMarcaje(request.getUrl());
                 if (isWorkspace(request.getUrl())) return false;
                 if (request.hasGesture() && "https".equals(request.getUrl().getScheme())) {
                     openBrowser(request.getUrl());
@@ -140,18 +159,45 @@ public final class WorkspaceActivity extends Activity {
         workspace.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
-                callback.invoke(origin, false, false);
+                if (!locationAllowed || !isMarcajePage() || !isMarcaje(Uri.parse(origin))) {
+                    callback.invoke(origin, false, false);
+                } else if (locationApproved != null) {
+                    callback.invoke(origin, locationApproved && hasLocationPermission(), false);
+                } else if (pendingLocation == null && pendingCamera == null) {
+                    pendingLocation = callback;
+                    pendingLocationOrigin = origin;
+                    locationPrompt = new AlertDialog.Builder(WorkspaceActivity.this)
+                            .setTitle("Compartir ubicación con Marcaje")
+                            .setMessage("Marcaje solicita la ubicación del celular para esta entrada.")
+                            .setNegativeButton("Bloquear", (dialog, which) -> finishLocationRequest(false))
+                            .setPositiveButton("Compartir", (dialog, which) -> {
+                                if (hasLocationPermission()) finishLocationRequest(true);
+                                else requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION}, MARCAJE_LOCATION);
+                            })
+                            .setOnCancelListener(dialog -> finishLocationRequest(false))
+                            .show();
+                } else {
+                    callback.invoke(origin, false, false);
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsHidePrompt() {
+                if (locationPrompt != null) locationPrompt.dismiss();
+                locationPrompt = null;
+                finishLocationRequest(false);
             }
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                if (!privateMarcaje || !canUseMarcajeCamera(request)) {
+                if (!marcaje || !canUseMarcajeCamera(request)) {
                     request.deny();
                     return;
                 }
                 if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                     request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
-                } else if (pendingCamera == null) {
+                } else if (pendingCamera == null && pendingLocation == null) {
                     pendingCamera = request;
                     requestPermissions(new String[]{Manifest.permission.CAMERA}, MARCAJE_CAMERA);
                 } else {
@@ -224,15 +270,38 @@ public final class WorkspaceActivity extends Activity {
                 && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
-    private boolean canUseMarcajeCamera(PermissionRequest request) {
+    private boolean isMarcajePage() {
         String url = workspace.getUrl();
-        return url != null && isMarcaje(Uri.parse(url)) && isMarcaje(request.getOrigin())
+        return url != null && isMarcaje(Uri.parse(url));
+    }
+
+    private boolean canUseMarcajeCamera(PermissionRequest request) {
+        return isMarcajePage() && isMarcaje(request.getOrigin())
                 && Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void finishLocationRequest(boolean allowed) {
+        if (pendingLocation == null) return;
+        GeolocationPermissions.Callback callback = pendingLocation;
+        String origin = pendingLocationOrigin;
+        pendingLocation = null;
+        pendingLocationOrigin = null;
+        locationApproved = allowed;
+        callback.invoke(origin, allowed, false);
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == MARCAJE_LOCATION) {
+            finishLocationRequest(isMarcajePage() && hasLocationPermission());
+            return;
+        }
         if (requestCode != MARCAJE_CAMERA || pendingCamera == null) return;
         PermissionRequest request = pendingCamera;
         pendingCamera = null;
@@ -281,6 +350,8 @@ public final class WorkspaceActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (locationPrompt != null) locationPrompt.dismiss();
+        finishLocationRequest(false);
         if (pendingCamera != null) {
             pendingCamera.deny();
             pendingCamera = null;

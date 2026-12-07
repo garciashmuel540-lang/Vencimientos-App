@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ANDROID_INSTALLED_KEY,
+  ANDROID_MARCAJE_ENTRY_KEY,
   ANDROID_PRIVATE_MARCAJE_KEY,
   androidReleaseApk,
   parseAndroidVersion,
@@ -20,6 +21,8 @@ export const ANDROID_UPDATE_BOOT = `
       sessionStorage.setItem("${ANDROID_INSTALLED_KEY}", version);
       if (params.get("vigiaMarcajePrivado") === "1") sessionStorage.setItem("${ANDROID_PRIVATE_MARCAJE_KEY}", "1");
       else sessionStorage.removeItem("${ANDROID_PRIVATE_MARCAJE_KEY}");
+      if (params.get("vigiaMarcajeEntrada") === "1") sessionStorage.setItem("${ANDROID_MARCAJE_ENTRY_KEY}", "1");
+      else sessionStorage.removeItem("${ANDROID_MARCAJE_ENTRY_KEY}");
     }
     sessionStorage.removeItem("vigia:android:required");
   } catch {}
