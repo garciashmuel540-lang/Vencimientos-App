@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ANDROID_INSTALLED_KEY,
+  ANDROID_PRIVATE_MARCAJE_KEY,
   androidReleaseApk,
   parseAndroidVersion,
   parseWebVersion,
@@ -13,8 +14,13 @@ const WEB_VERSION = parseWebVersion(import.meta.env.VITE_VIGIA_WEB_VERSION);
 // Save the launch marker before hydration, in case sign-in redirects immediately.
 export const ANDROID_UPDATE_BOOT = `
   try {
-    const version = new URLSearchParams(location.search).get("vigiaAndroid");
-    if (version && /^\\d{1,10}$/.test(version)) sessionStorage.setItem("${ANDROID_INSTALLED_KEY}", version);
+    const params = new URLSearchParams(location.search);
+    const version = params.get("vigiaAndroid");
+    if (version && /^\\d{1,10}$/.test(version)) {
+      sessionStorage.setItem("${ANDROID_INSTALLED_KEY}", version);
+      if (params.get("vigiaMarcajePrivado") === "1") sessionStorage.setItem("${ANDROID_PRIVATE_MARCAJE_KEY}", "1");
+      else sessionStorage.removeItem("${ANDROID_PRIVATE_MARCAJE_KEY}");
+    }
     sessionStorage.removeItem("vigia:android:required");
   } catch {}
 `;

@@ -117,6 +117,7 @@ public final class MainActivity extends Activity {
         Uri.Builder url = Uri.parse(SITE).buildUpon();
         if (!BuildConfig.DEBUG) {
             url.appendQueryParameter("vigiaAndroid", Integer.toString(BuildConfig.VERSION_CODE));
+            url.appendQueryParameter("vigiaMarcajePrivado", "1");
         }
         Uri uri = url.build();
         String provider = CustomTabsClient.getPackageName(

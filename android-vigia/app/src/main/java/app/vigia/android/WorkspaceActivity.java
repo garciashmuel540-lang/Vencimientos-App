@@ -1,14 +1,18 @@
 package app.vigia.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.graphics.Typeface;
 import android.view.View;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowInsets;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -17,6 +21,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.view.Gravity;
 
 import org.json.JSONObject;
 
@@ -29,7 +35,9 @@ import java.util.List;
 
 public final class WorkspaceActivity extends Activity {
     private static final String HOST = "workspace-app-63o.pages.dev";
+    private static final String MARCAJE_HOST = "marcajeampm.vercel.app";
     private static final int PICK_FILE = 501;
+    private static final int MARCAJE_CAMERA = 502;
     private static final List<String> ENTRY_PATHS = Arrays.asList(
             "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
             "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
@@ -37,20 +45,25 @@ public final class WorkspaceActivity extends Activity {
 
     private WebView workspace;
     private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingCamera;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Uri entry = getIntent().getData();
-        if (entry == null || !"vigia-workspace".equals(entry.getScheme())
-                || !HOST.equals(entry.getHost()) || entry.getPath() == null
-                || !ENTRY_PATHS.contains(entry.getPath())) {
+        boolean privateMarcaje = entry != null && "vigia-marcaje".equals(entry.getScheme())
+                && MARCAJE_HOST.equals(entry.getHost())
+                && (entry.getPath() == null || entry.getPath().isEmpty() || "/".equals(entry.getPath()));
+        boolean workspaceEntry = entry != null && "vigia-workspace".equals(entry.getScheme())
+                && HOST.equals(entry.getHost()) && ENTRY_PATHS.contains(entry.getPath());
+        if (!privateMarcaje && !workspaceEntry) {
             finish();
             return;
         }
 
-        Uri destination = new Uri.Builder().scheme("https").authority(HOST)
-                .path(entry.getPath()).build();
+        Uri destination = new Uri.Builder().scheme("https")
+                .authority(privateMarcaje ? MARCAJE_HOST : HOST)
+                .path(privateMarcaje ? "/" : entry.getPath()).build();
 
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -68,23 +81,31 @@ public final class WorkspaceActivity extends Activity {
         close.setAllCaps(false);
         close.setOnClickListener(view -> finish());
         controls.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Button browser = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        browser.setText("Abrir en navegador");
-        browser.setAllCaps(false);
-        browser.setOnClickListener(view -> {
-            String url = workspace.getUrl();
-            Uri current = url == null ? destination : Uri.parse(url);
-            openBrowser(isWorkspace(current) ? current : destination);
-        });
-        controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
-        for (Button button : new Button[]{close, browser}) {
-            button.setTextSize(14);
-            button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        close.setTextSize(14);
+        close.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        if (privateMarcaje) {
+            TextView status = new TextView(this);
+            status.setText("Ubicación bloqueada");
+            status.setGravity(Gravity.CENTER);
+            status.setTextSize(14);
+            controls.addView(status, new LinearLayout.LayoutParams(0, dp(48), 1));
+        } else {
+            Button browser = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            browser.setText("Abrir en navegador");
+            browser.setAllCaps(false);
+            browser.setTextSize(14);
+            browser.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            browser.setOnClickListener(view -> {
+                String url = workspace.getUrl();
+                Uri current = url == null ? destination : Uri.parse(url);
+                openBrowser(isWorkspace(current) ? current : destination);
+            });
+            controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
         screen.addView(controls);
 
-        final String mobileStyles = readAsset("workspace-mobile.css");
-        final String frameScript = readAsset("workspace-frames.js");
+        final String mobileStyles = privateMarcaje ? "" : readAsset("workspace-mobile.css");
+        final String frameScript = privateMarcaje ? "" : readAsset("workspace-frames.js");
         workspace = new WebView(this);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -92,6 +113,7 @@ public final class WorkspaceActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(false);
         settings.setAllowFileAccess(false);
+        if (privateMarcaje) settings.setGeolocationEnabled(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         workspace.setWebViewClient(new WebViewClient() {
             @Override
@@ -106,7 +128,9 @@ public final class WorkspaceActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (!request.isForMainFrame() || isWorkspace(request.getUrl())) return false;
+                if (!request.isForMainFrame()) return false;
+                if (privateMarcaje) return !isMarcaje(request.getUrl());
+                if (isWorkspace(request.getUrl())) return false;
                 if (request.hasGesture() && "https".equals(request.getUrl().getScheme())) {
                     openBrowser(request.getUrl());
                 }
@@ -114,6 +138,32 @@ public final class WorkspaceActivity extends Activity {
             }
         });
         workspace.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, false, false);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                if (!privateMarcaje || !canUseMarcajeCamera(request)) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else if (pendingCamera == null) {
+                    pendingCamera = request;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, MARCAJE_CAMERA);
+                } else {
+                    request.deny();
+                }
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingCamera == request) pendingCamera = null;
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                     FileChooserParams params) {
@@ -169,6 +219,31 @@ public final class WorkspaceActivity extends Activity {
                 && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
+    private static boolean isMarcaje(Uri uri) {
+        return "https".equals(uri.getScheme()) && MARCAJE_HOST.equals(uri.getHost())
+                && (uri.getPort() == -1 || uri.getPort() == 443);
+    }
+
+    private boolean canUseMarcajeCamera(PermissionRequest request) {
+        String url = workspace.getUrl();
+        return url != null && isMarcaje(Uri.parse(url)) && isMarcaje(request.getOrigin())
+                && Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != MARCAJE_CAMERA || pendingCamera == null) return;
+        PermissionRequest request = pendingCamera;
+        pendingCamera = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
+                && canUseMarcajeCamera(request)) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        } else {
+            request.deny();
+        }
+    }
+
     private void openBrowser(Uri uri) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
@@ -206,6 +281,10 @@ public final class WorkspaceActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pendingCamera != null) {
+            pendingCamera.deny();
+            pendingCamera = null;
+        }
         finishFileChoice(null);
         if (workspace != null) {
             workspace.stopLoading();
