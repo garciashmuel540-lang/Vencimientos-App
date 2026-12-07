@@ -38,7 +38,7 @@ const code = stripTypeScriptTypes(
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
     ),
 );
-const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceHistory, requestWorkspaceTable, useTestDb, useTestVigiaAuth } =
+const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
@@ -265,4 +265,77 @@ test("verificar la conexión conserva el perfil de tienda aunque no haya ID de a
   });
   assert.equal(workspaceNoticeAccount("owner"), null);
   assert.equal(workspaceStoreAccount("other-owner"), null);
+});
+
+test("la consulta fresca toma el cambio de hoy y conserva los otros precios", async (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => delete globalThis.window);
+  saveWorkspacePriceSession("example-session", false);
+  const catalog = [row("botella", "123", 55), row("lata", "222", 46), row("otro", "333", 20)];
+  const { writes } = setup(catalog, []);
+  const today = workspacePriceDate();
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    assert.equal(new URL(url).searchParams.get("offset"), "0");
+    assert.equal(request.headers["x-sesion"], "example-session");
+    assert.equal(request.cache, "no-store");
+    return Response.json([
+      { fecha: today, cod: "000123", precio_antes: 55, precio_despues: 59 },
+      { fecha: today, cod: "222", precio_antes: 46, precio_despues: 49 },
+      { fecha: workspacePriceDate(Date.now() - 86400000), cod: "123", precio_antes: 53, precio_despues: 55 },
+    ]);
+  });
+  assert.deepEqual(await applyWorkspacePriceChanges(await readWorkspacePriceChanges()), new Map([["123", 59], ["222", 49]]));
+  assert.deepEqual(catalog.map((entry) => entry.priceC), [59, 49, 20]);
+  assert.deepEqual(writes, ["123", "222"]);
+});
+
+test("el refresco arranca sin tocar un botón y se suspende si la pantalla se oculta", (t) => {
+  const page = new EventTarget();
+  const browser = new EventTarget();
+  page.visibilityState = "visible";
+  let now = 0;
+  let tick;
+  let timerCleared = false;
+  browser.setInterval = (callback, interval) => {
+    assert.equal(interval, 120_000);
+    tick = callback;
+    return 1;
+  };
+  browser.clearInterval = (id) => { timerCleared = id === 1; };
+  globalThis.document = page;
+  globalThis.window = browser;
+  t.after(() => { delete globalThis.document; delete globalThis.window; });
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  const stop = watchWorkspacePrices(() => calls++);
+  assert.equal(calls, 1);
+  browser.dispatchEvent(new Event("focus"));
+  assert.equal(calls, 1);
+  now += 120_000;
+  page.visibilityState = "hidden";
+  tick();
+  assert.equal(calls, 1);
+  page.visibilityState = "visible";
+  page.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(calls, 2);
+  now += 120_000;
+  tick();
+  assert.equal(calls, 3);
+  stop();
+  now += 120_000;
+  browser.dispatchEvent(new Event("online"));
+  assert.equal(calls, 3);
+  assert.equal(timerCleared, true);
+});
+
+test("descarta una respuesta de precios cuando cambia la sesión", async (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => delete globalThis.window);
+  saveWorkspacePriceSession("old-session", false);
+  t.mock.method(globalThis, "fetch", async () => {
+    saveWorkspacePriceSession("new-session", false);
+    return Response.json([{ cod: "123", precio_antes: 55, precio_despues: 59 }]);
+  });
+  await assert.rejects(readWorkspacePriceHistory(), /Volvé a conectar/);
+  assert.equal(workspacePriceSession(), "new-session");
 });

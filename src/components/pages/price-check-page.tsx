@@ -1,6 +1,6 @@
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pencil, Plus, RefreshCw, ScanBarcode, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
@@ -23,6 +23,7 @@ import {
   applyWorkspacePriceChanges,
   connectWorkspacePrices,
   readWorkspacePriceChanges,
+  watchWorkspacePrices,
   workspacePriceBarcode,
 } from "@/lib/vigia/workspace-prices";
 import { getRecentlyExpiredWorkspacePromotion } from "@/lib/vigia/workspace-promotions";
@@ -63,6 +64,7 @@ export function PriceCheckPage() {
   const [reviewing, setReviewing] = useState(false);
   const [pending, setPending] = useState(0);
   const pendingReads = useRef(0);
+  const priceSync = useRef<Promise<void> | null>(null);
   const lookupVersion = useRef(0);
   const labelCount = labels.reduce((total, row) => total + row.copies, 0);
 
@@ -104,6 +106,7 @@ export function PriceCheckPage() {
     }
 
     try {
+      await priceSync.current;
       const [product, promo] = await Promise.all([
         lookupProduct(c),
         useVigiaStore.getState().getActivePromotion(c),
@@ -132,48 +135,78 @@ export function PriceCheckPage() {
     username: string;
     password: string;
     rememberOnDevice: boolean;
-  }) {
+  }, automatic = false) {
+    if (priceSync.current) return priceSync.current;
     if (!credentials && !workspacePriceSession()) {
-      setConnectingWorkspace(true);
+      if (!automatic) setConnectingWorkspace(true);
       return;
     }
-    setUpdatingWorkspace(true);
-    setWorkspaceSummary("");
-    try {
-      if (credentials) {
-        await connectWorkspacePrices(
-          credentials.username,
-          credentials.password,
-          credentials.rememberOnDevice,
-        );
-        setConnectingWorkspace(false);
-      }
-      const updated = await applyWorkspacePriceChanges(await readWorkspacePriceChanges());
-      await useVigiaStore.getState().refresh();
-      setLabels((previous) =>
-        previous.map((label) => {
-          const target = updated.get(workspacePriceBarcode(label.barcode));
-          if (label.promotion || target === undefined || target === label.amount) return label;
-          return { ...label, amount: target };
-        }),
-      );
-      setResult((previous) => {
-        if (!previous) return previous;
-        const priceC = updated.get(workspacePriceBarcode(previous.barcode));
-        return priceC === undefined || priceC === previous.priceC ? previous : { ...previous, priceC };
-      });
-      setWorkspaceSummary(
-        updated.size
-          ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
-          : "No hay cambios de precio pendientes para los productos de Vigía.",
-      );
-    } catch (error) {
-      if (!workspacePriceSession()) setConnectingWorkspace(true);
-      toast.error(error instanceof Error ? error.message : "No se pudieron actualizar los precios.");
-    } finally {
-      setUpdatingWorkspace(false);
+    if (!automatic) {
+      setUpdatingWorkspace(true);
+      setWorkspaceSummary("");
     }
+    const sync = async () => {
+      try {
+        if (credentials) {
+          await connectWorkspacePrices(
+            credentials.username,
+            credentials.password,
+            credentials.rememberOnDevice,
+          );
+          setConnectingWorkspace(false);
+        }
+        const token = workspacePriceSession();
+        const changes = await readWorkspacePriceChanges();
+        if (!token || workspacePriceSession() !== token) return;
+        const updated = await applyWorkspacePriceChanges(changes);
+        if (updated.size) await useVigiaStore.getState().refresh();
+        setLabels((previous) =>
+          previous.map((label) => {
+            const target = updated.get(workspacePriceBarcode(label.barcode));
+            if (label.promotion || target === undefined || target === label.amount) return label;
+            return { ...label, amount: target };
+          }),
+        );
+        setResult((previous) => {
+          if (!previous) return previous;
+          const priceC = updated.get(workspacePriceBarcode(previous.barcode));
+          return priceC === undefined || priceC === previous.priceC ? previous : { ...previous, priceC };
+        });
+        const time = new Date().toLocaleTimeString("es-NI", {
+          timeZone: "America/Managua",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        setWorkspaceSummary(
+          `Workspace consultado a las ${time}. ` +
+            (updated.size
+              ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
+              : "No hubo cambios aplicados al catálogo de Vigía."),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "No se pudieron actualizar los precios.";
+        setWorkspaceSummary(`${message} Los precios guardados siguen disponibles; no se confirmaron con Workspace.`);
+        if (!automatic) {
+          if (!workspacePriceSession()) setConnectingWorkspace(true);
+          toast.error(message);
+        }
+      } finally {
+        if (!automatic) setUpdatingWorkspace(false);
+      }
+    };
+    const request = sync().finally(() => {
+      priceSync.current = null;
+    });
+    priceSync.current = request;
+    return request;
   }
+
+  const refreshConnectedPrices = useEffectEvent(() => {
+    if (pendingReads.current || reviewing || adding || editingPrice || connectingWorkspace) return;
+    void updateFromWorkspace(undefined, true);
+  });
+
+  useEffect(() => watchWorkspacePrices(() => refreshConnectedPrices()), []);
 
   function reset() {
     setCode(null);
@@ -224,7 +257,7 @@ export function PriceCheckPage() {
             {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precio"}
           </Button>
           <p className="text-sm text-muted-foreground" role="status">
-            {workspaceSummary || "Aplica subidas y rebajas del precio al consumidor de los últimos 7 días."}
+            {workspaceSummary || "Conectá Workspace para consultar los cambios de precio al abrir esta pantalla."}
           </p>
         </section>
         <div className="mb-4 grid grid-cols-2 gap-2">
