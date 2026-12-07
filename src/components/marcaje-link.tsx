@@ -1,17 +1,25 @@
 import { useEffect, useState, type ComponentProps } from "react";
-import { ANDROID_PRIVATE_MARCAJE_KEY } from "@/lib/vigia/android-release";
+import { ANDROID_MARCAJE_ENTRY_KEY, ANDROID_PRIVATE_MARCAJE_KEY } from "@/lib/vigia/android-release";
 
 export const marcajeUrl = "https://marcajeampm.vercel.app/";
 const marcajePrivateIntent =
   "intent://marcajeampm.vercel.app/#Intent;scheme=vigia-marcaje;package=app.vigia.android;end";
+function marcajeEntryIntent(blocked: boolean) {
+  return `intent://marcajeampm.vercel.app/entrada#Intent;scheme=vigia-marcaje;package=app.vigia.android;S.permitir_ubicacion=${!blocked};end`;
+}
+
 const blockedKey = "vigia:marcaje:block-location";
 
-export function privateMarcajeAvailable() {
+function supportsMarcaje(key: string) {
   try {
-    return sessionStorage.getItem(ANDROID_PRIVATE_MARCAJE_KEY) === "1";
+    return sessionStorage.getItem(key) === "1";
   } catch {
     return false;
   }
+}
+
+export function privateMarcajeAvailable() {
+  return supportsMarcaje(ANDROID_PRIVATE_MARCAJE_KEY);
 }
 
 export function marcajeLocationBlocked() {
@@ -28,26 +36,33 @@ export function setMarcajeLocationBlocked(blocked: boolean) {
 
 type MarcajeLinkProps = Omit<ComponentProps<"a">, "href" | "target" | "rel"> & {
   locationBlocked?: boolean;
+  entry?: boolean;
 };
 
-export function MarcajeLink({ locationBlocked, ...props }: MarcajeLinkProps) {
+export function MarcajeLink({ locationBlocked, entry, ...props }: MarcajeLinkProps) {
   const [savedBlocked, setSavedBlocked] = useState(false);
+  const [entryAvailable, setEntryAvailable] = useState(false);
   useEffect(() => {
-    if (locationBlocked === undefined) {
-      setSavedBlocked(marcajeLocationBlocked());
-    }
+    if (locationBlocked === undefined) setSavedBlocked(marcajeLocationBlocked());
+    setEntryAvailable(supportsMarcaje(ANDROID_MARCAJE_ENTRY_KEY));
   }, [locationBlocked]);
   const blocked = locationBlocked ?? savedBlocked;
+  const useEntry = entry && entryAvailable;
+  const embedded = useEntry || blocked;
   return (
     <a
       {...props}
-      href={blocked ? marcajePrivateIntent : marcajeUrl}
-      target={blocked ? undefined : "_blank"}
-      rel={blocked ? undefined : "noopener noreferrer"}
+      href={useEntry ? marcajeEntryIntent(blocked) : blocked ? marcajePrivateIntent : marcajeUrl}
+      target={embedded ? undefined : "_blank"}
+      rel={embedded ? undefined : "noopener noreferrer"}
       onClick={(event) => {
         props.onClick?.(event);
+        if (event.defaultPrevented) return;
         const protectedNow = blocked || marcajeLocationBlocked();
-        if (!event.defaultPrevented && protectedNow) {
+        if (entry && supportsMarcaje(ANDROID_MARCAJE_ENTRY_KEY)) {
+          event.preventDefault();
+          window.location.assign(marcajeEntryIntent(protectedNow));
+        } else if (protectedNow) {
           event.preventDefault();
           if (privateMarcajeAvailable()) window.location.assign(marcajePrivateIntent);
           else window.location.assign("/workspace");

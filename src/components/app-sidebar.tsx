@@ -13,6 +13,7 @@ import {
   MessageCircle,
   LayoutGrid,
   LogOut,
+  LogIn,
   Package,
   ScanBarcode,
   Store,
@@ -20,6 +21,7 @@ import {
   Tag,
   UtensilsCrossed,
 } from "lucide-react";
+import { MarcajeLink } from "@/components/marcaje-link";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useSupabaseAuth, signOutSupabase } from "@/lib/auth/supabase-auth";
 import { toast } from "sonner";
@@ -112,6 +114,9 @@ export function AppSidebar({ open, onClose }: Props) {
           <div className="mx-3 mt-3 border-t pt-3">
             <h3 className="px-2 pb-1 text-xs font-semibold text-muted-foreground">Accesos rápidos</h3>
             <div className="grid grid-cols-2 gap-1">
+              <MarcajeLink entry onClick={onClose} className={shortcutClass}>
+                <LogIn aria-hidden="true" className="size-4 shrink-0 text-primary" /> Marcar entrada
+              </MarcajeLink>
               <Link to="/inventario" search={{ estado: "soon" }} onClick={onClose} className={shortcutClass}>
                 <CalendarClock className="size-4 shrink-0 text-primary" /> Por vencer
               </Link>

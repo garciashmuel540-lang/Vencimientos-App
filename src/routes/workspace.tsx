@@ -8,6 +8,7 @@ import {
   Clock3,
   ExternalLink,
   FileText,
+  LogIn,
   LayoutDashboard,
   Map,
   MessageCircle,
@@ -120,6 +121,11 @@ function WorkspacePage() {
                 <li key={path ?? href}>
                   {href !== undefined ? (
                     <>
+                      <MarcajeLink entry locationBlocked={marcajeBlocked} className={shortcutClass}>
+                        <LogIn aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                        <span className="flex-1">Marcar entrada</span>
+                        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      </MarcajeLink>
                       <MarcajeLink locationBlocked={marcajeBlocked} className={shortcutClass}>
                         <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
                         <span className="flex-1">{label}</span>
