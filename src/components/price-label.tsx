@@ -14,21 +14,10 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { formatDate } from "@/lib/vigia/dates";
-import type { LookupResult, Promotion } from "@/lib/vigia/types";
-
-export function makePriceLabel(product: LookupResult, promotion: Promotion | null) {
-  const amount = promotion?.priceNow ?? product.priceC;
-  if (!product.found || typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
-    return null;
-  const { barcode, name, brand, presentation } = product;
-  return { barcode, name, brand, presentation, amount, promotion };
-}
-
-export type PriceLabelItem = NonNullable<ReturnType<typeof makePriceLabel>> & { copies: number };
+import type { PriceLabelItem } from "@/lib/vigia/shelf-price";
 
 function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolean; size: ShelfSize }) {
-  const { barcode, name, brand, presentation, amount, promotion } = item;
+  const { barcode, name, brand, presentation, amount } = item;
   const price = amount.toFixed(2);
   const drawBarcode = useCallback(
     (svg: SVGSVGElement | null) => {
@@ -61,13 +50,6 @@ function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolea
         <div className="shelf-label-info">
           <div className="shelf-label-name">{name || barcode}</div>
           {details && <div className="shelf-label-detail">{details}</div>}
-          {promotion && (
-            <div className="shelf-label-promotion">
-              <strong>Promoción{promotion.dynamic && ` · ${promotion.dynamic}`}</strong>
-              {promotion.startDate && <div>Desde el {formatDate(promotion.startDate)}</div>}
-              {promotion.endDate && <div>Hasta el {formatDate(promotion.endDate)}</div>}
-            </div>
-          )}
           <div className="shelf-label-code">
             {/^[ -~]+$/.test(barcode) && (
               <svg className="shelf-barcode" ref={drawBarcode} aria-hidden="true" preserveAspectRatio="none" />
@@ -288,7 +270,7 @@ export function PrintPriceLabels({
             <SheetHeader>
               <SheetTitle>{onCopies ? "Etiquetas para imprimir" : title}</SheetTitle>
               <SheetDescription>
-                Revisá las etiquetas antes de elegir una impresora o una app de impresión.
+                Las etiquetas de góndola imprimen el precio al consumidor, sin promociones.
               </SheetDescription>
             </SheetHeader>
             <label className="flex flex-col gap-1 text-sm font-medium">
