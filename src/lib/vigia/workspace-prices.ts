@@ -72,12 +72,35 @@ export type WorkspacePriceRecord = Change & {
 export const workspacePriceBarcode = (barcode: string) =>
   barcode.replace(/\s/g, "").replace(/^0+(?=\d)/, "");
 
+// Refresh only while a price screen is visible; do not run any background jobs.
+export function watchWorkspacePrices(refresh: () => void) {
+  let lastAttempt = -Infinity;
+  const check = () => {
+    if (document.visibilityState !== "visible" || Date.now() - lastAttempt < 10_000) return;
+    lastAttempt = Date.now();
+    refresh();
+  };
+  check();
+  const timer = window.setInterval(check, 120_000);
+  window.addEventListener("focus", check);
+  window.addEventListener("online", check);
+  document.addEventListener("visibilitychange", check);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", check);
+    window.removeEventListener("online", check);
+    document.removeEventListener("visibilitychange", check);
+  };
+}
+
+export function workspacePriceDate(time = Date.now()) {
+  return new Date(time).toLocaleDateString("sv-SE", { timeZone: "America/Managua" });
+}
+
 export async function readWorkspacePriceHistory() {
   const token = workspacePriceSession();
   if (!token) throw new Error("Conectá tu cuenta de Workspace.");
-  const since = new Date(Date.now() - 6 * 86400000).toLocaleDateString("sv-SE", {
-    timeZone: "America/Managua",
-  });
+  const since = workspacePriceDate(Date.now() - 6 * 86400000);
   const query = new URLSearchParams({
     select: "fecha,cod,precio_antes,precio_despues,descripcion,proveedor",
     fecha: `gte.${since}`,
@@ -93,12 +116,15 @@ export async function readWorkspacePriceHistory() {
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
+    if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
     if ([401, 403].includes(response.status)) {
       disconnectWorkspacePrices(token);
       throw new Error("La sesión de Workspace venció. Volvé a conectarte.");
     }
     if (!response.ok) throw new Error("No se pudo leer el historial de Workspace.");
     const page: WorkspacePriceRecord[] = await response.json();
+    if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+    if (!Array.isArray(page)) throw new Error("Workspace no devolvió un historial de precios válido.");
     records.push(...page);
     if (page.length < 500) return records;
   }

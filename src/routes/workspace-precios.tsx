@@ -1,6 +1,7 @@
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,8 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import {
   connectWorkspacePrices,
   readWorkspacePriceHistory,
+  watchWorkspacePrices,
+  workspacePriceDate,
   type WorkspacePriceRecord,
 } from "@/lib/vigia/workspace-prices";
 import { disconnectWorkspacePrices, workspacePriceSession, workspaceStoreAccount } from "@/lib/vigia/workspace-session";
@@ -30,15 +33,22 @@ function WorkspacePricesPage() {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const [period, setPeriod] = useState<"today" | "week">("today");
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  const loading = useRef(false);
   const account = connected && user?.id ? workspaceStoreAccount(user.id) : null;
   const verified = Boolean(account?.workspaceRole && account.username);
+  const today = workspacePriceDate();
+  const visibleRecords = records?.filter((record) => period === "week" || record.fecha.slice(0, 10) === today);
 
   useEffect(() => {
     if (verificar) setCheckingConnection(true);
   }, [verificar]);
 
-  async function load(credentials?: FormData) {
-    setBusy(true);
+  async function load(credentials?: FormData, automatic = false) {
+    if (loading.current) return;
+    loading.current = true;
+    if (!automatic) setBusy(true);
     setError("");
     try {
       if (credentials) {
@@ -49,14 +59,27 @@ function WorkspacePricesPage() {
         );
         setCheckingConnection(false);
       }
-      if (workspacePriceSession()) setRecords(await readWorkspacePriceHistory());
+      if (workspacePriceSession()) {
+        setRecords(await readWorkspacePriceHistory());
+        setCheckedAt(new Date().toLocaleTimeString("es-NI", {
+          timeZone: "America/Managua", hour: "2-digit", minute: "2-digit",
+        }));
+      } else {
+        setRecords(null);
+        setCheckedAt(null);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo consultar Workspace.");
     } finally {
+      loading.current = false;
       setConnected(Boolean(workspacePriceSession()));
       setBusy(false);
     }
   }
+
+  const refreshPrices = useEffectEvent(() => {
+    if (!checkingConnection && !verificar && workspacePriceSession()) void load(undefined, true);
+  });
 
   useEffect(() => {
     if (verificar) {
@@ -65,6 +88,7 @@ function WorkspacePricesPage() {
     } else {
       void load();
     }
+    return watchWorkspacePrices(() => refreshPrices());
   }, [verificar]);
 
   function signIn(event: FormEvent<HTMLFormElement>) {
@@ -87,6 +111,9 @@ function WorkspacePricesPage() {
           <Button asChild variant="outline">
             <Link to="/precio">Ir a Actualizar precio</Link>
           </Button>
+          <Button asChild variant="outline">
+            <WorkspacePortalLink path="/cambios-precio">Ver en Workspace</WorkspacePortalLink>
+          </Button>
           {connected && (
             <>
               <Button variant="outline" disabled={busy} onClick={() => void load()}>
@@ -103,6 +130,7 @@ function WorkspacePricesPage() {
                   setConnected(false);
                   setCheckingConnection(false);
                   setRecords(null);
+                  setCheckedAt(null);
                   setError("");
                 }}
               >
@@ -155,13 +183,23 @@ function WorkspacePricesPage() {
           </form>
         )}
 
-        {connected && records && (
+        {connected && visibleRecords && (
           <>
+            <div className="flex flex-wrap gap-2" aria-label="Período de cambios de precio">
+              <Button variant={period === "today" ? "default" : "outline"} aria-pressed={period === "today"} onClick={() => setPeriod("today")}>
+                Hoy
+              </Button>
+              <Button variant={period === "week" ? "default" : "outline"} aria-pressed={period === "week"} onClick={() => setPeriod("week")}>
+                Últimos 7 días
+              </Button>
+            </div>
             <p className="text-sm text-muted-foreground" role="status">
-              {records.length === 1 ? "1 cambio de precio" : `${records.length} cambios de precio`}
+              {visibleRecords.length === 1 ? "1 cambio de precio" : `${visibleRecords.length} cambios de precio`}
+              {checkedAt && ` · Última consulta correcta: ${checkedAt}`}
+              {error && " · Estos datos pueden estar desactualizados."}
             </p>
             <ul className="divide-y rounded-xl border bg-card">
-              {records.map((record, index) => (
+              {visibleRecords.map((record, index) => (
                 <li key={index} className="grid gap-1 px-4 py-3">
                   <p className="break-words font-medium">{record.descripcion || record.cod}</p>
                   <p className="text-sm text-muted-foreground">
