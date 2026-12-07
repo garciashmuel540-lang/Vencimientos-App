@@ -26,7 +26,11 @@ import {
   watchWorkspacePrices,
   workspacePriceBarcode,
 } from "@/lib/vigia/workspace-prices";
-import { getRecentlyExpiredWorkspacePromotion } from "@/lib/vigia/workspace-promotions";
+import {
+  getRecentlyExpiredWorkspacePromotion,
+  getWorkspacePromotion,
+  refreshWorkspacePromotions,
+} from "@/lib/vigia/workspace-promotions";
 import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
@@ -52,6 +56,7 @@ export function PriceCheckPage() {
   const [connectingWorkspace, setConnectingWorkspace] = useState(false);
   const [updatingWorkspace, setUpdatingWorkspace] = useState(false);
   const [workspaceSummary, setWorkspaceSummary] = useState("");
+  const [promotionWarning, setPromotionWarning] = useState("");
   const [savingPrice, setSavingPrice] = useState(false);
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceForm, setPriceForm] = useState(() => editPrices({}));
@@ -131,6 +136,36 @@ export function PriceCheckPage() {
     }
   }
 
+  async function updateDisplayedPromotions(force: boolean, token: string) {
+    const confirmed = await refreshWorkspacePromotions(force);
+    if (workspacePriceSession() !== token || !confirmed) {
+      setPromotionWarning("No se confirmaron las promociones con Workspace. Revisá el precio antes de imprimir.");
+      return;
+    }
+    const version = lookupVersion.current;
+    if (code && result) {
+      const promo = await getWorkspacePromotion(code);
+      if (workspacePriceSession() !== token) return;
+      if (lookupVersion.current === version && promo !== undefined) {
+        setPromotion(promo);
+        setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(code));
+      }
+    }
+    const freshLabels = new Map(await Promise.all(labels.map(async ({ barcode }) => {
+      const [product, promo] = await Promise.all([
+        lookupProduct(barcode),
+        getWorkspacePromotion(barcode),
+      ]);
+      return [barcode, promo === undefined ? undefined : makePriceLabel(product, promo)] as const;
+    })));
+    if (workspacePriceSession() !== token) return;
+    setLabels((previous) => previous.flatMap((label) => {
+      const fresh = freshLabels.get(label.barcode);
+      return fresh === null ? [] : [fresh ? { ...label, ...fresh } : label];
+    }));
+    setPromotionWarning("");
+  }
+
   async function updateFromWorkspace(credentials?: {
     username: string;
     password: string;
@@ -156,22 +191,31 @@ export function PriceCheckPage() {
           setConnectingWorkspace(false);
         }
         const token = workspacePriceSession();
-        const changes = await readWorkspacePriceChanges();
-        if (!token || workspacePriceSession() !== token) return;
-        const updated = await applyWorkspacePriceChanges(changes);
-        if (updated.size) await useVigiaStore.getState().refresh();
-        setLabels((previous) =>
-          previous.map((label) => {
+        if (!token) return;
+        // Refresh the two different Workspace feeds independently. A price-history error
+        // shouldn't prevent the promotion for the last scan from being refreshed.
+        const priceRead = (async () => {
+          const changes = await readWorkspacePriceChanges();
+          if (workspacePriceSession() !== token) return new Map<string, number>();
+          const updated = await applyWorkspacePriceChanges(changes);
+          if (updated.size) await useVigiaStore.getState().refresh();
+          setResult((previous) => {
+            if (!previous) return previous;
+            const priceC = updated.get(workspacePriceBarcode(previous.barcode));
+            return priceC === undefined || priceC === previous.priceC ? previous : { ...previous, priceC };
+          });
+          setLabels((previous) => previous.map((label) => {
             const target = updated.get(workspacePriceBarcode(label.barcode));
-            if (label.promotion || target === undefined || target === label.amount) return label;
-            return { ...label, amount: target };
-          }),
-        );
-        setResult((previous) => {
-          if (!previous) return previous;
-          const priceC = updated.get(workspacePriceBarcode(previous.barcode));
-          return priceC === undefined || priceC === previous.priceC ? previous : { ...previous, priceC };
-        });
+            return label.promotion || target === undefined ? label : { ...label, amount: target };
+          }));
+          return updated;
+        })();
+        const refreshed = priceRead.catch(() => undefined).then(() => updateDisplayedPromotions(!automatic, token));
+        const [priceCheck, promotionCheck] = await Promise.allSettled([priceRead, refreshed]);
+        if (promotionCheck.status === "rejected")
+          setPromotionWarning("No se confirmaron las promociones con Workspace. Revisá el precio antes de imprimir.");
+        if (priceCheck.status === "rejected") throw priceCheck.reason;
+        const updated = priceCheck.value;
         const time = new Date().toLocaleTimeString("es-NI", {
           timeZone: "America/Managua",
           hour: "2-digit",
@@ -254,11 +298,12 @@ export function PriceCheckPage() {
             onClick={() => void updateFromWorkspace()}
           >
             <RefreshCw className="size-4" />
-            {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precio"}
+            {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precios y promos"}
           </Button>
           <p className="text-sm text-muted-foreground" role="status">
-            {workspaceSummary || "Conectá Workspace para consultar los cambios de precio al abrir esta pantalla."}
+            {workspaceSummary || "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
           </p>
+          {promotionWarning && <p className="text-sm text-muted-foreground" role="status">{promotionWarning}</p>}
         </section>
         <div className="mb-4 grid grid-cols-2 gap-2">
           <Button
