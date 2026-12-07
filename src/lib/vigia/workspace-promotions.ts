@@ -25,7 +25,7 @@ type Snapshot = {
 };
 
 let snapshot: Snapshot | undefined;
-let pending: { token: string; request: Promise<void> } | undefined;
+let pending: { token: string; request: Promise<boolean> } | undefined;
 let lastAttempt: { token: string; at: number } | undefined;
 
 const managua = new Intl.DateTimeFormat("sv-SE", {
@@ -34,15 +34,15 @@ const managua = new Intl.DateTimeFormat("sv-SE", {
   timeStyle: "medium",
 });
 
-export function refreshWorkspacePromotions(): Promise<void> {
+export function refreshWorkspacePromotions(force = false): Promise<boolean> {
   const token = workspacePriceSession();
   if (!token) {
     snapshot = undefined;
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
   if (pending?.token === token) return pending.request;
-  if (lastAttempt?.token === token && Date.now() - lastAttempt.at < WORKSPACE_PROMOTIONS_INTERVAL) {
-    return Promise.resolve();
+  if (!force && lastAttempt?.token === token && Date.now() - lastAttempt.at < WORKSPACE_PROMOTIONS_INTERVAL) {
+    return Promise.resolve(snapshot?.token === token && snapshot.fetchedAt >= lastAttempt.at);
   }
 
   lastAttempt = { token, at: Date.now() };
@@ -58,7 +58,7 @@ export function refreshWorkspacePromotions(): Promise<void> {
         !Array.isArray(data?.ofertas) ||
         !Array.isArray(data.qd)
       )
-        return;
+        return false;
       const offers = new Map<string, Offer[]>();
       for (const offer of [...data.ofertas, ...data.qd]) {
         if (
@@ -86,8 +86,10 @@ export function refreshWorkspacePromotions(): Promise<void> {
         }
       }
       snapshot = { token, fetchedAt: Date.now(), offers, expired };
+      return true;
     } catch {
       // A temporary network error does not replace the last successful response.
+      return false;
     } finally {
       if (pending?.token === token) pending = undefined;
     }
@@ -121,36 +123,37 @@ function taxFactor(entry?: TaxCatalogEntry) {
 }
 
 function parseTimestamp(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(value)) return undefined;
-  return value.length === 16 ? `${value}:00` : value;
+  const time = value.trim().replace(" ", "T");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(time)) return Date.parse(`${time}T00:00:00-06:00`);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.test(time)) return NaN;
+  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(time) ? time : `${time}-06:00`);
 }
 
-function activeOffer(offer: Offer, now: string) {
-  const start = parseTimestamp(offer.desde);
-  const end = parseTimestamp(offer.hasta);
-  return Boolean(start && end && start <= now && now < end);
+function activeOffer(offer: Offer, now: number) {
+  return parseTimestamp(offer.desde) <= now && now < parseTimestamp(offer.hasta);
 }
 
 export function getRecentlyExpiredWorkspacePromotion(barcode: string, date = new Date()) {
   const current = snapshot;
   if (!current || current.token !== workspacePriceSession()) return null;
 
-  const now = managua.format(date);
+  const now = date.getTime();
   const code = workspacePriceBarcode(barcode);
   const offers = current.offers.get(code) ?? [];
   if (offers.some((offer) => activeOffer(offer, now))) return null;
 
-  let latest = "";
+  let latest = -Infinity;
   for (const value of [
     ...(current.expired.get(code) ?? []),
     ...offers.map((offer) => offer.hasta),
   ]) {
     const end = parseTimestamp(value);
-    if (end && end <= now && end > latest) latest = end;
+    if (end <= now && end > latest) latest = end;
   }
-  if (!latest) return null;
+  if (!Number.isFinite(latest)) return null;
 
-  const daysAgo = (Date.parse(now.slice(0, 10)) - Date.parse(latest.slice(0, 10))) / 86_400_000;
+  const daysAgo = (Date.parse(managua.format(date).slice(0, 10))
+    - Date.parse(managua.format(latest).slice(0, 10))) / 86_400_000;
   if (daysAgo === 0) return "Promo vencida hoy";
   if (daysAgo === 1) return "Promo vencida ayer";
   if (daysAgo === 2 || daysAgo === 3) return `Promo vencida hace ${daysAgo} días`;
@@ -166,7 +169,7 @@ export async function getWorkspacePromotion(
   if (!current || current.token !== workspacePriceSession()) return undefined;
 
   const code = workspacePriceBarcode(barcode);
-  const now = managua.format(new Date());
+  const now = Date.now();
   const candidates = current.offers.get(code)?.filter((offer) => activeOffer(offer, now));
   if (!candidates?.length) return null;
 
@@ -207,7 +210,8 @@ export async function getWorkspacePromotion(
 
   const ordered = [...candidates].sort((a, b) => {
     // An unconditional shelf offer takes precedence over a quantity threshold.
-    return Number(Boolean(a.lleva)) - Number(Boolean(b.lleva)) || b.desde.localeCompare(a.desde);
+    return Number((a.lleva ?? 1) > 1) - Number((b.lleva ?? 1) > 1)
+      || parseTimestamp(b.desde) - parseTimestamp(a.desde);
   });
   for (const offer of ordered) {
     const minimum = offer.lleva ?? 1;
@@ -230,8 +234,8 @@ export async function getWorkspacePromotion(
       priceBefore: Math.round(offer.precio * factor * 100) / 100,
       priceNow: Math.round(net * factor * 100) / 100,
       subcategory: offer.cat,
-      startDate: offer.desde.slice(0, 10),
-      endDate: offer.hasta.slice(0, 10),
+      startDate: managua.format(parseTimestamp(offer.desde)).slice(0, 10),
+      endDate: managua.format(parseTimestamp(offer.hasta)).slice(0, 10),
       sourceFile: "Workspace",
       importedAt: new Date(current.fetchedAt).toISOString(),
     };
