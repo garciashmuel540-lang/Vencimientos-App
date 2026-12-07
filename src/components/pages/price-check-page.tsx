@@ -5,7 +5,8 @@ import { Pencil, Plus, RefreshCw, ScanBarcode, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
-import { makePriceLabel, PrintPriceLabels, type PriceLabelItem } from "@/components/price-label";
+import { PrintPriceLabels } from "@/components/price-label";
+import { makePriceLabel, type PriceLabelItem } from "@/lib/vigia/shelf-price";
 import { Scanner } from "@/components/scanner";
 import { ProductForm, emptyDraft } from "@/components/product-form";
 import { Button } from "@/components/ui/button";
@@ -75,11 +76,10 @@ export function PriceCheckPage() {
 
   function recordLabel(
     product: LookupResult,
-    promo: Promotion | null,
     add: boolean,
     order: number,
   ) {
-    const item = makePriceLabel(product, promo);
+    const item = makePriceLabel(product);
     setLabels((previous) => {
       const existing = previous.find((row) => row.barcode === product.barcode);
       if (!item) return add || !existing ? previous : previous.filter((row) => row !== existing);
@@ -114,10 +114,10 @@ export function PriceCheckPage() {
       await priceSync.current;
       const [product, promo] = await Promise.all([
         lookupProduct(c),
-        useVigiaStore.getState().getActivePromotion(c),
+        printing ? Promise.resolve(null) : useVigiaStore.getState().getActivePromotion(c),
       ]);
       if (printing) {
-        if (!recordLabel(product, promo, true, version)) {
+        if (!recordLabel(product, true, version)) {
           toast.message(`${product.name || c}: sin precio al consumidor para imprimir.`);
         }
         return;
@@ -139,7 +139,7 @@ export function PriceCheckPage() {
   async function updateDisplayedPromotions(force: boolean, token: string) {
     const confirmed = await refreshWorkspacePromotions(force);
     if (workspacePriceSession() !== token || !confirmed) {
-      setPromotionWarning("No se confirmaron las promociones con Workspace. Revisá el precio antes de imprimir.");
+      setPromotionWarning("No se confirmaron las promociones con Workspace.");
       return;
     }
     const version = lookupVersion.current;
@@ -151,18 +151,6 @@ export function PriceCheckPage() {
         setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(code));
       }
     }
-    const freshLabels = new Map(await Promise.all(labels.map(async ({ barcode }) => {
-      const [product, promo] = await Promise.all([
-        lookupProduct(barcode),
-        getWorkspacePromotion(barcode),
-      ]);
-      return [barcode, promo === undefined ? undefined : makePriceLabel(product, promo)] as const;
-    })));
-    if (workspacePriceSession() !== token) return;
-    setLabels((previous) => previous.flatMap((label) => {
-      const fresh = freshLabels.get(label.barcode);
-      return fresh === null ? [] : [fresh ? { ...label, ...fresh } : label];
-    }));
     setPromotionWarning("");
   }
 
@@ -206,14 +194,14 @@ export function PriceCheckPage() {
           });
           setLabels((previous) => previous.map((label) => {
             const target = updated.get(workspacePriceBarcode(label.barcode));
-            return label.promotion || target === undefined ? label : { ...label, amount: target };
+            return target === undefined ? label : { ...label, amount: target };
           }));
           return updated;
         })();
         const refreshed = priceRead.catch(() => undefined).then(() => updateDisplayedPromotions(!automatic, token));
         const [priceCheck, promotionCheck] = await Promise.allSettled([priceRead, refreshed]);
         if (promotionCheck.status === "rejected")
-          setPromotionWarning("No se confirmaron las promociones con Workspace. Revisá el precio antes de imprimir.");
+          setPromotionWarning("No se confirmaron las promociones con Workspace.");
         if (priceCheck.status === "rejected") throw priceCheck.reason;
         const updated = priceCheck.value;
         const time = new Date().toLocaleTimeString("es-NI", {
@@ -670,7 +658,7 @@ export function PriceCheckPage() {
                       presentation: result.presentation,
                     });
                     const updated = { ...result, ...values };
-                    recordLabel(updated, promotion, false, lookupVersion.current);
+                    recordLabel(updated, false, lookupVersion.current);
                     setResult(updated);
                     setEditingPrice(false);
                     toast.success("Precio actualizado");

@@ -5,7 +5,8 @@ import { PageHeader } from "@/components/page-header";
 import { Scanner } from "@/components/scanner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { PrintPriceLabels, type PriceLabelItem } from "@/components/price-label";
+import { PrintPriceLabels } from "@/components/price-label";
+import type { PriceLabelItem } from "@/lib/vigia/shelf-price";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { supabase } from "@/lib/supabase";
 import { getDb, getKv } from "@/lib/vigia/db";
@@ -196,7 +197,6 @@ function StoreCatalog({ owner, store }: { owner: string; store: string }) {
         copies: count,
         presentation: "",
         brand: "",
-        promotion: null,
       });
   }
   function changeCopies(barcode: string, count: number) {
