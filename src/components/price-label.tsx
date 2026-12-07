@@ -357,7 +357,7 @@ export function PrintPriceLabels({
               </div>
             )}
             {items.map((item) => (
-              <div key={item.barcode} className="overflow-x-auto rounded-lg bg-muted p-3">
+              <div key={item.barcode} className="shrink-0 overflow-x-auto rounded-lg bg-muted p-3">
                 <ShelfLabel size={size} large={large} item={item} />
                 {onCopies && (
                   <div className="mt-2 flex items-center gap-2">
