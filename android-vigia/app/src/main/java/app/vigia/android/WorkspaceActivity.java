@@ -3,6 +3,10 @@ package app.vigia.android;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -23,14 +27,23 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.EditText;
+import android.widget.Toast;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.view.Gravity;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.Arrays;
 import java.util.List;
 
@@ -40,6 +53,7 @@ public final class WorkspaceActivity extends Activity {
     private static final int PICK_FILE = 501;
     private static final int MARCAJE_CAMERA = 502;
     private static final int MARCAJE_LOCATION = 503;
+    private static final int MARCAJE_DEVICE_UNLOCK = 504;
     private static final List<String> ENTRY_PATHS = Arrays.asList(
             "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
             "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
@@ -53,6 +67,10 @@ public final class WorkspaceActivity extends Activity {
     private boolean entryShortcutLoaded;
     private AlertDialog locationPrompt;
     private Boolean locationApproved;
+    private MarcajeAccess marcajeAccess;
+    private JSONArray loginForEntry;
+    private Consumer<Boolean> unlockResult;
+    private CancellationSignal unlockCancellation;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -102,6 +120,15 @@ public final class WorkspaceActivity extends Activity {
             status.setGravity(Gravity.CENTER);
             status.setTextSize(14);
             controls.addView(status, new LinearLayout.LayoutParams(0, dp(48), 1));
+            if (entryShortcut) {
+                marcajeAccess = new MarcajeAccess(this);
+                Button access = new Button(this, null, android.R.attr.borderlessButtonStyle);
+                access.setText(marcajeAccess.hasAccess() ? "Acceso guardado" : "Guardar acceso");
+                access.setTextSize(13);
+                access.setAllCaps(false);
+                access.setOnClickListener(view -> editMarcajeAccess(destination, access));
+                controls.addView(access, new LinearLayout.LayoutParams(0, dp(52), 1));
+            }
         } else {
             Button browser = new Button(this, null, android.R.attr.borderlessButtonStyle);
             browser.setText("Abrir en navegador");
@@ -136,7 +163,9 @@ public final class WorkspaceActivity extends Activity {
                 if (!entryScript.isEmpty() && !entryShortcutLoaded && url != null
                         && isMarcaje(Uri.parse(url)) && "/".equals(Uri.parse(url).getPath())) {
                     entryShortcutLoaded = true;
-                    view.evaluateJavascript(entryScript, null);
+                    String arguments = loginForEntry == null ? "null" : loginForEntry.toString();
+                    loginForEntry = null;
+                    view.evaluateJavascript(entryScript + "\n(" + arguments + ");", null);
                 }
             }
 
@@ -227,9 +256,129 @@ public final class WorkspaceActivity extends Activity {
         screen.addView(workspace, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(screen);
-        if (state == null || workspace.restoreState(state) == null) {
+        if (marcajeAccess != null && marcajeAccess.hasAccess() && state == null) {
+            unlockMarcajeAccess(approved -> loadMarcajeEntry(destination, approved));
+        } else if (state == null || workspace.restoreState(state) == null) {
             workspace.loadUrl(destination.toString());
         }
+    }
+
+    private void loadMarcajeEntry(Uri destination, boolean useSaved) {
+        loginForEntry = null;
+        if (useSaved) {
+            try {
+                loginForEntry = marcajeAccess.read();
+            } catch (GeneralSecurityException | JSONException | IllegalArgumentException failure) {
+                Toast.makeText(this, "No se pudo usar el acceso guardado. Podés identificarte en Marcaje.",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+        entryShortcutLoaded = false;
+        workspace.loadUrl(destination.toString());
+    }
+
+    private void editMarcajeAccess(Uri destination, Button access) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), 0, dp(20), 0);
+        EditText code = new EditText(this);
+        code.setHint("Código de empleado");
+        code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        EditText pin = new EditText(this);
+        pin.setHint("PIN de Marcaje");
+        pin.setSingleLine(true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        form.addView(code);
+        form.addView(pin);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("Guardar acceso de Marcaje")
+                .setMessage("Guardá los datos de entrada en este Android. Marcaje seguirá pidiendo tu selfie.")
+                .setView(form)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Guardar", null);
+        if (marcajeAccess.hasAccess()) {
+            builder.setNeutralButton("Quitar acceso", (dialog, which) -> {
+                marcajeAccess.clear();
+                loginForEntry = null;
+                access.setText("Guardar acceso");
+            });
+        }
+        AlertDialog dialog = builder.create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String savedCode = code.getText().toString().trim().toUpperCase(Locale.ROOT);
+            String savedPin = pin.getText().toString().trim();
+            if (!savedCode.matches("[A-Z0-9-]{1,16}")) {
+                code.setError("Ingresá tu código de empleado");
+                return;
+            }
+            if (!savedPin.matches("[0-9]{4,8}")) {
+                pin.setError("Ingresá un PIN de 4 a 8 dígitos");
+                return;
+            }
+            code.setText("");
+            pin.setText("");
+            dialog.dismiss();
+            unlockMarcajeAccess(approved -> {
+                if (!approved) return;
+                try {
+                    marcajeAccess.save(savedCode, savedPin);
+                    access.setText("Acceso guardado");
+                    loadMarcajeEntry(destination, true);
+                } catch (GeneralSecurityException failure) {
+                    Toast.makeText(this, "No se pudo guardar el acceso en este Android.",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    private void unlockMarcajeAccess(Consumer<Boolean> result) {
+        KeyguardManager lock = getSystemService(KeyguardManager.class);
+        if (lock == null || !lock.isDeviceSecure()) {
+            Toast.makeText(this, "Configurá un bloqueo de pantalla para usar el acceso guardado.",
+                    Toast.LENGTH_LONG).show();
+            result.accept(false);
+            return;
+        }
+        unlockResult = result;
+        if (Build.VERSION.SDK_INT >= 30) {
+            unlockCancellation = new CancellationSignal();
+            new BiometricPrompt.Builder(this)
+                    .setTitle("Desbloquear acceso de Marcaje")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build().authenticate(unlockCancellation, getMainExecutor(),
+                            new BiometricPrompt.AuthenticationCallback() {
+                                @Override
+                                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult auth) {
+                                    finishMarcajeUnlock(true);
+                                }
+
+                                @Override
+                                public void onAuthenticationError(int error, CharSequence detail) {
+                                    finishMarcajeUnlock(false);
+                                }
+                            });
+        } else {
+            Intent confirm = lock.createConfirmDeviceCredentialIntent(
+                    "Desbloquear acceso de Marcaje", "Usá el bloqueo de pantalla de Android.");
+            if (confirm == null) finishMarcajeUnlock(false);
+            else startActivityForResult(confirm, MARCAJE_DEVICE_UNLOCK);
+        }
+    }
+
+    private void finishMarcajeUnlock(boolean approved) {
+        Consumer<Boolean> result = unlockResult;
+        unlockResult = null;
+        unlockCancellation = null;
+        if (result != null && !isFinishing() && !isDestroyed()) result.accept(approved);
     }
 
     private String readAsset(String name) {
@@ -331,7 +480,9 @@ public final class WorkspaceActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_FILE) {
+        if (requestCode == MARCAJE_DEVICE_UNLOCK) {
+            finishMarcajeUnlock(resultCode == RESULT_OK);
+        } else if (requestCode == PICK_FILE) {
             finishFileChoice(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
         }
     }
@@ -350,6 +501,9 @@ public final class WorkspaceActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        unlockResult = null;
+        loginForEntry = null;
+        if (unlockCancellation != null) unlockCancellation.cancel();
         if (locationPrompt != null) locationPrompt.dismiss();
         finishLocationRequest(false);
         if (pendingCamera != null) {
