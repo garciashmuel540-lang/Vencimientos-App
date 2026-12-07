@@ -15,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mascot, SomThinkingDots, type MascotMood } from "@/components/mascot";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Send, X, Volume2, VolumeX, Square, Play, Mic } from "lucide-react";
+import { MarcajeLink, marcajeUrl } from "@/components/marcaje-link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
@@ -1336,6 +1337,9 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                       disallowedElements={m.workspaceScope ? ["a", "img"] : undefined}
                       unwrapDisallowed
                       components={{
+                        a: ({ node: _node, href, children, ...props }) => href === marcajeUrl
+                          ? <MarcajeLink {...props}>{children}</MarcajeLink>
+                          : <a href={href} {...props}>{children}</a>,
                         h3: ({ children }) => (
                           <h3 className="border-b border-border pb-1">{children}</h3>
                         ),

@@ -23,6 +23,9 @@ import {
   workspaceMobileAvailable,
   workspaceMobileEnabled,
 } from "@/components/workspace-portal-link";
+import {
+  MarcajeLink, marcajeUrl, marcajeLocationBlocked, setMarcajeLocationBlocked, privateMarcajeAvailable,
+} from "@/components/marcaje-link";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/page-header";
@@ -38,7 +41,7 @@ const sections = [
       { path: "/dashboard", label: "Pizarra y chat", icon: LayoutDashboard },
       { path: "/checklist", label: "Checklist de actividades", icon: ClipboardCheck },
       { path: "/checklist-agentes", label: "Checklist de agentes AM-PM", icon: ClipboardList },
-      { href: "https://marcajeampm.vercel.app/", label: "Marcaje AMPM", icon: Clock3 },
+      { href: marcajeUrl, label: "Marcaje AMPM", icon: Clock3 },
       { path: "/localizacion", label: "Consultar asistencia", icon: ClipboardList },
       { path: "/quejas", label: "Quejas de clientes", icon: MessageCircle },
     ],
@@ -69,10 +72,14 @@ function WorkspacePage() {
   const setSidebarOpen = useSidebarStore((state) => state.setOpen);
   const [mobileAvailable, setMobileAvailable] = useState(false);
   const [mobile, setMobile] = useState(false);
+  const [privateMarcaje, setPrivateMarcaje] = useState(false);
+  const [marcajeBlocked, setMarcajeBlocked] = useState(false);
 
   useEffect(() => {
     setMobileAvailable(workspaceMobileAvailable());
     setMobile(workspaceMobileEnabled());
+    setPrivateMarcaje(privateMarcajeAvailable());
+    setMarcajeBlocked(marcajeLocationBlocked());
   }, []);
 
   return (
@@ -112,19 +119,32 @@ function WorkspacePage() {
               {links.map(({ path, href, label, icon: Icon }) => (
                 <li key={path ?? href}>
                   {href !== undefined ? (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={shortcutClass}
-                    >
-                      <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
-                      <span className="flex-1">{label}</span>
-                      <ExternalLink
-                        aria-hidden="true"
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                    </a>
+                    <>
+                      <MarcajeLink locationBlocked={marcajeBlocked} className={shortcutClass}>
+                        <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                        <span className="flex-1">{label}</span>
+                        {marcajeBlocked
+                          ? <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                          : <ExternalLink aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+                      </MarcajeLink>
+                      {(privateMarcaje || marcajeBlocked) && (
+                        <div className="mb-2 flex items-start gap-3 rounded-lg bg-muted/50 px-3 py-2">
+                          <div className="grid flex-1 gap-1">
+                            <Label htmlFor="marcaje-block-location">Bloquear ubicación en Marcaje</Label>
+                            <p id="marcaje-location-help" className="text-xs text-muted-foreground">
+                              {privateMarcaje
+                                ? "Abre Marcaje en Vigía con la ubicación del dispositivo bloqueada. Marcaje puede exigirla para registrar."
+                                : "Para abrir Marcaje con el bloqueo activo, actualizá Vigía en Android y abrila desde su ícono."}
+                            </p>
+                          </div>
+                          <Switch id="marcaje-block-location" aria-describedby="marcaje-location-help"
+                            checked={marcajeBlocked} onCheckedChange={(blocked) => {
+                              setMarcajeLocationBlocked(blocked);
+                              setMarcajeBlocked(blocked);
+                            }} />
+                        </div>
+                      )}
+                    </>
                   ) : path === "/cambios-precio" ? (
                     <Link to="/workspace-precios" className={shortcutClass}>
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
