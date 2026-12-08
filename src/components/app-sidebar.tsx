@@ -19,6 +19,7 @@ import {
   Store,
   Settings,
   Tag,
+  Tags,
   UtensilsCrossed,
 } from "lucide-react";
 import { MarcajeLink } from "@/components/marcaje-link";
@@ -31,11 +32,14 @@ import { cn } from "@/lib/utils";
 
 const NAV = [
   { to: "/", label: "Inicio", icon: LayoutGrid },
+  { to: "/mi-turno", label: "Mi turno", icon: ClipboardList },
   { to: "/inventario", label: "Vencimientos", icon: Package },
   { to: "/food-service", label: "Food Service", icon: UtensilsCrossed },
   { to: "/recuentos", label: "Recuentos", icon: ClipboardList },
   { to: "/escanear", label: "Escanear", icon: ScanBarcode },
   { to: "/precio", label: "Verificar o imprimir precios", icon: Tag },
+  { to: "/workspace-precios", label: "Cambios de góndola", icon: History },
+  { to: "/promos-por-vencer", label: "Promos por vencer", icon: Tags },
   { to: "/tienda", label: "Mi tienda", icon: Store },
   { to: "/horarios", label: "Horario semanal", icon: CalendarClock },
   { to: "/workspace", label: "Workspace", icon: PanelsTopLeft },
@@ -89,7 +93,7 @@ export function AppSidebar({ open, onClose }: Props) {
               const active =
                 item.to === "/"
                   ? pathname === "/"
-                  : pathname.startsWith(item.to);
+                  : pathname === item.to || pathname.startsWith(`${item.to}/`);
               const Icon = item.icon;
               return (
                 <li key={item.to}>

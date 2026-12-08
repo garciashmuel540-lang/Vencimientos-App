@@ -15,6 +15,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import type { PriceLabelItem } from "@/lib/vigia/shelf-price";
+import { checkConsumerPrice, type ConsumerPriceCheck } from "@/lib/vigia/workspace-prices";
 
 function fitShelfName(frame: HTMLElement, text: HTMLElement) {
   const available = frame.getBoundingClientRect().height;
@@ -116,7 +117,8 @@ function ShelfLabel({ item, large, size }: { item: PriceLabelItem; large: boolea
   );
 }
 
-type PrintJob = { items: PriceLabelItem[]; large: boolean; size: ShelfSize };
+type PrintJob = { items: PriceLabelItem[]; large: boolean; size: ShelfSize; saved: number };
+const checkedTime = new Intl.DateTimeFormat("es-NI", { timeStyle: "short", timeZone: "America/Managua" });
 
 function PrintDestinations({ job, onBack }: { job: PrintJob; onBack: () => void }) {
   const source = useRef<HTMLDivElement>(null);
@@ -175,6 +177,9 @@ function PrintDestinations({ job, onBack }: { job: PrintJob; onBack: () => void 
           Usá el servicio de impresión del teléfono o abrí las etiquetas en otra aplicación.
         </SheetDescription>
       </SheetHeader>
+      {job.saved > 0 && <p role="status" className="rounded border bg-warn-soft p-3 text-sm text-warn">
+        Confirmaste usar el precio guardado en {job.saved} {job.saved === 1 ? "producto" : "productos"}.
+      </p>}
       <Button
         size="lg"
         onClick={() => {
@@ -263,6 +268,26 @@ export function PrintPriceLabels({
   const [job, setJob] = useState<PrintJob | null>(null);
   const [manualSize, setSize] = useState(defaultShelfSize);
   const [autoFit, setAutoFit] = useState(true);
+  const [checks, setChecks] = useState<Map<string, ConsumerPriceCheck | null> | null>(null);
+  const [confirmedSaved, setConfirmedSaved] = useState(false);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const barcodes = items.map((item) => item.barcode).join("\n");
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    async function verify() {
+      const codes = barcodes.split("\n");
+      const verified = new Map<string, ConsumerPriceCheck | null>();
+      for (let index = 0; active && index < codes.length; index += 6) {
+        await Promise.all(codes.slice(index, index + 6).map(async (code) => {
+          verified.set(code, await checkConsumerPrice(code).catch(() => null));
+        }));
+      }
+      if (active) setChecks(verified);
+    }
+    void verify();
+    return () => { active = false; };
+  }, [barcodes, open, reviewAttempt]);
   useEffect(() => {
     if (!open) return;
     try {
@@ -278,27 +303,33 @@ export function PrintPriceLabels({
   }
 
   const count = items.reduce((total, item) => total + item.copies, 0);
+  const reviewedItems = items.map((item) => {
+    const check = checks?.get(item.barcode);
+    return check ? { ...item, amount: check.amount } : item;
+  });
+  const saved = items.filter((item) => !checks?.get(item.barcode)).length;
   const size = autoFit ? fitShelfSheet(count) : manualSize;
   const grid = shelfGrid(job?.size ?? size);
   const title = onCopies ? `Revisar e imprimir (${count})` : "Imprimir precio";
 
   const printPages: ReactElement[][] = [];
-  if (open) {
-    const printLarge = job?.large ?? large;
-    for (const item of job?.items ?? items) {
+  if (job) {
+    for (const item of job.items) {
       for (let copy = 0; copy < item.copies; copy++) {
         let page = printPages[printPages.length - 1];
-        if (!page || (!printLarge && page.length === grid.perPage)) {
+        if (!page || (!job.large && page.length === grid.perPage)) {
           page = [];
           printPages.push(page);
         }
-        page.push(<ShelfLabel key={`${item.barcode}-${copy}`} item={item} large={printLarge} size={job?.size ?? size} />);
+        page.push(<ShelfLabel key={`${item.barcode}-${copy}`} item={item} large={job.large} size={job.size} />);
       }
     }
   }
 
   function changeOpen(value: boolean) {
     if (!value) setJob(null);
+    setChecks(null);
+    setConfirmedSaved(false);
     setOpen(value);
     onOpenChange(value);
   }
@@ -313,7 +344,12 @@ export function PrintPriceLabels({
       </SheetTrigger>
       <SheetContent className="gap-4 overflow-y-auto">
         {job ? (
-          <PrintDestinations job={job} onBack={() => setJob(null)} />
+          <PrintDestinations job={job} onBack={() => {
+            setJob(null);
+            setChecks(null);
+            setConfirmedSaved(false);
+            setReviewAttempt((attempt) => attempt + 1);
+          }} />
         ) : (
           <>
             <SheetHeader>
@@ -322,6 +358,17 @@ export function PrintPriceLabels({
                 Las etiquetas de góndola imprimen el precio al consumidor, sin promociones.
               </SheetDescription>
             </SheetHeader>
+            {!checks && <p role="status" className="text-sm">Verificando el precio al consumidor…</p>}
+            {checks && saved > 0 && (
+              <div className="grid gap-2 rounded border bg-warn-soft p-3 text-warn">
+                <p role="alert">No se pudo verificar el precio de {saved} {saved === 1 ? "producto" : "productos"}. Revisá los precios guardados antes de generar el PDF.</p>
+                <label className="flex items-center gap-2 font-bold">
+                  <input className="size-4 shrink-0" type="checkbox" checked={confirmedSaved}
+                    onChange={(event) => setConfirmedSaved(event.target.checked)} />
+                  Confirmo usar los precios guardados
+                </label>
+              </div>
+            )}
             <label className="flex flex-col gap-1 text-sm font-medium">
               Tamaño de impresión
               <select
@@ -356,8 +403,13 @@ export function PrintPriceLabels({
                 {!autoFit && <Button variant="ghost" onClick={() => changeSize(defaultShelfSize)}>Restablecer 4 × 2,4 cm</Button>}
               </div>
             )}
-            {items.map((item) => (
+            {reviewedItems.map((item) => (
               <div key={item.barcode} className="shrink-0 overflow-x-auto rounded-lg bg-muted p-3">
+                {checks && <p className="mb-2 text-sm text-muted-foreground">
+                  {checks.get(item.barcode)?.source === "catalog" ? "Verificado en el catálogo RMH"
+                    : checks.get(item.barcode) ? "Último cambio consultado en Workspace" : "Precio guardado"}
+                  {checks.get(item.barcode) && <span> · {checkedTime.format(checks.get(item.barcode)?.at)}</span>}
+                </p>}
                 <ShelfLabel size={size} large={large} item={item} />
                 {onCopies && (
                   <div className="mt-2 flex items-center gap-2">
@@ -400,8 +452,8 @@ export function PrintPriceLabels({
             <Button
               size="lg"
               className="sticky bottom-0 shrink-0"
-              disabled={!count || pending}
-              onClick={() => setJob({ items, large, size })}
+              disabled={!count || pending || !checks || (saved > 0 && !confirmedSaved)}
+              onClick={() => setJob({ items: reviewedItems, large, size, saved })}
             >
               <Printer />
               {onCopies
@@ -411,7 +463,7 @@ export function PrintPriceLabels({
           </>
         )}
       </SheetContent>
-      {open &&
+      {open && job &&
         createPortal(
           <div className="price-print-sheet" aria-hidden="true" data-large={job?.large ?? large}>
             {printPages.map((page, index) => (

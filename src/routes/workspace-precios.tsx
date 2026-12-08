@@ -1,5 +1,5 @@
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { PageHeader } from "@/components/page-header";
@@ -12,8 +12,10 @@ import {
   readWorkspacePriceHistory,
   watchWorkspacePrices,
   workspacePriceDate,
+  workspacePriceBarcode,
   type WorkspacePriceRecord,
 } from "@/lib/vigia/workspace-prices";
+import { stagePriceLabels } from "@/lib/vigia/price-label-transfer";
 import { disconnectWorkspacePrices, workspacePriceSession, workspaceStoreAccount } from "@/lib/vigia/workspace-session";
 
 export const Route = createFileRoute("/workspace-precios")({
@@ -28,6 +30,10 @@ function WorkspacePricesPage() {
   const openMenu = useSidebarStore((state) => state.setOpen);
   const { user } = useSupabaseAuth();
   const { verificar } = Route.useSearch();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const [supplier, setSupplier] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [checkingConnection, setCheckingConnection] = useState(Boolean(verificar));
   const [records, setRecords] = useState<WorkspacePriceRecord[] | null>(null);
   const [connected, setConnected] = useState(false);
@@ -36,10 +42,37 @@ function WorkspacePricesPage() {
   const [period, setPeriod] = useState<"today" | "week">("today");
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const loading = useRef(false);
+  const recordsToken = useRef<string | null>(null);
   const account = connected && user?.id ? workspaceStoreAccount(user.id) : null;
   const verified = Boolean(account?.workspaceRole && account.username);
   const today = workspacePriceDate();
-  const visibleRecords = records?.filter((record) => period === "week" || record.fecha.slice(0, 10) === today);
+  const periodRows = records?.filter((record) => period === "week" || record.fecha.slice(0, 10) === today);
+  const suppliers = [...new Set(periodRows?.map((record) => record.proveedor || "Sin proveedor"))].sort();
+  const normalized = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  const term = normalized(query.trim());
+  const grouped = new Map<string, WorkspacePriceRecord[]>();
+  for (const record of periodRows ?? []) {
+    const provider = record.proveedor || "Sin proveedor";
+    if ((supplier && provider !== supplier) || !normalized(`${record.descripcion ?? ""} ${record.cod}`).includes(term)) continue;
+    const group = grouped.get(provider) ?? [];
+    group.push(record);
+    grouped.set(provider, group);
+  }
+  const picked = new Map<string, WorkspacePriceRecord>();
+  for (const record of records ?? []) {
+    const code = workspacePriceBarcode(record.cod);
+    if (selected.has(code) && !picked.has(code) && Number.isFinite(record.precio_despues) && record.precio_despues > 0)
+      picked.set(code, record);
+  }
+
+  function queueSelection() {
+    if (!user?.id || !connected || !workspacePriceSession()) return;
+    stagePriceLabels(user.id, [...picked.values()].map((row) => ({
+      barcode: row.cod.trim(), name: row.descripcion || row.cod, brand: "", presentation: "",
+      amount: row.precio_despues, copies: 1,
+    })));
+    void navigate({ to: "/precio", search: { imprimir: true } });
+  }
 
   useEffect(() => {
     if (verificar) setCheckingConnection(true);
@@ -59,8 +92,17 @@ function WorkspacePricesPage() {
         );
         setCheckingConnection(false);
       }
-      if (workspacePriceSession()) {
-        setRecords(await readWorkspacePriceHistory());
+      const token = workspacePriceSession();
+      if (recordsToken.current !== token) {
+        setRecords(null);
+        setSelected(new Set());
+        setCheckedAt(null);
+      }
+      recordsToken.current = token;
+      if (token) {
+        const rows = await readWorkspacePriceHistory();
+        if (workspacePriceSession() !== token) return;
+        setRecords(rows);
         setCheckedAt(new Date().toLocaleTimeString("es-NI", {
           timeZone: "America/Managua", hour: "2-digit", minute: "2-digit",
         }));
@@ -72,6 +114,12 @@ function WorkspacePricesPage() {
       setError(cause instanceof Error ? cause.message : "No se pudo consultar Workspace.");
     } finally {
       loading.current = false;
+      if (recordsToken.current !== workspacePriceSession()) {
+        recordsToken.current = null;
+        setRecords(null);
+        setSelected(new Set());
+        setCheckedAt(null);
+      }
       setConnected(Boolean(workspacePriceSession()));
       setBusy(false);
     }
@@ -99,8 +147,8 @@ function WorkspacePricesPage() {
   return (
     <main>
       <PageHeader
-        title="Cambios de precio"
-        description="Historial de Workspace de los últimos 7 días."
+        title="Cambios de góndola"
+        description="Revisá cambios de precio por proveedor y pasalos a la cola de etiquetas."
         onMenuClick={() => openMenu(true)}
       />
       <div className="grid gap-4 px-4 pb-6">
@@ -130,6 +178,7 @@ function WorkspacePricesPage() {
                   setConnected(false);
                   setCheckingConnection(false);
                   setRecords(null);
+                  setSelected(new Set());
                   setCheckedAt(null);
                   setError("");
                 }}
@@ -183,34 +232,79 @@ function WorkspacePricesPage() {
           </form>
         )}
 
-        {connected && visibleRecords && (
+        {connected && periodRows && (
           <>
             <div className="flex flex-wrap gap-2" aria-label="Período de cambios de precio">
-              <Button variant={period === "today" ? "default" : "outline"} aria-pressed={period === "today"} onClick={() => setPeriod("today")}>
+              <Button variant={period === "today" ? "default" : "outline"} aria-pressed={period === "today"} onClick={() => { setPeriod("today"); setSupplier(""); }}>
                 Hoy
               </Button>
-              <Button variant={period === "week" ? "default" : "outline"} aria-pressed={period === "week"} onClick={() => setPeriod("week")}>
+              <Button variant={period === "week" ? "default" : "outline"} aria-pressed={period === "week"} onClick={() => { setPeriod("week"); setSupplier(""); }}>
                 Últimos 7 días
               </Button>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm font-bold">
+                Buscar por nombre o código
+                <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+              <label className="grid gap-1 text-sm font-bold">
+                Proveedor
+                <select className="min-h-11 min-w-0 rounded-md border bg-card px-3" value={supplier}
+                  onChange={(event) => setSupplier(event.target.value)}>
+                  <option value="">Todos</option>
+                  {suppliers.map((name) => <option key={name}>{name}</option>)}
+                </select>
+              </label>
+            </div>
             <p className="text-sm text-muted-foreground" role="status">
-              {visibleRecords.length === 1 ? "1 cambio de precio" : `${visibleRecords.length} cambios de precio`}
-              {checkedAt && ` · Última consulta correcta: ${checkedAt}`}
-              {error && " · Estos datos pueden estar desactualizados."}
+              {checkedAt && `Última consulta de Workspace · ${checkedAt}`}
+              {error && " · Mostrando una copia guardada en esta sesión."}
             </p>
-            <ul className="divide-y rounded-xl border bg-card">
-              {visibleRecords.map((record, index) => (
-                <li key={index} className="grid gap-1 px-4 py-3">
-                  <p className="break-words font-medium">{record.descripcion || record.cod}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {[record.proveedor, record.cod, record.fecha].filter(Boolean).join(" · ")}
-                  </p>
-                  <p className="text-sm tabular-nums">
-                    {amount(record.precio_antes)} → <strong>{amount(record.precio_despues)}</strong>
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <Button className="justify-self-start" disabled={!picked.size} onClick={queueSelection}>
+              Pasar a etiquetas ({picked.size})
+            </Button>
+            {!grouped.size && <p>No hay cambios que coincidan con estos filtros.</p>}
+            {!!grouped.size && <div className="min-w-0 overflow-hidden rounded-lg border bg-card">
+              <table aria-label="Cambios de precio por proveedor" className="editorial-table table-fixed">
+                <thead>
+                  <tr>
+                    <th scope="col" className="w-10"><span className="sr-only">Elegir</span></th>
+                    <th scope="col">Producto</th>
+                    <th scope="col" className="w-20 text-right sm:w-28">Anterior</th>
+                    <th scope="col" className="w-20 text-right sm:w-28">Actual</th>
+                  </tr>
+                </thead>
+                {[...grouped].sort(([a], [b]) => a.localeCompare(b, "es-NI")).map(([provider, rows]) => (
+                  <tbody key={provider}>
+                    <tr><th scope="rowgroup" colSpan={4} className="bg-muted text-left">{provider}</th></tr>
+                    {rows.map((record, index) => {
+                      const code = workspacePriceBarcode(record.cod);
+                      return (
+                        <tr key={`${record.cod}-${record.fecha}-${index}`} className="align-top">
+                          <td>
+                            <input type="checkbox" className="size-4 accent-primary"
+                              aria-label={`Elegir ${record.descripcion || record.cod}`}
+                              disabled={!/^\d{1,14}$/.test(code) || !Number.isFinite(record.precio_despues) || record.precio_despues <= 0}
+                              checked={selected.has(code)}
+                              onChange={() => setSelected((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(code)) next.delete(code); else next.add(code);
+                                return next;
+                              })} />
+                          </td>
+                          <td className="wrap-break-word">
+                            <p className="font-bold">{record.descripcion || record.cod}</p>
+                            <p className="text-xs text-muted-foreground">{record.cod} · {record.fecha.slice(0, 10)}</p>
+                          </td>
+                          <td className="text-right text-xs tabular-nums sm:text-sm">{amount(record.precio_antes)}</td>
+                          <td className="text-right text-xs font-bold tabular-nums sm:text-sm">{amount(record.precio_despues)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                ))}
+              </table>
+            </div>}
           </>
         )}
       </div>

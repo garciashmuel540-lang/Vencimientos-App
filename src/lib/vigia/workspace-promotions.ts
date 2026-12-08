@@ -138,6 +138,23 @@ function activeOffer(offer: Offer, now: number) {
   return parseTimestamp(offer.desde) <= now && now < parseTimestamp(offer.hasta);
 }
 
+export async function readExpiringWorkspacePromotions(days: number) {
+  const verified = await refreshWorkspacePromotions(true);
+  const current = snapshot;
+  if (!current || current.token !== workspacePriceSession()) return null;
+  const now = Date.now();
+  const lastDate = managua.format(now + days * 86_400_000).slice(0, 10);
+  const rows = [...current.offers.values()].flat()
+    .filter((offer) => activeOffer(offer, now) &&
+      managua.format(parseTimestamp(offer.hasta)).slice(0, 10) <= lastDate)
+    .sort((a, b) => parseTimestamp(a.hasta) - parseTimestamp(b.hasta))
+    .map((offer) => ({
+      barcode: offer.cod.trim(), name: offer.desc, start: parseTimestamp(offer.desde),
+      end: parseTimestamp(offer.hasta), minimum: offer.lleva,
+    }));
+  return { rows, verified, at: current.fetchedAt };
+}
+
 export function getRecentlyExpiredWorkspacePromotion(barcode: string, date = new Date()) {
   const current = snapshot;
   if (!current || current.token !== workspacePriceSession()) return null;

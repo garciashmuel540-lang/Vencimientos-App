@@ -38,7 +38,7 @@ const code = stripTypeScriptTypes(
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
     ),
 );
-const { applyWorkspacePriceChanges, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
+const { applyWorkspacePriceChanges, checkConsumerPrice, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
@@ -338,4 +338,26 @@ test("descarta una respuesta de precios cuando cambia la sesión", async (t) => 
   });
   await assert.rejects(readWorkspacePriceHistory(), /Volvé a conectar/);
   assert.equal(workspacePriceSession(), "new-session");
+});
+
+test("consulta el último precio por código aunque el cambio sea de hace ocho días", async (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => { delete globalThis.window; });
+  saveWorkspacePriceSession("mock-session", false);
+  const today = Date.parse("2026-12-08T18:00:00Z");
+  t.mock.method(Date, "now", () => today);
+  const old = { cod: "0123", fecha: "2026-11-30", precio_despues: 280, descripcion: "Producto" };
+  let rows = [old];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("fecha"), "lte.2026-12-08");
+    assert.match(query.get("cod"), /(?:^|,)0123,/);
+    return Response.json(rows);
+  });
+  assert.deepEqual(await checkConsumerPrice("123"),
+    { amount: 280, source: "workspace", at: today, name: "Producto" });
+  rows = [old, { ...old, precio_despues: 290 }];
+  assert.equal(await checkConsumerPrice("123"), null);
+  rows = [];
+  assert.equal(await checkConsumerPrice("123"), null);
 });

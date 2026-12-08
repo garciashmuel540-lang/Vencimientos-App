@@ -21,7 +21,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import {
+  applyConsumerPrices,
   applyWorkspacePriceChanges,
+  checkConsumerPrice,
+  type ConsumerPriceCheck,
   connectWorkspacePrices,
   readWorkspacePriceChanges,
   watchWorkspacePrices,
@@ -35,6 +38,8 @@ import {
 } from "@/lib/vigia/workspace-promotions";
 import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
+import { takePriceLabels } from "@/lib/vigia/price-label-transfer";
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
 import { formatDate } from "@/lib/vigia/dates";
@@ -49,7 +54,8 @@ function fmtPrice(n?: number): string {
   return `C$ ${n.toFixed(2)}`;
 }
 
-export function PriceCheckPage() {
+export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: string; importLabels?: boolean }) {
+  const { user } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
   const upsert = useVigiaStore((s) => s.upsertProduct);
 
@@ -66,6 +72,7 @@ export function PriceCheckPage() {
   const [promotionWarning, setPromotionWarning] = useState("");
   const [promotionsChecked, setPromotionsChecked] = useState<number>();
   const [checkingPrices, setCheckingPrices] = useState(false);
+  const [consumerCheck, setConsumerCheck] = useState<ConsumerPriceCheck | null>();
   const [checkingPromotion, setCheckingPromotion] = useState(false);
   const [recent, setRecent] = useState<{ barcode: string; name: string }[]>([]);
   const [savingPrice, setSavingPrice] = useState(false);
@@ -82,6 +89,7 @@ export function PriceCheckPage() {
   const pendingReads = useRef(0);
   const priceSync = useRef<Promise<void> | null>(null);
   const lookupVersion = useRef(0);
+  const checkVersion = useRef(0);
   const currentScan = useRef<{ barcode: string; version: number } | null>(null);
   const priceReadInFlight = useRef<Promise<Map<string, number>> | null>(null);
   const lastPriceUpdate = useRef<Map<string, number> | null>(null);
@@ -116,6 +124,7 @@ export function PriceCheckPage() {
     const previousPriceUpdate = lastPriceUpdate.current;
     setPending(++pendingReads.current);
     if (!printing) {
+      setConsumerCheck(undefined);
       currentScan.current = { barcode: c, version };
       setPaused(!continuousVerification);
       setLooking(true);
@@ -148,13 +157,18 @@ export function PriceCheckPage() {
         : undefined;
       const item = currentPrice === undefined ? product : { ...product, priceC: currentPrice };
       if (printing) {
-        if (!recordLabel(item, true, version)) {
+        const checked = makePriceLabel(item) ? null : await checkConsumerPrice(c).catch(() => null);
+        const printable = checked ? {
+          ...item, found: true, name: item.name || checked.name || c, priceC: checked.amount,
+        } : item;
+        if (!recordLabel(printable, true, version)) {
           toast.message(`${item.name || c}: sin precio al consumidor para imprimir.`);
         }
         return;
       }
       if (currentScan.current?.version !== version) return;
       setResult(item);
+      void verifyDisplayedPrice(c, version, item.priceC);
       if (item.found) {
         setRecent((rows) => [{ barcode: c, name: item.name || c }, ...rows.filter((row) => row.barcode !== c)].slice(0, 5));
       }
@@ -167,6 +181,46 @@ export function PriceCheckPage() {
       if (!printing && currentScan.current?.version === version) setLooking(false);
     }
   }
+
+  async function verifyDisplayedPrice(barcode: string, scanVersion: number, savedAmount?: number) {
+    const revision = ++checkVersion.current;
+    const token = workspacePriceSession();
+    const isCurrent = () => currentScan.current?.version === scanVersion && checkVersion.current === revision;
+    const check = await checkConsumerPrice(barcode).catch(() => null);
+    if (!isCurrent()) return;
+    setConsumerCheck(check);
+    if (!check) return;
+    setResult((previous) => previous && {
+      ...previous, found: true, name: previous.name || check.name || barcode, priceC: check.amount,
+    });
+    if (check.source === "workspace" && check.amount !== savedAmount && token && workspacePriceSession() === token) {
+      const amounts = new Map([[workspacePriceBarcode(barcode), check.amount]]);
+      await applyConsumerPrices(amounts, () => isCurrent() && workspacePriceSession() === token).catch(() => undefined);
+    }
+  }
+
+  const openRequestedCode = useEffectEvent((value: string) => {
+    void handleCode(value);
+  });
+  useEffect(() => {
+    if (initialCode) openRequestedCode(initialCode);
+  }, [initialCode]);
+
+  useEffect(() => {
+    if (!user?.id || !importLabels) return;
+    const staged = takePriceLabels(user.id);
+    if (!staged.length) return;
+    const ordered = staged.map((item) => ({ ...item, order: ++lookupVersion.current }));
+    setPrinting(true);
+    setLabels((previous) => {
+      const byCode = new Map(previous.map((item) => [item.barcode, item]));
+      for (const item of ordered) {
+        const existing = byCode.get(item.barcode);
+        byCode.set(item.barcode, existing ? { ...existing, copies: existing.copies + item.copies } : item);
+      }
+      return [...byCode.values()];
+    });
+  }, [importLabels, user?.id]);
 
   async function updateDisplayedPromotions(force: boolean, token: string) {
     const confirmed = await refreshWorkspacePromotions(force);
@@ -244,6 +298,8 @@ export function PriceCheckPage() {
             const target = updated.get(workspacePriceBarcode(label.barcode));
             return target === undefined ? label : { ...label, amount: target };
           }));
+          const scan = currentScan.current;
+          if (scan) void verifyDisplayedPrice(scan.barcode, scan.version);
           setPricesChecked(Date.now());
           setWorkspaceSummary(
             updated.size
@@ -253,6 +309,7 @@ export function PriceCheckPage() {
           return updated;
         })().catch((error: unknown) => {
           const message = error instanceof Error ? error.message : "No se pudieron actualizar los precios.";
+          setConsumerCheck((check) => check?.source === "catalog" ? check : null);
           setWorkspaceSummary(`${message} Los precios guardados siguen disponibles; no se confirmaron con Workspace.`);
           throw error;
         }).finally(() => {
@@ -298,6 +355,7 @@ export function PriceCheckPage() {
   function reset() {
     currentScan.current = null;
     setCheckingPromotion(false);
+    setConsumerCheck(undefined);
     setLooking(false);
     setCode(null);
     setResult(null);
@@ -450,7 +508,11 @@ export function PriceCheckPage() {
                 <div className="grid gap-1 rounded-lg bg-primary/10 px-3 py-2">
                   <p className="font-semibold">{result.name || result.barcode}</p>
                   <p className="text-sm text-muted-foreground">
-                    Precio al consumidor <strong className="text-base text-primary">{fmtPrice(result.priceC)}</strong>
+                    {consumerCheck ? "Precio al consumidor" : "Precio guardado"} <strong className="text-base text-primary">{fmtPrice(result.priceC)}</strong>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {consumerCheck ? `${consumerCheck.source === "catalog" ? "Catálogo RMH" : "Último cambio de Workspace"} · ${workspaceClock.format(consumerCheck.at)}`
+                      : consumerCheck === undefined ? "Verificando el precio…" : "Sin verificación del precio vigente"}
                   </p>
                   {promotion && (
                     <p className="text-sm text-warn">
@@ -747,6 +809,8 @@ export function PriceCheckPage() {
                     const updated = { ...result, ...values };
                     recordLabel(updated, false, lookupVersion.current);
                     setResult(updated);
+                    checkVersion.current++;
+                    setConsumerCheck(null);
                     setEditingPrice(false);
                     toast.success("Precio actualizado");
                   } catch (error) {

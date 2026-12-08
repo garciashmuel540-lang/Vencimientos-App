@@ -16,7 +16,9 @@ import { Route as FoodServiceRouteImport } from './routes/food-service'
 import { Route as HorariosRouteImport } from './routes/horarios'
 import { Route as InventarioRouteImport } from './routes/inventario'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MiTurnoRouteImport } from './routes/mi-turno'
 import { Route as PrecioRouteImport } from './routes/precio'
+import { Route as PromosPorVencerRouteImport } from './routes/promos-por-vencer'
 import { Route as RecuentosRouteImport } from './routes/recuentos'
 import { Route as ReportesRouteImport } from './routes/reportes'
 import { Route as TiendaRouteImport } from './routes/tienda'
@@ -59,9 +61,19 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MiTurnoRoute = MiTurnoRouteImport.update({
+  id: '/mi-turno',
+  path: '/mi-turno',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrecioRoute = PrecioRouteImport.update({
   id: '/precio',
   path: '/precio',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PromosPorVencerRoute = PromosPorVencerRouteImport.update({
+  id: '/promos-por-vencer',
+  path: '/promos-por-vencer',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RecuentosRoute = RecuentosRouteImport.update({
@@ -103,7 +115,9 @@ export interface FileRoutesByFullPath {
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
   '/login': typeof LoginRoute
+  '/mi-turno': typeof MiTurnoRoute
   '/precio': typeof PrecioRoute
+  '/promos-por-vencer': typeof PromosPorVencerRoute
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
@@ -119,7 +133,9 @@ export interface FileRoutesByTo {
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
   '/login': typeof LoginRoute
+  '/mi-turno': typeof MiTurnoRoute
   '/precio': typeof PrecioRoute
+  '/promos-por-vencer': typeof PromosPorVencerRoute
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
@@ -136,7 +152,9 @@ export interface FileRoutesById {
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
   '/login': typeof LoginRoute
+  '/mi-turno': typeof MiTurnoRoute
   '/precio': typeof PrecioRoute
+  '/promos-por-vencer': typeof PromosPorVencerRoute
   '/recuentos': typeof RecuentosRoute
   '/reportes': typeof ReportesRoute
   '/tienda': typeof TiendaRoute
@@ -154,7 +172,9 @@ export interface FileRouteTypes {
     | '/horarios'
     | '/inventario'
     | '/login'
+    | '/mi-turno'
     | '/precio'
+    | '/promos-por-vencer'
     | '/recuentos'
     | '/reportes'
     | '/tienda'
@@ -170,7 +190,9 @@ export interface FileRouteTypes {
     | '/horarios'
     | '/inventario'
     | '/login'
+    | '/mi-turno'
     | '/precio'
+    | '/promos-por-vencer'
     | '/recuentos'
     | '/reportes'
     | '/tienda'
@@ -186,7 +208,9 @@ export interface FileRouteTypes {
     | '/horarios'
     | '/inventario'
     | '/login'
+    | '/mi-turno'
     | '/precio'
+    | '/promos-por-vencer'
     | '/recuentos'
     | '/reportes'
     | '/tienda'
@@ -203,7 +227,9 @@ export interface RootRouteChildren {
   HorariosRoute: typeof HorariosRoute
   InventarioRoute: typeof InventarioRoute
   LoginRoute: typeof LoginRoute
+  MiTurnoRoute: typeof MiTurnoRoute
   PrecioRoute: typeof PrecioRoute
+  PromosPorVencerRoute: typeof PromosPorVencerRoute
   RecuentosRoute: typeof RecuentosRoute
   ReportesRoute: typeof ReportesRoute
   TiendaRoute: typeof TiendaRoute
@@ -263,11 +289,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mi-turno': {
+      id: '/mi-turno'
+      path: '/mi-turno'
+      fullPath: '/mi-turno'
+      preLoaderRoute: typeof MiTurnoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/precio': {
       id: '/precio'
       path: '/precio'
       fullPath: '/precio'
       preLoaderRoute: typeof PrecioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/promos-por-vencer': {
+      id: '/promos-por-vencer'
+      path: '/promos-por-vencer'
+      fullPath: '/promos-por-vencer'
+      preLoaderRoute: typeof PromosPorVencerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/recuentos': {
@@ -323,7 +363,9 @@ const rootRouteChildren: RootRouteChildren = {
   HorariosRoute: HorariosRoute,
   InventarioRoute: InventarioRoute,
   LoginRoute: LoginRoute,
+  MiTurnoRoute: MiTurnoRoute,
   PrecioRoute: PrecioRoute,
+  PromosPorVencerRoute: PromosPorVencerRoute,
   RecuentosRoute: RecuentosRoute,
   ReportesRoute: ReportesRoute,
   TiendaRoute: TiendaRoute,

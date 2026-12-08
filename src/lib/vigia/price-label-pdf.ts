@@ -1,5 +1,5 @@
 import { shelfGap, shelfMargin, shelfGrid, type ShelfSize } from "./shelf-size";
-import { toBlob } from "html-to-image";
+import { getFontEmbedCSS, toBlob } from "html-to-image";
 import { PDFDocument, type PDFImage, PageSizes } from "pdf-lib";
 
 const MM = 72 / 25.4;
@@ -21,6 +21,7 @@ export async function createPriceLabelPdf(
   let page = pdf.addPage(paper);
   let top = pageHeight - margin;
   let row: { image: PDFImage; width: number; height: number }[] = [];
+  const fontEmbedCSS = labels.length ? await getFontEmbedCSS(labels[0].element) : "";
 
   function drawRow() {
     const height = Math.max(...row.map((label) => label.height));
@@ -45,7 +46,7 @@ export async function createPriceLabelPdf(
     // Rasterizar una sola vez por producto a 300 ppp, incluso con varias copias.
     const png = await toBlob(element, {
       pixelRatio: 300 / 96,
-      skipFonts: true,
+      fontEmbedCSS,
       backgroundColor: "#fff",
     });
     if (!png) throw new Error("No se pudo generar la imagen de la etiqueta.");

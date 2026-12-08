@@ -72,6 +72,64 @@ export type WorkspacePriceRecord = Change & {
 export const workspacePriceBarcode = (barcode: string) =>
   barcode.replace(/\s/g, "").replace(/^0+(?=\d)/, "");
 
+export type ConsumerPriceCheck = { amount: number; source: "catalog" | "workspace"; at: number; name?: string };
+
+export async function checkConsumerPrice(barcode: string): Promise<ConsumerPriceCheck | null> {
+  const key = workspacePriceBarcode(barcode);
+  if (!/^\d{1,14}$/.test(key)) return null;
+  const token = workspacePriceSession();
+  const liveOrigin = import.meta.env?.VITE_RMH_LAN_ORIGIN;
+  if (liveOrigin) {
+    try {
+      const { data } = (await supabase?.auth.getSession()) ?? {};
+      const session = data?.session;
+      const store = session?.user.app_metadata.rmh_store;
+      if (session && typeof store === "string" && session.user.app_metadata.rmh_live_read === true) {
+        const url = new URL("/products", liveOrigin);
+        if (url.protocol !== "https:") return null;
+        const response = await fetch(url, {
+          method: "POST", cache: "no-store", redirect: "error", credentials: "omit",
+          headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "barcode", query: barcode }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (response.ok) {
+          const data = await response.json();
+          const current = (await supabase?.auth.getSession())?.data.session;
+          const product = Array.isArray(data?.products) && data.products.find(
+            (row: { barcode?: string }) => row?.barcode === barcode,
+          );
+          if (current?.user.id === session.user.id && data.store === store &&
+              Number.isFinite(product?.price) && product.price >= 0) {
+            return { amount: product.price, source: "catalog", at: Date.now(),
+              name: typeof product.name === "string" ? product.name : undefined };
+          }
+        }
+      }
+    } catch { /* The catalog connector is only accessible on the store network. */ }
+  }
+  if (!token || workspacePriceSession() !== token) return null;
+  const aliases = Array.from({ length: 15 - key.length }, (_, i) => key.padStart(key.length + i, "0"));
+  const query = new URLSearchParams({
+    select: "fecha,cod,precio_despues,descripcion",
+    cod: `in.(${aliases.join(",")})`,
+    fecha: `lte.${workspacePriceDate()}`,
+    order: "fecha.desc",
+    limit: "100",
+  });
+  const rows = await requestWorkspaceTable<WorkspacePriceRecord[]>("precio_cambios", query, token);
+  if (workspacePriceSession() !== token || !Array.isArray(rows) || !rows.length) return null;
+  const matching = rows.filter((row) => typeof row?.cod === "string" && workspacePriceBarcode(row.cod) === key);
+  const newest = matching[0];
+  if (!newest || !Number.isFinite(newest.precio_despues) || newest.precio_despues <= 0 ||
+      (rows.length === 100 && newest.fecha === rows.at(-1)?.fecha) ||
+      matching.some((row) => row.fecha === newest.fecha && row.precio_despues !== newest.precio_despues)) {
+    return null;
+  }
+  return { amount: newest.precio_despues, source: "workspace", at: Date.now(),
+    name: typeof newest.descripcion === "string" ? newest.descripcion : undefined };
+}
+
 // Refresh only while a price screen is visible; do not run any background jobs.
 export function watchWorkspacePrices(refresh: () => void) {
   let lastAttempt = -Infinity;
@@ -152,6 +210,21 @@ export async function applyWorkspacePriceChanges(
   changes: Map<string, Change>,
   sessionIsCurrent?: () => boolean,
 ) {
+  const amounts = new Map<string, number>();
+  for (const [code, change] of changes) {
+    if (Number.isFinite(change.precio_antes) && Number.isFinite(change.precio_despues) &&
+        change.precio_despues > 0 && change.precio_despues !== change.precio_antes) {
+      amounts.set(code, change.precio_despues);
+    }
+  }
+  return applyConsumerPrices(amounts, sessionIsCurrent);
+}
+
+export async function applyConsumerPrices(
+  amounts: Map<string, number>,
+  sessionIsCurrent?: () => boolean,
+) {
+  if (!amounts.size) return new Map<string, number>();
   const db = getDb();
   return db.transaction("rw", db.catalog, db.products, db.history, async () => {
     const ensureCurrentSession = () => {
@@ -159,34 +232,27 @@ export async function applyWorkspacePriceChanges(
     };
     ensureCurrentSession();
     const updated = new Map<string, number>();
-    const validChanges = new Map(
-      [...changes].filter(
-        ([, change]) =>
-          Number.isFinite(change.precio_despues) &&
-          Number.isFinite(change.precio_antes) &&
-          change.precio_despues !== change.precio_antes &&
-          change.precio_despues > 0,
-      ),
-    );
-    const catalog = (await db.catalog.toArray()).filter((entry) =>
-      validChanges.has(workspacePriceBarcode(entry.barcode)),
-    );
-    const products = (await db.products.toArray()).filter((product) =>
-      validChanges.has(workspacePriceBarcode(product.barcode)),
-    );
-    for (const [key, change] of validChanges) {
-      const entries = catalog.filter((entry) => workspacePriceBarcode(entry.barcode) === key);
-      const lots = products.filter((lot) => workspacePriceBarcode(lot.barcode) === key);
-      if (!entries.length && !lots.length) continue;
-
-      const priceC = change.precio_despues;
+    const byBarcode = <T extends { barcode: string }>(rows: T[]) => {
+      const groups = new Map<string, T[]>();
+      for (const row of rows) {
+        const key = workspacePriceBarcode(row.barcode);
+        if (!amounts.has(key)) continue;
+        const group = groups.get(key) ?? [];
+        group.push(row);
+        groups.set(key, group);
+      }
+      return groups;
+    };
+    const catalog = byBarcode(await db.catalog.toArray());
+    const products = byBarcode(await db.products.toArray());
+    for (const [key, priceC] of amounts) {
       let changed = false;
-      for (const entry of entries) {
+      for (const entry of catalog.get(key) ?? []) {
         if (entry.priceC === priceC && entry.workspacePrice) continue;
         if (entry.priceC !== priceC) changed = true;
         await db.catalog.update(entry.barcode, { priceC, workspacePrice: true });
       }
-      for (const lot of lots) {
+      for (const lot of products.get(key) ?? []) {
         if (lot.priceC === priceC) continue;
         await db.products.update(lot.id, { priceC });
         await addHistory({
