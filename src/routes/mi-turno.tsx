@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { DailyShiftTable } from "@/components/pages/ritmo-schedule-page";
+import { DailyShiftList } from "@/components/pages/ritmo-schedule-page";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -62,7 +62,7 @@ function MyShift({ owner }: { owner?: string }) {
           </p>}
           {day?.areas.length ? <details open className="min-w-0">
             <summary className="cursor-pointer py-2 font-bold">Turnos por área</summary>
-            <DailyShiftTable day={day} />
+            <DailyShiftList day={day} />
           </details> : <p role="status">{scheduleError ? "No se pudo consultar RITMO."
             : schedule === undefined ? "Consultando RITMO…"
               : schedule ? "No hay turnos guardados para hoy." : "Conectá tu cuenta y seleccioná tu tienda en Horarios."}</p>}
