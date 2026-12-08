@@ -31,6 +31,7 @@ import {
   getRecentlyExpiredWorkspacePromotion,
   getWorkspacePromotion,
   refreshWorkspacePromotions,
+  workspacePromotionsCheckedAt,
 } from "@/lib/vigia/workspace-promotions";
 import { workspacePriceSession } from "@/lib/vigia/workspace-session";
 import { lookupProduct } from "@/lib/vigia/lookup";
@@ -38,6 +39,10 @@ import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
 import { formatDate } from "@/lib/vigia/dates";
 import type { LookupResult, Promotion } from "@/lib/vigia/types";
+
+const workspaceClock = new Intl.DateTimeFormat("es-NI", {
+  timeZone: "America/Managua", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+});
 
 function fmtPrice(n?: number): string {
   if (typeof n !== "number" || Number.isNaN(n)) return "—";
@@ -57,7 +62,12 @@ export function PriceCheckPage() {
   const [connectingWorkspace, setConnectingWorkspace] = useState(false);
   const [updatingWorkspace, setUpdatingWorkspace] = useState(false);
   const [workspaceSummary, setWorkspaceSummary] = useState("");
+  const [pricesChecked, setPricesChecked] = useState<number>();
   const [promotionWarning, setPromotionWarning] = useState("");
+  const [promotionsChecked, setPromotionsChecked] = useState<number>();
+  const [checkingPrices, setCheckingPrices] = useState(false);
+  const [checkingPromotion, setCheckingPromotion] = useState(false);
+  const [recent, setRecent] = useState<{ barcode: string; name: string }[]>([]);
   const [savingPrice, setSavingPrice] = useState(false);
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceForm, setPriceForm] = useState(() => editPrices({}));
@@ -72,6 +82,9 @@ export function PriceCheckPage() {
   const pendingReads = useRef(0);
   const priceSync = useRef<Promise<void> | null>(null);
   const lookupVersion = useRef(0);
+  const currentScan = useRef<{ barcode: string; version: number } | null>(null);
+  const priceReadInFlight = useRef<Promise<Map<string, number>> | null>(null);
+  const lastPriceUpdate = useRef<Map<string, number> | null>(null);
   const labelCount = labels.reduce((total, row) => total + row.copies, 0);
 
   function recordLabel(
@@ -100,58 +113,86 @@ export function PriceCheckPage() {
   async function handleCode(c: string) {
     if (reviewing || adding || editingPrice) return;
     const version = ++lookupVersion.current;
+    const previousPriceUpdate = lastPriceUpdate.current;
     setPending(++pendingReads.current);
     if (!printing) {
+      currentScan.current = { barcode: c, version };
       setPaused(!continuousVerification);
       setLooking(true);
+      setCheckingPromotion(true);
       setCode(c);
       setPromotion(null);
       setExpiredPromoNotice(null);
       setResult(null);
+      // A delayed Workspace reply must never hide the local price or replace
+      // the result of a newer scan.
+      void useVigiaStore.getState().getActivePromotion(c).then((promo) => {
+        if (currentScan.current?.version !== version) return;
+        setPromotion(promo);
+        setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(c));
+        setPromotionsChecked(workspacePromotionsCheckedAt());
+      }).catch(() => {
+        if (currentScan.current?.version === version)
+          setPromotionWarning("No se pudo verificar la promoción de este producto.");
+      }).finally(() => {
+        if (currentScan.current?.version === version) setCheckingPromotion(false);
+      });
     }
 
     try {
-      await priceSync.current;
-      const [product, promo] = await Promise.all([
-        lookupProduct(c),
-        printing ? Promise.resolve(null) : useVigiaStore.getState().getActivePromotion(c),
-      ]);
+      if (printing) await priceReadInFlight.current?.catch(() => undefined);
+      const product = await lookupProduct(c);
+      const updated = lastPriceUpdate.current;
+      const currentPrice = updated !== previousPriceUpdate
+        ? updated?.get(workspacePriceBarcode(product.barcode))
+        : undefined;
+      const item = currentPrice === undefined ? product : { ...product, priceC: currentPrice };
       if (printing) {
-        if (!recordLabel(product, true, version)) {
-          toast.message(`${product.name || c}: sin precio al consumidor para imprimir.`);
+        if (!recordLabel(item, true, version)) {
+          toast.message(`${item.name || c}: sin precio al consumidor para imprimir.`);
         }
         return;
       }
-      if (version !== lookupVersion.current) return;
-      setResult(product);
-      setPromotion(promo);
-      setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(c));
+      if (currentScan.current?.version !== version) return;
+      setResult(item);
+      if (item.found) {
+        setRecent((rows) => [{ barcode: c, name: item.name || c }, ...rows.filter((row) => row.barcode !== c)].slice(0, 5));
+      }
     } catch {
-      if (!printing && version !== lookupVersion.current) return;
+      if (!printing && currentScan.current?.version !== version) return;
       if (!printing) setPaused(false);
       toast.error(`No se pudo consultar ${c}. Volvé a escanearlo.`);
     } finally {
       setPending(--pendingReads.current);
-      if (!printing && version === lookupVersion.current) setLooking(false);
+      if (!printing && currentScan.current?.version === version) setLooking(false);
     }
   }
 
   async function updateDisplayedPromotions(force: boolean, token: string) {
     const confirmed = await refreshWorkspacePromotions(force);
-    if (workspacePriceSession() !== token || !confirmed) {
-      setPromotionWarning("No se confirmaron las promociones con Workspace.");
+    if (workspacePriceSession() !== token) return;
+    setPromotionsChecked(workspacePromotionsCheckedAt());
+    if (!confirmed) {
+      setPromotionWarning("No se pudieron confirmar las promociones con Workspace.");
       return;
     }
-    const version = lookupVersion.current;
-    if (code && result) {
-      const promo = await getWorkspacePromotion(code);
+    const scan = currentScan.current;
+    if (scan) {
+      const promo = await getWorkspacePromotion(scan.barcode);
       if (workspacePriceSession() !== token) return;
-      if (lookupVersion.current === version && promo !== undefined) {
+      if (currentScan.current === scan && promo !== undefined) {
         setPromotion(promo);
-        setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(code));
+        setExpiredPromoNotice(promo ? null : getRecentlyExpiredWorkspacePromotion(scan.barcode));
       }
     }
     setPromotionWarning("");
+  }
+
+  function clearWorkspacePromotion() {
+    setPromotionsChecked(undefined);
+    setPromotionWarning("");
+    setPromotion((previous) => previous?.sourceFile === "Workspace" ? null : previous);
+    setExpiredPromoNotice(null);
   }
 
   async function updateFromWorkspace(credentials?: {
@@ -161,6 +202,9 @@ export function PriceCheckPage() {
   }, automatic = false) {
     if (priceSync.current) return priceSync.current;
     if (!credentials && !workspacePriceSession()) {
+      setPricesChecked(undefined);
+      clearWorkspacePromotion();
+      setWorkspaceSummary("Conectá Workspace para confirmar tus precios y promociones.");
       if (!automatic) setConnectingWorkspace(true);
       return;
     }
@@ -182,10 +226,14 @@ export function PriceCheckPage() {
         if (!token) return;
         // Refresh the two different Workspace feeds independently. A price-history error
         // shouldn't prevent the promotion for the last scan from being refreshed.
+        setCheckingPrices(true);
         const priceRead = (async () => {
           const changes = await readWorkspacePriceChanges();
-          if (workspacePriceSession() !== token) return new Map<string, number>();
-          const updated = await applyWorkspacePriceChanges(changes);
+          const sessionIsCurrent = () => workspacePriceSession() === token;
+          if (!sessionIsCurrent()) throw new Error("Volvé a conectar Workspace.");
+          const updated = await applyWorkspacePriceChanges(changes, sessionIsCurrent);
+          if (!sessionIsCurrent()) throw new Error("Volvé a conectar Workspace.");
+          lastPriceUpdate.current = updated;
           if (updated.size) await useVigiaStore.getState().refresh();
           setResult((previous) => {
             if (!previous) return previous;
@@ -196,25 +244,32 @@ export function PriceCheckPage() {
             const target = updated.get(workspacePriceBarcode(label.barcode));
             return target === undefined ? label : { ...label, amount: target };
           }));
+          setPricesChecked(Date.now());
+          setWorkspaceSummary(
+            updated.size
+              ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
+              : "No hubo cambios aplicados al catálogo de Vigía.",
+          );
           return updated;
-        })();
-        const refreshed = priceRead.catch(() => undefined).then(() => updateDisplayedPromotions(!automatic, token));
+        })().catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : "No se pudieron actualizar los precios.";
+          setWorkspaceSummary(`${message} Los precios guardados siguen disponibles; no se confirmaron con Workspace.`);
+          throw error;
+        }).finally(() => {
+          priceReadInFlight.current = null;
+          setCheckingPrices(false);
+        });
+        priceReadInFlight.current = priceRead;
+        const refreshed = updateDisplayedPromotions(!automatic, token);
         const [priceCheck, promotionCheck] = await Promise.allSettled([priceRead, refreshed]);
+        if (!workspacePriceSession()) {
+          setPricesChecked(undefined);
+          clearWorkspacePromotion();
+          throw new Error("La sesión de Workspace venció. Volvé a conectarte.");
+        }
         if (promotionCheck.status === "rejected")
           setPromotionWarning("No se confirmaron las promociones con Workspace.");
         if (priceCheck.status === "rejected") throw priceCheck.reason;
-        const updated = priceCheck.value;
-        const time = new Date().toLocaleTimeString("es-NI", {
-          timeZone: "America/Managua",
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        setWorkspaceSummary(
-          `Workspace consultado a las ${time}. ` +
-            (updated.size
-              ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
-              : "No hubo cambios aplicados al catálogo de Vigía."),
-        );
       } catch (error) {
         const message = error instanceof Error ? error.message : "No se pudieron actualizar los precios.";
         setWorkspaceSummary(`${message} Los precios guardados siguen disponibles; no se confirmaron con Workspace.`);
@@ -241,6 +296,9 @@ export function PriceCheckPage() {
   useEffect(() => watchWorkspacePrices(() => refreshConnectedPrices()), []);
 
   function reset() {
+    currentScan.current = null;
+    setCheckingPromotion(false);
+    setLooking(false);
     setCode(null);
     setResult(null);
     setPaused(false);
@@ -282,16 +340,23 @@ export function PriceCheckPage() {
           <Button
             variant="outline"
             size="lg"
-            disabled={updatingWorkspace || pending > 0 || reviewing || editingPrice}
+            disabled={updatingWorkspace || checkingPrices || pending > 0 || reviewing || editingPrice}
             onClick={() => void updateFromWorkspace()}
           >
             <RefreshCw className="size-4" />
             {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precios y promos"}
           </Button>
           <p className="text-sm text-muted-foreground" role="status">
-            {workspaceSummary || "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
+            {checkingPrices ? "Consultando los precios de Workspace…" : workspaceSummary ||
+              "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
           </p>
-          {promotionWarning && <p className="text-sm text-muted-foreground" role="status">{promotionWarning}</p>}
+          {pricesChecked !== undefined && (
+            <p className="text-xs text-muted-foreground">Última consulta de precios · {workspaceClock.format(pricesChecked)}</p>
+          )}
+          {promotionsChecked !== undefined && (
+            <p className="text-xs text-muted-foreground">Última consulta de promos · {workspaceClock.format(promotionsChecked)}</p>
+          )}
+          {promotionWarning && <p className="text-sm text-warn" role="status">{promotionWarning}</p>}
         </section>
         <div className="mb-4 grid grid-cols-2 gap-2">
           <Button
@@ -351,7 +416,7 @@ export function PriceCheckPage() {
             </p>
             <PrintPriceLabels
               items={labels}
-              pending={pending > 0}
+              pending={pending > 0 || checkingPrices}
               onOpenChange={setReviewing}
               onCopies={(barcode, copies) =>
                 setLabels((rows) =>
@@ -369,7 +434,7 @@ export function PriceCheckPage() {
           capturePaused={paused}
           showSamples={false}
           onDetect={(c) => void handleCode(c)}
-          paused={reviewing || adding || editingPrice || updatingWorkspace || connectingWorkspace}
+          paused={reviewing || adding || editingPrice || connectingWorkspace}
           continuous={printing || continuousVerification}
           showBatchToggle={!printing}
           onContinuousChange={(enabled) => {
@@ -378,12 +443,43 @@ export function PriceCheckPage() {
           }}
           repeatAfterAbsenceMs={printing ? 700 : undefined}
           manualAction={printing ? "Agregar etiqueta" : "Buscar"}
+          readout={!printing && (looking || result?.found) && (
+            <div role="status" aria-label="Última lectura" className="grid gap-1">
+              {looking && <p className="text-sm text-muted-foreground">Consultando {code}…</p>}
+              {!looking && result?.found && (
+                <div className="grid gap-1 rounded-lg bg-primary/10 px-3 py-2">
+                  <p className="font-semibold">{result.name || result.barcode}</p>
+                  <p className="text-sm text-muted-foreground">
+                    Precio al consumidor <strong className="text-base text-primary">{fmtPrice(result.priceC)}</strong>
+                  </p>
+                  {promotion && (
+                    <p className="text-sm text-warn">
+                      Promo <strong>{fmtPrice(promotion.priceNow)}</strong>
+                      {promotion.dynamic && ` · ${promotion.dynamic}`}
+                    </p>
+                  )}
+                  {checkingPromotion && <p className="text-xs text-muted-foreground">Verificando si tiene promo…</p>}
+                </div>
+              )}
+            </div>
+          )}
         />
+        {!printing && recent.length > 0 && (
+          <details className="mt-4 rounded-lg border border-border px-3 py-2">
+            <summary className="min-h-8 cursor-pointer text-sm font-medium">Escaneos recientes</summary>
+            <ul className="grid gap-1">
+              {recent.map((item) => (
+                <li key={item.barcode}>
+                  <Button variant="ghost" size="sm" className="h-auto min-h-10 w-full justify-start whitespace-normal text-left"
+                    onClick={() => void handleCode(item.barcode)}>
+                    {item.name} <span className="text-xs text-muted-foreground">{item.barcode}</span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
-
-      {looking ? (
-        <p className="mt-6 px-4 text-sm text-muted-foreground">Consultando…</p>
-      ) : null}
 
       {!looking && result ? (
         <section className="mt-6 px-4 pb-6">
@@ -457,15 +553,6 @@ export function PriceCheckPage() {
                     ) : null}
                   </div>
                 ) : null}
-
-                <div className="mt-5 rounded-lg bg-primary/10 px-4 py-3">
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                    Precio al consumidor
-                  </p>
-                  <p className="font-display text-3xl font-semibold text-primary">
-                    {fmtPrice(result.priceC)}
-                  </p>
-                </div>
 
                 <div className="mt-5 flex flex-col gap-2">
                   <Button

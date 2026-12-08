@@ -1,6 +1,6 @@
 import { playInterfaceSound } from "@/lib/vigia/interface-sound";
-import { useEffect, useRef, useState } from "react";
-import { Keyboard, ScanBarcode, SwitchCamera } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Flashlight, Keyboard, ScanBarcode, SwitchCamera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -12,6 +12,16 @@ const BARCODE_VIEW_HEIGHT = 152;
 
 type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
 type FocusSettings = MediaTrackSettings & { focusMode?: string };
+type TorchConstraint = MediaTrackConstraintSet & { torch?: boolean };
+
+function supportsTorch(track: MediaStreamTrack) {
+  try {
+    const capabilities = track.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined;
+    return capabilities?.torch === true;
+  } catch {
+    return false;
+  }
+}
 
 async function configureContinuousFocus(track: MediaStreamTrack | undefined) {
   const capabilities = track?.getCapabilities?.() as FocusCapabilities | undefined;
@@ -44,6 +54,7 @@ interface ScannerProps {
   showBatchToggle?: boolean;
   manualAction?: string;
   repeatAfterAbsenceMs?: number;
+  readout?: ReactNode;
   onContinuousChange?: (enabled: boolean) => void;
 }
 
@@ -59,6 +70,7 @@ export function Scanner({
   showBatchToggle = true,
   manualAction = "Buscar",
   repeatAfterAbsenceMs,
+  readout,
   onContinuousChange,
 }: ScannerProps) {
   const hostId = "vigia-reader";
@@ -68,6 +80,11 @@ export function Scanner({
   const scanFrame = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const activeTrack = useRef<MediaStreamTrack | null>(null);
+  const changingTorch = useRef(false);
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchError, setTorchError] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [manual, setManual] = useState("");
@@ -129,6 +146,9 @@ export function Scanner({
     cameraTask.current = cameraTask.current.then(async () => {
       if (!active) return;
       setRunning(false);
+      setTorchAvailable(false);
+      setTorchOn(false);
+      setTorchError(false);
       if (paused || viewportWidth < 50) return;
       setCameraError(null);
       try {
@@ -197,11 +217,15 @@ export function Scanner({
         );
         if (active && !singleRead) {
           setRunning(true);
-          if (fastPriceScan && facing === "environment") {
-            const video = document.getElementById(hostId)?.querySelector("video");
-            const stream = video?.srcObject;
-            if (stream instanceof MediaStream) {
-              void configureContinuousFocus(stream.getVideoTracks()[0]).catch(() => undefined);
+          const stream = document.getElementById(hostId)?.querySelector("video")?.srcObject;
+          if (stream instanceof MediaStream) {
+            const track = stream.getVideoTracks()[0];
+            if (track) {
+              activeTrack.current = track;
+              setTorchAvailable(supportsTorch(track));
+              if (fastPriceScan && facing === "environment") {
+                void configureContinuousFocus(track).catch(() => undefined);
+              }
             }
           }
         }
@@ -217,9 +241,36 @@ export function Scanner({
     });
     return () => {
       active = false;
+      activeTrack.current = null;
       cameraTask.current = cameraTask.current.then(releaseCamera);
     };
   }, [facing, paused, cameraMode, repeatAfterAbsenceMs, fastPriceScan, viewportWidth]);
+
+  async function toggleTorch() {
+    const track = activeTrack.current;
+    if (!track || changingTorch.current) return;
+    changingTorch.current = true;
+    setTorchError(false);
+    try {
+      const next = !torchOn;
+      const constraints = track.getConstraints();
+      const advanced = (constraints.advanced ?? [])
+        .map(({ torch: _torch, ...setting }: TorchConstraint) => setting)
+        .filter((setting) => Object.keys(setting).length > 0);
+      await track.applyConstraints({
+        ...constraints,
+        advanced: [...advanced, { torch: next } as MediaTrackConstraintSet],
+      });
+      if (activeTrack.current === track) {
+        const settings = track.getSettings() as MediaTrackSettings & { torch?: boolean };
+        setTorchOn(settings.torch ?? next);
+      }
+    } catch {
+      if (activeTrack.current === track) setTorchError(true);
+    } finally {
+      changingTorch.current = false;
+    }
+  }
 
   function submitManual(code: string) {
     const clean =
@@ -261,6 +312,8 @@ export function Scanner({
         </div>
       </div>
 
+      {readout}
+
       {cameraError ? (
         <p className="rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">{cameraError}</p>
       ) : (
@@ -289,16 +342,26 @@ export function Scanner({
             <Label htmlFor="batch">Escanear varios seguidos</Label>
           </div>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Cambiar cámara"
-          onClick={() => setFacing((f) => (f === "environment" ? "user" : "environment"))}
-        >
-          <SwitchCamera className="size-4" />
-        </Button>
+        <div className="ml-auto flex gap-1">
+          {running && torchAvailable && (
+            <Button type="button" variant="ghost" size="icon" aria-label="Linterna"
+              aria-pressed={torchOn} onClick={() => void toggleTorch()}>
+              <Flashlight className="size-4" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Cambiar cámara"
+            onClick={() => setFacing((f) => (f === "environment" ? "user" : "environment"))}
+          >
+            <SwitchCamera className="size-4" />
+          </Button>
+        </div>
       </div>
+
+      {torchError && <p role="status" className="text-xs text-warn">La linterna no respondió. Podés intentar otra vez.</p>}
 
       <form
         className="flex gap-2"
