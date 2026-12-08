@@ -4,7 +4,10 @@ import {
   ClipboardList,
   History,
   ListChecks,
+  Moon,
   RefreshCw,
+  Sun,
+  UserRoundX,
   Users,
   Wallet,
 } from "lucide-react";
@@ -562,19 +565,19 @@ function DaySchedule({ day, onNotes }: { day: RitmoDay; onNotes: () => void }) {
     <section className="grid gap-3" aria-label="Turnos por área">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <div>
-          <h2 className="text-lg font-semibold">Turnos por área</h2>
+          <h2 className="text-xl font-bold">Turnos por área</h2>
           <p className="text-sm text-muted-foreground first-letter:uppercase">
             {dayLabel.format(asDate(day.date))}
           </p>
         </div>
         {notes > 0 && (
-          <Button type="button" variant="ghost" className="min-h-11" onClick={onNotes}>
+          <Button type="button" variant="outline" className="min-h-11 text-primary" onClick={onNotes}>
             Ver novedades ({notes})
           </Button>
         )}
       </div>
       {day.areas.length ? (
-        <DailyShiftTable day={day} />
+        <DailyShiftList day={day} />
       ) : (
         <Card className="p-4 text-sm text-muted-foreground">No hay turnos para este día.</Card>
       )}
@@ -582,51 +585,93 @@ function DaySchedule({ day, onNotes }: { day: RitmoDay; onNotes: () => void }) {
   );
 }
 
-export function DailyShiftTable({ day }: { day: RitmoDay }) {
+const shiftGroups = [
+  { key: "am", label: "Turno AM", icon: Sun },
+  { key: "pm", label: "Turno PM", icon: Moon },
+  { key: "unknown", label: "Turno sin definir", icon: null },
+] as const;
+
+function clockLabel(value: string) {
+  const hour = Number(value.slice(0, 2));
+  return `${hour % 12 || 12}:${value.slice(3)} ${hour < 12 ? "a. m." : "p. m."}`;
+}
+
+export function DailyShiftList({ day }: { day: RitmoDay }) {
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <table aria-label="Horario del día por área" className="editorial-table table-fixed">
-        <thead>
-          <tr>
-            <th scope="col" className="w-14 sm:w-16">Turno</th>
-            <th scope="col">Colaborador</th>
-            <th scope="col" className="w-24 text-right sm:w-44">Horario</th>
-          </tr>
-        </thead>
-        {day.areas.map((area) => (
-          <tbody key={area.name}>
-            <tr>
-              <th scope="rowgroup" colSpan={3} className="bg-muted text-left text-base font-bold">
-                {area.name === "Mi Ban-Kito" ? "MBK · Mi Ban-Kito" : area.name}
-              </th>
-            </tr>
-            {area.shifts.map((shift) => {
-              const period = shift.start ? shift.start < "12:00" ? "AM" : "PM" : null;
+    <div className="grid min-w-0 gap-3" role="group" aria-label="Horario del día por área">
+      <div
+        aria-hidden="true"
+        className="flex items-center gap-3 rounded-t-lg border border-b-primary bg-muted px-3 py-2 text-sm font-bold sm:text-base"
+      >
+        <span>Turno</span>
+        <span>Colaborador</span>
+        <span className="ml-auto">Horario</span>
+      </div>
+      {day.areas.map((area) => {
+        const groups: Record<(typeof shiftGroups)[number]["key"], typeof area.shifts> = {
+          am: [], pm: [], unknown: [],
+        };
+        for (const shift of area.shifts) {
+          const period = !shift.start ? "unknown" : shift.start < "12:00" ? "am" : "pm";
+          groups[period].push(shift);
+        }
+        const name = area.name === "Mi Ban-Kito" ? "MBK · Mi Ban-Kito" : area.name;
+
+        return (
+          <section key={area.name} aria-label={name} className="min-w-0 rounded-lg border bg-card px-3 py-2 text-card-foreground">
+            <h3 className="mb-2 text-lg font-bold">{name}</h3>
+            {shiftGroups.map(({ key, label, icon: Icon }) => {
+              const shifts = groups[key];
+              if (!shifts.length) return null;
+
               return (
-                <tr key={shift.id} className="align-top">
-                  <td>
-                    <span className={cn("inline-block rounded px-1.5 font-bold", period === "AM"
-                      ? "bg-accent text-accent-foreground" : period === "PM"
-                        ? "bg-secondary text-secondary-foreground" : "text-muted-foreground")}>
-                      {period ?? "—"}
-                    </span>
-                  </td>
-                  <td className={cn("wrap-break-word", !shift.person && "text-muted-foreground")}>
-                    {shift.person || "Sin asignar"}
-                  </td>
-                  <td className="text-right tabular-nums">
-                    {shift.start && shift.end
-                      ? <span className="whitespace-nowrap">{shift.start}–{shift.end}</span>
-                      : "Sin horario"}
-                    {shift.overnight && <span className="block text-xs text-muted-foreground">Al día siguiente</span>}
-                  </td>
-                </tr>
+                <div className="mb-3 last:mb-0" key={key}>
+                  <div className="flex items-center gap-2">
+                    <h4 className={cn(
+                      "inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm font-bold leading-tight",
+                      key === "unknown" ? "bg-muted text-muted-foreground" : "bg-secondary text-secondary-foreground",
+                    )}>
+                      {Icon && <Icon className="size-4" aria-hidden="true" />}
+                      {label}
+                    </h4>
+                    <span className="flex-1 border-t" aria-hidden="true" />
+                  </div>
+                  <ul className="mt-1 divide-y divide-border" aria-label={label}>
+                    {shifts.map((shift) => (
+                      <li key={shift.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 py-2 text-sm sm:text-base">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <span aria-hidden="true" className={cn(
+                            "inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                            shift.person ? "bg-secondary text-secondary-foreground" : "bg-muted text-muted-foreground",
+                          )}>
+                            {shift.person
+                              ? <span className="capitalize">{shift.person.slice(0, 2).toLocaleLowerCase("es-NI")}</span>
+                              : <UserRoundX className="size-3.5" />}
+                          </span>
+                          <span className={cn("min-w-0 wrap-break-word", !shift.person && "text-muted-foreground")}>
+                            {shift.person || "Sin asignar"}
+                          </span>
+                        </div>
+                        <div className="text-right text-sm tabular-nums">
+                          {shift.start && shift.end ? (
+                            <span className="whitespace-nowrap">
+                              <time dateTime={shift.start}>{clockLabel(shift.start)}</time>
+                              {" – "}
+                              <time dateTime={shift.end}>{clockLabel(shift.end)}</time>
+                            </span>
+                          ) : "Sin horario"}
+                          {shift.overnight && <span className="block text-xs text-muted-foreground">Al día siguiente</span>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               );
             })}
-          </tbody>
-        ))}
-      </table>
-    </Card>
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
