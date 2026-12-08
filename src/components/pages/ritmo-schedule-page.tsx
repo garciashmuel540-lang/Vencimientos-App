@@ -574,49 +574,59 @@ function DaySchedule({ day, onNotes }: { day: RitmoDay; onNotes: () => void }) {
         )}
       </div>
       {day.areas.length ? (
-        <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {day.areas.map((area) => (
-            <Card key={area.name} className="min-w-0 overflow-hidden">
-              <section aria-label={area.name}>
-                <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-3">
-                  <span className="h-4 w-1 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-                  <h3 className="break-words font-semibold">{area.name}</h3>
-                </div>
-                <ul className="divide-y divide-border px-4">
-                  {area.shifts.map((shift) => (
-                    <li
-                      key={shift.id}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-3 text-sm"
-                    >
-                      <span
-                        className={cn(
-                          "break-words font-medium",
-                          !shift.person && "text-muted-foreground",
-                        )}
-                      >
-                        {shift.person || "Sin asignar"}
-                      </span>
-                      <div className="text-right">
-                        <p className="tabular-nums">
-                          {shift.start && shift.end
-                            ? `${shift.start}–${shift.end}`
-                            : "Hora sin definir"}
-                        </p>
-                        {shift.overnight && (
-                          <p className="text-xs text-muted-foreground">Termina al día siguiente</p>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            </Card>
-          ))}
-        </div>
+        <DailyShiftTable day={day} />
       ) : (
         <Card className="p-4 text-sm text-muted-foreground">No hay turnos para este día.</Card>
       )}
     </section>
+  );
+}
+
+export function DailyShiftTable({ day }: { day: RitmoDay }) {
+  return (
+    <Card className="min-w-0 overflow-hidden">
+      <table aria-label="Horario del día por área" className="editorial-table table-fixed">
+        <thead>
+          <tr>
+            <th scope="col" className="w-14 sm:w-16">Turno</th>
+            <th scope="col">Colaborador</th>
+            <th scope="col" className="w-24 text-right sm:w-44">Horario</th>
+          </tr>
+        </thead>
+        {day.areas.map((area) => (
+          <tbody key={area.name}>
+            <tr>
+              <th scope="rowgroup" colSpan={3} className="bg-muted text-left text-base font-bold">
+                {area.name === "Mi Ban-Kito" ? "MBK · Mi Ban-Kito" : area.name}
+              </th>
+            </tr>
+            {area.shifts.map((shift) => {
+              const period = shift.start ? shift.start < "12:00" ? "AM" : "PM" : null;
+              return (
+                <tr key={shift.id} className="align-top">
+                  <td>
+                    <span className={cn("inline-block rounded px-1.5 font-bold", period === "AM"
+                      ? "bg-accent text-accent-foreground" : period === "PM"
+                        ? "bg-secondary text-secondary-foreground" : "text-muted-foreground")}>
+                      {period ?? "—"}
+                    </span>
+                  </td>
+                  <td className={cn("wrap-break-word", !shift.person && "text-muted-foreground")}>
+                    {shift.person || "Sin asignar"}
+                  </td>
+                  <td className="text-right tabular-nums">
+                    {shift.start && shift.end
+                      ? <span className="whitespace-nowrap">{shift.start}–{shift.end}</span>
+                      : "Sin horario"}
+                    {shift.overnight && <span className="block text-xs text-muted-foreground">Al día siguiente</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        ))}
+      </table>
+    </Card>
   );
 }
 
