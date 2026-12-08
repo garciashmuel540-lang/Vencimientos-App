@@ -62,6 +62,7 @@ export function PriceCheckPage() {
   const [connectingWorkspace, setConnectingWorkspace] = useState(false);
   const [updatingWorkspace, setUpdatingWorkspace] = useState(false);
   const [workspaceSummary, setWorkspaceSummary] = useState("");
+  const [pricesChecked, setPricesChecked] = useState<number>();
   const [promotionWarning, setPromotionWarning] = useState("");
   const [promotionsChecked, setPromotionsChecked] = useState<number>();
   const [checkingPrices, setCheckingPrices] = useState(false);
@@ -201,6 +202,7 @@ export function PriceCheckPage() {
   }, automatic = false) {
     if (priceSync.current) return priceSync.current;
     if (!credentials && !workspacePriceSession()) {
+      setPricesChecked(undefined);
       clearWorkspacePromotion();
       setWorkspaceSummary("Conectá Workspace para confirmar tus precios y promociones.");
       if (!automatic) setConnectingWorkspace(true);
@@ -242,12 +244,11 @@ export function PriceCheckPage() {
             const target = updated.get(workspacePriceBarcode(label.barcode));
             return target === undefined ? label : { ...label, amount: target };
           }));
-          const time = workspaceClock.format(new Date());
+          setPricesChecked(Date.now());
           setWorkspaceSummary(
-            `Precios de Workspace consultados el ${time}. ` +
-              (updated.size
-                ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
-                : "No hubo cambios aplicados al catálogo de Vigía."),
+            updated.size
+              ? `${updated.size} ${updated.size === 1 ? "precio actualizado" : "precios actualizados"}.`
+              : "No hubo cambios aplicados al catálogo de Vigía.",
           );
           return updated;
         })().catch((error: unknown) => {
@@ -262,8 +263,9 @@ export function PriceCheckPage() {
         const refreshed = updateDisplayedPromotions(!automatic, token);
         const [priceCheck, promotionCheck] = await Promise.allSettled([priceRead, refreshed]);
         if (!workspacePriceSession()) {
+          setPricesChecked(undefined);
           clearWorkspacePromotion();
-          setWorkspaceSummary("Volvé a conectar Workspace. Los precios guardados siguen disponibles.");
+          throw new Error("La sesión de Workspace venció. Volvé a conectarte.");
         }
         if (promotionCheck.status === "rejected")
           setPromotionWarning("No se confirmaron las promociones con Workspace.");
@@ -348,6 +350,9 @@ export function PriceCheckPage() {
             {checkingPrices ? "Consultando los precios de Workspace…" : workspaceSummary ||
               "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
           </p>
+          {pricesChecked !== undefined && (
+            <p className="text-xs text-muted-foreground">Última consulta de precios · {workspaceClock.format(pricesChecked)}</p>
+          )}
           {promotionsChecked !== undefined && (
             <p className="text-xs text-muted-foreground">Última consulta de promos · {workspaceClock.format(promotionsChecked)}</p>
           )}
