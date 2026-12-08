@@ -148,9 +148,16 @@ export async function readWorkspacePriceChanges() {
   return changes;
 }
 
-export async function applyWorkspacePriceChanges(changes: Map<string, Change>) {
+export async function applyWorkspacePriceChanges(
+  changes: Map<string, Change>,
+  sessionIsCurrent?: () => boolean,
+) {
   const db = getDb();
   return db.transaction("rw", db.catalog, db.products, db.history, async () => {
+    const ensureCurrentSession = () => {
+      if (sessionIsCurrent && !sessionIsCurrent()) throw new Error("Volvé a conectar Workspace.");
+    };
+    ensureCurrentSession();
     const updated = new Map<string, number>();
     const validChanges = new Map(
       [...changes].filter(
@@ -193,6 +200,7 @@ export async function applyWorkspacePriceChanges(changes: Map<string, Change>) {
       }
       if (changed) updated.set(key, priceC);
     }
+    ensureCurrentSession();
     return updated;
   });
 }

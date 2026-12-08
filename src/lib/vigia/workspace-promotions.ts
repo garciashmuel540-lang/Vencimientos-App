@@ -98,6 +98,11 @@ export function refreshWorkspacePromotions(force = false): Promise<boolean> {
   return request;
 }
 
+export function workspacePromotionsCheckedAt() {
+  const current = snapshot;
+  return current && current.token === workspacePriceSession() ? current.fetchedAt : undefined;
+}
+
 type TaxCatalogEntry = { barcode: string; price?: number; priceC?: number };
 let taxCatalog: Promise<Map<string, TaxCatalogEntry>> | undefined;
 
