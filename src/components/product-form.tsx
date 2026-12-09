@@ -369,7 +369,14 @@ export function ProductForm({
         <>
           <div className="flex items-center gap-3 rounded-lg border bg-card p-3">
             {image && <img src={image} alt="" className="size-14 shrink-0 rounded-md object-contain" referrerPolicy="no-referrer" />}
-            <p className="min-w-0 font-display text-lg font-semibold wrap-break-word">{draft.name || initial.name}</p>
+            <div className="min-w-0">
+              <p className="font-display text-lg font-semibold wrap-break-word">{draft.name || initial.name}</p>
+              {!image && draft.barcode === initial.barcode && (
+                <p role="status" className="mt-1 text-xs text-muted-foreground">
+                  {catalogPhoto === undefined ? "Buscando foto del catálogo…" : "Foto de catálogo no disponible"}
+                </p>
+              )}
+            </div>
           </div>
           {lotFields}
           <details ref={detailsRef} className="group rounded-lg border border-border bg-card px-3">

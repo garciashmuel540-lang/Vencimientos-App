@@ -14,14 +14,14 @@ export function ScanPage() {
   const [lookingUp, setLookingUp] = useState(false);
   const [quickLot, setQuickLot] = useState(false);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
-  const [catalogPhoto, setCatalogPhoto] = useState<string | null>(null);
+  const [catalogPhoto, setCatalogPhoto] = useState<string | null>();
   const photoRequest = useRef<Promise<string | null> | null>(null);
   const registering = useRef(false);
 
   function reset() {
     registering.current = false;
     photoRequest.current = null;
-    setCatalogPhoto(null);
+    setCatalogPhoto(undefined);
     setDraft(null);
     setQuickLot(false);
   }

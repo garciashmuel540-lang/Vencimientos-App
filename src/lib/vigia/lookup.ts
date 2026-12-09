@@ -12,6 +12,7 @@ import {
   type ProductCategory,
 } from "./types";
 import { suggestProductPlacement } from "./product-placement";
+import { LA_COLONIA_PHOTOS } from "./la-colonia-photo";
 
 const CACHE_MS = 1000 * 60 * 60 * 24 * 30;
 const PHOTO_RETRY_MS = 1000 * 60 * 60 * 24;
@@ -154,9 +155,11 @@ export async function lookupCatalogPhoto(barcode: string): Promise<string | null
   const db = getDb();
   const cached = await db.apiCache.get(barcode);
   const maxAge = cached?.payload.image ? CACHE_MS : PHOTO_RETRY_MS;
-  const result = cached && Date.now() - Date.parse(cached.fetchedAt) < maxAge
+  const useCached = cached && (cached.payload.image || cached.payload.sourcesTried?.includes(LA_COLONIA_PHOTOS))
+    && Date.now() - Date.parse(cached.fetchedAt) < maxAge;
+  const result = useCached
     ? cached.payload
-    : await lookupBarcodeFn({ data: { barcode } });
+    : await lookupBarcodeFn({ data: { barcode, photo: true } });
   if (result !== cached?.payload) {
     await db.apiCache.put({ barcode, payload: result, fetchedAt: new Date().toISOString() });
   }

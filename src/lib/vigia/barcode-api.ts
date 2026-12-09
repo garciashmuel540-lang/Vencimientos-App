@@ -6,6 +6,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { LookupResult } from "./types";
 import { suggestProductPlacement } from "./product-placement";
+import { LA_COLONIA_PHOTOS, readLaColoniaPhoto, verifiedLaColoniaPhoto } from "./la-colonia-photo";
 
 const UA = "VigiaExpiryApp/1.0 (web; control-de-vencimientos; contacto: vigia-app)";
 
@@ -164,10 +165,23 @@ export const lookupBarcodeFn = createServerFn({ method: "POST" })
     if (!/^\d{6,14}$/.test(barcode)) {
       throw new Error("El código debe tener entre 6 y 14 dígitos");
     }
-    return { barcode };
+    return { barcode, photo: typeof raw === "object" && raw !== null && "photo" in raw && raw.photo === true };
   })
   .handler(async ({ data }): Promise<LookupResult> => {
     const { barcode } = data;
+    const sourcesTried = ["openfoodfacts", "upcitemdb", "openbeautyfacts", "openproductsfacts"];
+    if (data.photo) {
+      const regional = await readLaColoniaPhoto(barcode).catch(() => undefined);
+      if (regional !== undefined) sourcesTried.push(LA_COLONIA_PHOTOS);
+      const match = regional ?? verifiedLaColoniaPhoto(barcode);
+      if (match) {
+        return {
+          barcode, name: match.name, brand: "", presentation: "",
+          ...suggestProductPlacement({ name: match.name }),
+          source: "local", found: true, image: match.image, sourcesTried: [LA_COLONIA_PHOTOS],
+        };
+      }
+    }
     const TIMEOUT_MS = 5000;
     const settled = await Promise.allSettled([
       withTimeout(fetchOpenFoodFacts(barcode), TIMEOUT_MS),
@@ -177,8 +191,6 @@ export const lookupBarcodeFn = createServerFn({ method: "POST" })
     ]);
     const off = settled[0].status === "fulfilled" ? settled[0].value : null;
     const upc = settled[1].status === "fulfilled" ? settled[1].value : null;
-    const sourcesTried = ["openfoodfacts", "upcitemdb", "openbeautyfacts", "openproductsfacts"];
-
     const beauty = settled[2].status === "fulfilled" ? settled[2].value : null;
     const products = settled[3].status === "fulfilled" ? settled[3].value : null;
     const picked = off ?? upc ?? beauty ?? products;
