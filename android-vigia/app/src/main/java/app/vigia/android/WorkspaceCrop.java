@@ -1,163 +1,315 @@
 package app.vigia.android;
 
-import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Presentation;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.RectF;
-import android.graphics.Region;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
-import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
-import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.widget.Toast;
+import android.webkit.WebViewClient;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.util.function.Predicate;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 
 final class WorkspaceCrop {
-    private static Predicate<String> sender;
+    private static final String HOST = "workspace-app-63o.pages.dev";
+    private static final String DASHBOARD = "https://" + HOST + "/dashboard";
+    private final Handler ui;
+    private final Consumer<String> reply;
+    private final long expiry = SystemClock.uptimeMillis() + 10_000;
+    private final String id;
+    private final String probe;
+    private WebView view;
+    private Presentation presentation;
+    private VirtualDisplay display;
+    private ImageReader imageReader;
+    private boolean finished;
 
-    static void setSender(Predicate<String> next) { sender = next; }
-    static void clearSender(Predicate<String> current) { if (sender == current) sender = null; }
+    static WorkspaceCrop open(Context context, Handler ui, JSONObject request, Consumer<String> reply) {
+        String id = request.optString("id");
+        String accountId = request.optString("accountId");
+        String anchor = request.optString("anchor");
+        if (!id.matches("[a-f0-9-]{36}") || !"/dashboard".equals(request.optString("path"))
+                || !accountId.matches("[A-Za-z0-9_-]{1,100}") || anchor.length() < 16 || anchor.length() > 100) {
+            return null;
+        }
+        try (InputStream input = context.getAssets().open("workspace-crop.js");
+             ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            String probe = "(" + new String(bytes.toByteArray(), StandardCharsets.UTF_8) + ")("
+                    + JSONObject.quote(accountId) + "," + JSONObject.quote(anchor) + ")";
+            WorkspaceCrop crop = new WorkspaceCrop(ui, id, probe, reply);
+            try {
+                crop.load(context);
+                return crop;
+            } catch (RuntimeException unavailable) {
+                crop.close();
+                return null;
+            }
+        } catch (IOException unavailable) {
+            return null;
+        }
+    }
 
-    static void capture(Activity activity, WebView workspace, String id) {
-        if (sender == null || workspace.getWidth() <= 0 || workspace.getHeight() <= 0) {
-            error(activity, "No se pudo preparar el recorte. Volvé a abrirlo desde Sôm.");
+    private WorkspaceCrop(Handler ui, String id, String probe, Consumer<String> reply) {
+        this.ui = ui;
+        this.id = id;
+        this.probe = probe;
+        this.reply = reply;
+    }
+
+    private void load(Context context) {
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.round(414 * density);
+        int height = Math.round(780 * density);
+        attachDisplay(context, width, height);
+        view = new WebView(presentation == null ? context : presentation.getContext());
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setUseWideViewPort(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+                return request.isForMainFrame() && !isDashboard(request.getUrl());
+            }
+
+            @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+                String method = request.getMethod();
+                if ("https".equals(request.getUrl().getScheme())
+                        && ("GET".equals(method) || "HEAD".equals(method) || "OPTIONS".equals(method))) return null;
+                return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override public boolean onRenderProcessGone(WebView web, android.webkit.RenderProcessGoneDetail detail) {
+                complete(null);
+                return true;
+            }
+        });
+        if (presentation != null) presentation.setContentView(view);
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, width, height);
+        view.loadUrl(DASHBOARD);
+        ui.postDelayed(this::inspect, 350);
+        ui.postAtTime(() -> complete(null), this, expiry);
+    }
+
+    // A private display lets WebView paint a real frame without leaving Sôm.
+    private void attachDisplay(Context context, int width, int height) {
+        try {
+            imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+            imageReader.setOnImageAvailableListener(reader -> {
+                try (Image frame = reader.acquireLatestImage()) {
+                    // Release each frame so the virtual display keeps rendering.
+                } catch (IllegalStateException closed) {
+                    // The capture already ended.
+                }
+            }, ui);
+            DisplayManager manager = context.getSystemService(DisplayManager.class);
+            display = manager.createVirtualDisplay("Vigía Workspace", width, height,
+                    context.getResources().getDisplayMetrics().densityDpi, imageReader.getSurface(),
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
+            if (display == null) {
+                closeDisplay();
+                return;
+            }
+            presentation = new Presentation(context, display.getDisplay());
+            Window window = presentation.getWindow();
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            presentation.show();
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        } catch (RuntimeException unavailable) {
+            closeDisplay();
+        }
+    }
+
+    private static boolean isDashboard(Uri url) {
+        return "https".equals(url.getScheme()) && HOST.equals(url.getHost()) && "/dashboard".equals(url.getPath());
+    }
+
+    private void inspect() {
+        if (finished) return;
+        if (view.getUrl() == null || !isDashboard(Uri.parse(view.getUrl()))) {
+            retry();
             return;
         }
-        Bitmap bitmap = Bitmap.createBitmap(workspace.getWidth(), workspace.getHeight(), Bitmap.Config.ARGB_8888);
-        if (Build.VERSION.SDK_INT >= 26) {
-            int[] location = new int[2];
-            workspace.getLocationInWindow(location);
-            Rect area = new Rect(location[0], location[1],
-                    location[0] + workspace.getWidth(), location[1] + workspace.getHeight());
+        view.evaluateJavascript(probe, result -> {
+            if (finished) return;
+            if (result == null || "null".equals(result)) {
+                retry();
+                return;
+            }
             try {
-                PixelCopy.request(activity.getWindow(), area, bitmap, result -> {
-                    if (result == PixelCopy.SUCCESS && !activity.isFinishing() && !activity.isDestroyed()) {
-                        review(activity, bitmap, id);
-                    } else {
-                        bitmap.recycle();
-                        if (!activity.isFinishing()) error(activity, "No se pudo capturar la vista de Workspace.");
-                    }
-                }, new Handler(Looper.getMainLooper()));
-            } catch (IllegalArgumentException failure) {
-                bitmap.recycle();
-                error(activity, "No se pudo capturar la vista de Workspace.");
-            }
-        } else {
-            workspace.draw(new Canvas(bitmap));
-            review(activity, bitmap, id);
-        }
-    }
-
-    private static void review(Activity activity, Bitmap bitmap, String id) {
-        Selection view = new Selection(activity, bitmap);
-        int height = Math.round(activity.getResources().getDisplayMetrics().heightPixels * .55f);
-        view.setMinimumHeight(height);
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle("Recorte de Workspace")
-                .setMessage("Arrastrá sobre la parte que querés adjuntar a Sôm.")
-                .setView(view)
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Adjuntar a Sôm", (popup, which) -> {
-                    Rect region = view.pixels();
-                    Bitmap crop = Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height());
-                    float scale = Math.min(1f, 960f / Math.max(crop.getWidth(), crop.getHeight()));
-                    Bitmap resized = Bitmap.createScaledBitmap(crop,
-                            Math.max(1, Math.round(crop.getWidth() * scale)),
-                            Math.max(1, Math.round(crop.getHeight() * scale)), true);
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                    boolean encoded = resized.compress(Bitmap.CompressFormat.JPEG, 72, bytes);
-                    if (resized != crop) resized.recycle();
-                    if (crop != bitmap) crop.recycle();
-                    if (encoded && bytes.size() <= 220_000 && sender != null) {
-                        String image = "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
-                        String message = "{\"type\":\"vigia-workspace-crop\",\"id\":" + JSONObject.quote(id)
-                                + ",\"image\":" + JSONObject.quote(image) + "}";
-                        if (sender.test(message)) {
-                            activity.finish();
-                            return;
+                JSONObject bounds = new JSONObject(result);
+                if (presentation == null) {
+                    ui.postAtTime(() -> { if (!finished) capture(bounds); }, this, SystemClock.uptimeMillis() + 200);
+                } else {
+                    view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                        @Override public void onComplete(long requestId) {
+                            if (!finished) view.postOnAnimation(() -> { if (!finished) capture(bounds); });
                         }
-                    }
-                    error(activity, "No se pudo adjuntar el recorte. Volvé a abrirlo desde Sôm.");
-                }).create();
-        dialog.setOnDismissListener(popup -> bitmap.recycle());
-        dialog.show();
+                    });
+                    view.invalidate();
+                }
+            } catch (JSONException | RuntimeException unavailable) {
+                complete(null);
+            }
+        });
     }
 
-    private static void error(Activity activity, String message) {
-        Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+    private void retry() {
+        if (!finished) ui.postAtTime(this::inspect, this, SystemClock.uptimeMillis() + 350);
     }
 
-    private static final class Selection extends View {
-        private final Bitmap image;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final RectF frame = new RectF();
-        private final RectF region = new RectF(0, 0, 1, 1);
-        private float startX, startY;
-
-        Selection(Activity activity, Bitmap image) {
-            super(activity);
-            this.image = image;
-            setContentDescription("Vista de Workspace para seleccionar el recorte");
+    private void capture(JSONObject bounds) {
+        if (view.getUrl() == null || !isDashboard(Uri.parse(view.getUrl()))) {
+            complete(null);
+            return;
         }
-
-        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            float scale = Math.min((float) width / image.getWidth(), (float) height / image.getHeight());
-            float w = image.getWidth() * scale, h = image.getHeight() * scale;
-            frame.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2);
+        double width = bounds.optDouble("width");
+        double height = bounds.optDouble("height");
+        double left = bounds.optDouble("left");
+        double top = bounds.optDouble("top");
+        double right = bounds.optDouble("right");
+        double bottom = bounds.optDouble("bottom");
+        if (!(width > 0 && height > 0 && left >= 0 && top >= 0 && right <= width
+                && bottom <= height && right - left >= 100 && bottom - top >= 32)) {
+            complete(null);
+            return;
         }
-
-        @Override protected void onDraw(Canvas canvas) {
-            canvas.drawBitmap(image, null, frame, paint);
-            RectF box = new RectF(frame.left + region.left * frame.width(), frame.top + region.top * frame.height(),
-                    frame.left + region.right * frame.width(), frame.top + region.bottom * frame.height());
-            int clip = canvas.save();
-            canvas.clipRect(box, Region.Op.DIFFERENCE);
-            canvas.drawColor(0x88000000);
-            canvas.restoreToCount(clip);
-            paint.setColor(Color.WHITE);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3);
-            canvas.drawRect(box, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent event) {
-            if (frame.isEmpty()) return false;
-            float x = unit((event.getX() - frame.left) / frame.width());
-            float y = unit((event.getY() - frame.top) / frame.height());
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: startX = x; startY = y; return true;
-                case MotionEvent.ACTION_MOVE:
-                case MotionEvent.ACTION_UP:
-                    if (Math.abs(x - startX) >= .025f && Math.abs(y - startY) >= .025f) {
-                        region.set(Math.min(x, startX), Math.min(y, startY), Math.max(x, startX), Math.max(y, startY));
-                        invalidate();
-                    }
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) performClick();
-                    return true;
-                default: return true;
+        float scale = (float) Math.min(2, 960 / Math.max(right - left, bottom - top));
+        Bitmap image = Bitmap.createBitmap((int) Math.ceil((right - left) * scale),
+                (int) Math.ceil((bottom - top) * scale), Bitmap.Config.ARGB_8888);
+        float scaleX = (float) (view.getWidth() / width);
+        float scaleY = (float) (view.getHeight() / height);
+        if (presentation != null && Build.VERSION.SDK_INT >= 26) {
+            int[] offset = new int[2];
+            view.getLocationInWindow(offset);
+            Rect area = new Rect(offset[0] + (int) Math.ceil(left * scaleX),
+                    offset[1] + (int) Math.ceil(top * scaleY),
+                    offset[0] + (int) Math.floor(right * scaleX),
+                    offset[1] + (int) Math.floor(bottom * scaleY));
+            try {
+                PixelCopy.request(presentation.getWindow(), area, image, status -> {
+                    if (status == PixelCopy.SUCCESS || finished) finishImage(image);
+                    else drawImage(image, left, top, scale, scaleX, scaleY);
+                }, ui);
+                return;
+            } catch (IllegalArgumentException unavailable) {
+                // Fall back to drawing the verified portion of the WebView.
             }
         }
+        drawImage(image, left, top, scale, scaleX, scaleY);
+    }
 
-        @Override public boolean performClick() { super.performClick(); return true; }
-
-        Rect pixels() {
-            return new Rect(Math.round(region.left * image.getWidth()), Math.round(region.top * image.getHeight()),
-                    Math.round(region.right * image.getWidth()), Math.round(region.bottom * image.getHeight()));
+    private void drawImage(Bitmap image, double left, double top, float scale, float scaleX, float scaleY) {
+        try {
+            image.eraseColor(Color.WHITE);
+            Canvas canvas = new Canvas(image);
+            canvas.scale(scale / scaleX, scale / scaleY);
+            canvas.translate((float) -left * scaleX, (float) -top * scaleY);
+            view.draw(canvas);
+        } catch (RuntimeException unavailable) {
+            image.recycle();
+            complete(null);
+            return;
         }
+        finishImage(image);
+    }
 
-        private static float unit(float value) { return Math.max(0, Math.min(1, value)); }
+    private void finishImage(Bitmap image) {
+        try {
+            if (finished) return;
+            if (!hasContent(image)) {
+                retry();
+                return;
+            }
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            if (image.compress(Bitmap.CompressFormat.JPEG, 76, bytes) && bytes.size() <= 220_000) {
+                complete("data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+            } else {
+                complete(null);
+            }
+        } finally {
+            image.recycle();
+        }
+    }
+
+    private static boolean hasContent(Bitmap image) {
+        int background = image.getPixel(0, 0);
+        for (int y = 0; y < image.getHeight(); y += 3) {
+            for (int x = 0; x < image.getWidth(); x += 3) {
+                if (image.getPixel(x, y) != background) return true;
+            }
+        }
+        return false;
+    }
+
+    private void complete(String image) {
+        if (finished) return;
+        close();
+        reply.accept("{\"type\":\"vigia-workspace-crop\",\"id\":" + JSONObject.quote(id)
+                + ",\"image\":" + (image == null ? "null" : JSONObject.quote(image)) + "}");
+    }
+
+    void close() {
+        if (finished) return;
+        finished = true;
+        ui.removeCallbacksAndMessages(this);
+        if (view != null) {
+            if (view.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) view.getParent()).removeView(view);
+            }
+            view.destroy();
+            view = null;
+        }
+        closeDisplay();
+    }
+
+    private void closeDisplay() {
+        if (presentation != null) {
+            presentation.dismiss();
+            presentation = null;
+        }
+        if (display != null) {
+            display.release();
+            display = null;
+        }
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
     }
 }

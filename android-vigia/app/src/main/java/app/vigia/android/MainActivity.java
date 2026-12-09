@@ -29,12 +29,13 @@ import androidx.browser.customtabs.CustomTabsSession;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 
 import java.util.Collections;
-import java.util.function.Predicate;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final String SITE = "https://vencimientos-app-liart.vercel.app/";
     private static final Uri ORIGIN = Uri.parse("https://vencimientos-app-liart.vercel.app");
-    private static final String CROP_READY = "{\"type\":\"vigia-workspace-crop-ready\"}";
+    private static final String CROP_READY = "{\"type\":\"vigia-workspace-auto-crop-ready\"}";
     private static final int ACCENT = Color.rgb(72, 99, 51);
     private static final int INK = Color.rgb(48, 44, 40);
 
@@ -43,7 +44,7 @@ public final class MainActivity extends Activity {
     private CustomTabsSession browserSession;
     private String browserPackage;
     private boolean originValidated, pageLoaded, channelRequested, cropReady;
-    private final Predicate<String> cropSender = this::sendCrop;
+    private WorkspaceCrop activeCrop;
     private LinearLayout screen;
     private TextView title;
     private TextView detail;
@@ -197,7 +198,7 @@ public final class MainActivity extends Activity {
                 cropReady = false;
                 channelRequested = false;
                 pageLoaded = false;
-                WorkspaceCrop.clearSender(cropSender);
+                cancelCrop();
             } else if (event == NAVIGATION_FINISHED) {
                 pageLoaded = true;
                 openCropChannel();
@@ -206,9 +207,35 @@ public final class MainActivity extends Activity {
 
         @Override public void onMessageChannelReady(Bundle extras) {
             cropReady = true;
-            if (sendCrop(CROP_READY)) WorkspaceCrop.setSender(cropSender);
+            sendCrop(CROP_READY);
+        }
+
+        @Override public void onPostMessage(String message, Bundle extras) {
+            if (!cropReady || message == null || message.length() > 1024) return;
+            try {
+                JSONObject request = new JSONObject(message);
+                if (!"vigia-workspace-crop-request".equals(request.optString("type"))) return;
+                String id = request.optString("id");
+                if (!id.matches("[a-f0-9-]{36}")) return;
+                if (activeCrop == null) {
+                    activeCrop = WorkspaceCrop.open(MainActivity.this, main, request, result -> {
+                        activeCrop = null;
+                        sendCrop(result);
+                    });
+                    if (activeCrop != null) return;
+                }
+                sendCrop("{\"type\":\"vigia-workspace-crop\",\"id\":" + JSONObject.quote(id) + ",\"image\":null}");
+            } catch (JSONException ignored) {
+                // Ignore messages outside the crop protocol.
+            }
         }
     };
+
+    private void cancelCrop() {
+        if (activeCrop == null) return;
+        activeCrop.close();
+        activeCrop = null;
+    }
 
     private void openCropChannel() {
         if (browserSession != null && originValidated && pageLoaded && !channelRequested) {
@@ -231,7 +258,7 @@ public final class MainActivity extends Activity {
     }
 
     private void releaseBrowserConnection() {
-        WorkspaceCrop.clearSender(cropSender);
+        cancelCrop();
         cropReady = false;
         pageLoaded = false;
         originValidated = false;
