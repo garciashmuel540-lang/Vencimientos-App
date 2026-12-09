@@ -135,7 +135,22 @@ export function Scanner({
       scanner = undefined;
       if (!owned) return;
       try {
-        if (owned.isScanning) await owned.stop();
+        if (owned.isScanning) {
+          const video = document.getElementById(hostId)?.querySelector("video");
+          if (video && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+            // The reader can report that it started before its video begins playing.
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                window.clearTimeout(timer);
+                video.removeEventListener("playing", done);
+                resolve();
+              };
+              const timer = window.setTimeout(done, 250);
+              video.addEventListener("playing", done, { once: true });
+            });
+          }
+          await owned.stop();
+        }
         await owned.clear();
       } catch {
         /* La cámara puede haberse desconectado. */
