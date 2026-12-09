@@ -14,6 +14,7 @@ import {
 import { suggestProductPlacement } from "./product-placement";
 
 const CACHE_MS = 1000 * 60 * 60 * 24 * 30;
+const PHOTO_RETRY_MS = 1000 * 60 * 60 * 24;
 
 function emptyResult(barcode: string): LookupResult {
   return {
@@ -71,7 +72,7 @@ export async function lookupProduct(barcode: string): Promise<LookupResult> {
   const localProduct = lots.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 
   const localHit = catalog
-    ? fromCatalog({ ...catalog, priceC: catalog.priceC ?? localProduct?.priceC })
+    ? fromCatalog({ ...catalog, image: catalog.image || localProduct?.image || null, priceC: catalog.priceC ?? localProduct?.priceC })
     : localProduct
       ? fromCatalog({
           barcode: localProduct.barcode,
@@ -146,6 +147,22 @@ export async function lookupProduct(barcode: string): Promise<LookupResult> {
   } catch {
     return localHit ?? cacheFresh ?? emptyResult(code);
   }
+}
+
+export async function lookupCatalogPhoto(barcode: string): Promise<string | null> {
+  if (!/^\d{6,14}$/.test(barcode)) return null;
+  const db = getDb();
+  const cached = await db.apiCache.get(barcode);
+  const maxAge = cached?.payload.image ? CACHE_MS : PHOTO_RETRY_MS;
+  const result = cached && Date.now() - Date.parse(cached.fetchedAt) < maxAge
+    ? cached.payload
+    : await lookupBarcodeFn({ data: { barcode } });
+  if (result !== cached?.payload) {
+    await db.apiCache.put({ barcode, payload: result, fetchedAt: new Date().toISOString() });
+  }
+  return result.found && result.barcode === barcode && result.image?.startsWith("https://")
+    ? result.image
+    : null;
 }
 
 export async function rememberCatalog(

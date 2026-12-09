@@ -4,100 +4,103 @@ import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { Scanner } from "@/components/scanner";
 import { ProductForm, emptyDraft } from "@/components/product-form";
-import { lookupProduct } from "@/lib/vigia/lookup";
+import { lookupCatalogPhoto, lookupProduct } from "@/lib/vigia/lookup";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { ProductDraft } from "@/lib/vigia/store";
-import { isoDate, todayStart } from "@/lib/vigia/dates";
 
 export function ScanPage() {
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
   const upsert = useVigiaStore((s) => s.upsertProduct);
   const [lookingUp, setLookingUp] = useState(false);
-  const [foundFromApi, setFoundFromApi] = useState(false);
+  const [quickLot, setQuickLot] = useState(false);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [catalogPhoto, setCatalogPhoto] = useState<string | null>(null);
+  const photoRequest = useRef<Promise<string | null> | null>(null);
+  const registering = useRef(false);
 
-  const requestId = useRef(0);
+  function reset() {
+    registering.current = false;
+    photoRequest.current = null;
+    setCatalogPhoto(null);
+    setDraft(null);
+    setQuickLot(false);
+  }
 
   async function handleCode(code: string) {
-    const request = ++requestId.current;
-    setPaused(true);
+    if (registering.current) return;
+    registering.current = true;
     setLookingUp(true);
-    setFoundFromApi(false);
-    setDraft({ ...emptyDraft(code), barcode: code });
+    const fallback = emptyDraft(code);
     try {
       const result = await lookupProduct(code);
-      if (request !== requestId.current) return;
+      const recognized = result.found && Boolean(result.name.trim());
+      setQuickLot(recognized);
       setDraft({
+        ...fallback,
         barcode: result.barcode,
         name: result.name,
         brand: result.brand,
         presentation: result.presentation,
         category: result.category,
         subcategory: result.subcategory,
-        expiresAt: isoDate(todayStart()),
-        quantity: 1,
+        expiresAt: recognized ? "" : fallback.expiresAt,
         location: result.location ?? "estante",
-        notes: "",
         image: result.image,
         source: result.source,
+        price: result.price,
+        priceC: result.priceC,
       });
-      setFoundFromApi(result.found);
-      if (!result.found) {
-        toast.message("No estaba en los catálogos. Complétalo una vez y queda guardado.");
+      if (recognized && !result.image) {
+        const pendingPhoto = lookupCatalogPhoto(result.barcode).catch(() => null);
+        photoRequest.current = pendingPhoto;
+        void pendingPhoto.then((image) => {
+          if (photoRequest.current === pendingPhoto) setCatalogPhoto(image);
+        });
+      }
+      if (!recognized) {
+        toast.message("Completá los datos del producto para guardarlo en el catálogo.");
       }
     } catch {
-      if (request !== requestId.current) return;
-      toast.error("Sin conexión a los catálogos. Puedes registrarlo a mano.");
+      setDraft(fallback);
+      toast.error("Sin conexión a los catálogos. Podés registrarlo a mano.");
     } finally {
-      if (request === requestId.current) setLookingUp(false);
+      setLookingUp(false);
+      window.scrollTo(0, 0);
     }
   }
 
+  const registeringLot = lookingUp || Boolean(draft);
   return (
-    <main>
+    <main className="relative">
       <PageHeader
         onMenuClick={() => setSidebarOpen(true)}
         mood={lookingUp ? "thinking" : "happy"}
-        thought={!lookingUp && foundFromApi ? "🧡" : undefined}
-        eyebrow="Cámara"
-        title="Escanear"
-        description="Escaneá el código para completar el producto, su categoría y su ubicación."
+        eyebrow={registeringLot ? "Inventario" : "Cámara"}
+        title={registeringLot ? "Registrar lote" : "Escanear"}
+        description={registeringLot ? undefined : "Escaneá el código de barras del producto."}
       />
-      <div className="px-4">
-        <Scanner onDetect={(c) => void handleCode(c)} paused={paused && Boolean(draft)} />
+      <div className={registeringLot ? "invisible absolute inset-x-0 top-0 px-4" : "px-4"} inert={registeringLot}>
+        <Scanner onDetect={(code) => void handleCode(code)} paused={registeringLot} />
       </div>
-      {lookingUp ? (
-        <p role="status" className="p-4 text-sm">
-          Consultando el catálogo…
-        </p>
-      ) : null}
-      {draft && !lookingUp ? (
-        <section className="mt-6 px-4 pb-4">
-          <h2 className="mb-3 font-display text-xl font-medium">Registrar lote</h2>
+      {lookingUp && <p role="status" className="p-4 text-sm">Consultando el catálogo…</p>}
+      {draft && (
+        <section className="px-4 pb-4">
           <ProductForm
             initial={draft}
-            lookingUp={lookingUp}
-            foundFromApi={foundFromApi}
+            catalogPhoto={catalogPhoto}
+            quickLot={quickLot}
             scanPlacement
             submitLabel="Guardar en inventario"
-            onCancel={() => {
-              setDraft(null);
-              setPaused(false);
-              setFoundFromApi(false);
-            }}
+            onCancel={reset}
             onSubmit={async (next) => {
-              await upsert(next);
-              toast.success(
-                "Listo. Ya guardamos este producto; la próxima vez lo reconoceremos al instante.",
-              );
-              setDraft(null);
-              setFoundFromApi(false);
-              setPaused(false);
+              const matchingPhoto = next.barcode === draft.barcode ? photoRequest.current : null;
+              await upsert(next, undefined, matchingPhoto ?? undefined);
+              toast.success("Lote guardado en el inventario.");
+              reset();
             }}
           />
         </section>
-      ) : null}
+      )}
     </main>
   );
 }
