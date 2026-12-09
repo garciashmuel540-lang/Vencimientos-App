@@ -45,8 +45,11 @@ const blackChecklist =
 const blackFollowUp =
   /^(?:y )?(?:hoy|ayer|anteayer|cual(?:es)?(?: son)?|(?:cuantos|que|cuales) (?:se corrigieron|siguen en negro)|(?:cuantos|que|cuales) (?:son )?(?:los )?nuevos)$/;
 
+const attendanceTopic = /\b(?:asistencia|marcajes?|fichajes?|(?:marc(?:ar|o|aron|ado)|registr(?:ar|o|aron|ado))\s+(?:(?:su|la|una)\s+)?(?:entradas?|salidas?))\b/;
+const attendanceFollowUp = /^(?:y |tambien )?(?:(?:a que hora|quienes|ayer|hoy|anteayer|\d{4}-\d{2}-\d{2})(?: (?:marcaron|entraron|salieron))?|(?:cuantas? |quienes |las |los )?(?:entradas?|salidas?)(?: (?:de )?(?:hoy|ayer|anteayer|\d{4}-\d{2}-\d{2}))?|(?:dame |mostrame |muestrame )?(?:nombres|los nombres|las horas|la lista|el detalle|mas detalles|todos los marcajes))$/;
+
 const topics: [WorkspaceTopic, RegExp][] = [
-  ["asistencia", /\b(asistencia|marcajes?)\b/],
+  ["asistencia", attendanceTopic],
   ["quejas", /\b(quejas?|reclamos?)\b/],
   ["comprobantes", /\b(comprobantes?|devoluciones?|cxc|pagare)\b/],
   ["planimetria", /\b(planimetria|gondolas?|mapa)\b/],
@@ -120,7 +123,7 @@ export function workspaceChatScope(
       text,
     );
   const explicitlyWorkspace =
-    asksBlackChecklist || checklist.test(text) || /\b(workspace|semaforos?|pizarra|asistencia|marcajes?)\b/.test(text) ||
+    asksBlackChecklist || checklist.test(text) || attendanceTopic.test(text) || /\b(workspace|semaforos?|pizarra)\b/.test(text) ||
     (hotDog && /\b(meta|plan|pronostico|ventas?|vendieron|vender|esperan|esperad[ao]s?|grill)\b/.test(text));
   const mentioned = topics
     .flatMap(([topic, pattern]) => {
@@ -133,6 +136,8 @@ export function workspaceChatScope(
     .filter((topic) => !hotDog || (topic !== "inventario" &&
       (hotDogInventory ? topic !== "hot-dog" : topic !== "food-service")));
   if (hotDogInventory && !mentioned.includes("food-service")) mentioned.push("food-service");
+  if (Array.isArray(previous) && previous.length === 1 && previous[0] === "asistencia" &&
+      attendanceFollowUp.test(text)) return ["asistencia"];
   if (previous && !explicitlyWorkspace) {
     const topicOnly = text.replace(/^(?:y |tambien |de(?:l)? |la |el |los |las )+/u, "");
     const shortTopic = topics.some(([, pattern]) => pattern.exec(topicOnly)?.[0] === topicOnly);
@@ -156,7 +161,6 @@ export function workspaceChatScope(
         /^(?:y )?(?:hoy|manana|ayer|anteayer|ahora|(?:esta|la otra|la proxima|la pasada) semana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)|(?:cuantos|cuanto) (?:se )?vendieron)(?: entonces)?$/.test(text) ||
         /^(?:y )?cuantos?\b.{0,30}\b(?:esperan|esperados|vender|vendieron)\b/.test(text)
       )) ||
-      (last === "asistencia" && /^(?:y )?(?:ayer|anteayer|\d{4}-\d{2}-\d{2})$/.test(text)) ||
       (last === "semaforo-negro" && blackFollowUp.test(text)) ||
       (last === "inventario" &&
         /^(?:(?:que|cuales) )?(?:estan )?(?:faltan|pendientes|atrasad[oa]s)$/.test(topicOnly))
@@ -418,6 +422,29 @@ async function showBlackChecklist(
   return reply(summary);
 }
 
+type AttendanceRow = { tipo: string; agente_id?: string; hora_real?: string; turno?: string };
+type AttendanceAgent = { id: string; nombre: string };
+
+export function workspaceAttendanceDay(question: string, previous?: string, now = new Date()) {
+  const wording = normalize(question).replace(/[¿?¡!.,]/g, "").trim();
+  if (previous && attendanceFollowUp.test(wording) &&
+      !/\b(?:hoy|ayer|anteayer|\d{4}-\d{2}-\d{2})\b/.test(wording)) return { date: previous };
+  const result = workspaceBlackDay(question, undefined, now);
+  return "date" in result ? result : {
+    message: "Podés consultar los marcajes de hoy, ayer o una fecha pasada en formato AAAA-MM-DD.",
+  };
+}
+
+const attendanceClock = new Intl.DateTimeFormat("es-NI", {
+  timeZone: "America/Managua", hour: "2-digit", minute: "2-digit", hour12: true,
+});
+
+function attendanceTime(value?: string) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return "";
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) ? attendanceClock.format(time) : "";
+}
+
 export async function* streamWorkspaceChat(
   scope: WorkspaceScope,
   question: string,
@@ -427,6 +454,7 @@ export async function* streamWorkspaceChat(
   vigiaOwner?: string,
   onBoardDetails?: (items: WorkspaceBoardDetail[]) => void,
   onEvidence?: (item: WorkspaceEvidence) => void,
+  attendanceDay = workspaceAttendanceDay(question),
 ) {
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
@@ -515,16 +543,68 @@ export async function* streamWorkspaceChat(
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "asistencia": {
-        const day = workspaceBlackDay(question);
-        if (!("date" in day)) return "Podés consultar los marcajes de hoy, ayer o una fecha pasada en formato AAAA-MM-DD.";
-        const rows = await read<{tipo: string}>("localizacion_registros", {
-          select: "tipo", tienda_id: storeFilter, fecha: `eq.${day.date}`,
+        if (!("date" in attendanceDay)) return attendanceDay.message;
+        const day = attendanceDay.date;
+        const requestedStore = wording.match(/\b(?:ampm|pm|a)[\s-]*\d{1,4}\b/i)?.[0]
+          ?? wording.match(/\btienda\s+(\d{1,4})\b/)?.[1];
+        if (requestedStore && (hotDogStoreCode(requestedStore) ?? "AMPM" + requestedStore) !== storeCode)
+          return `Esta conexión solo consulta los marcajes de **${storeCode}**.`;
+        const onlyTotals = overview || (countOnly &&
+          !/\b(?:quienes|nombres?|horas?)\b|\ba que hora\b/.test(wording));
+        const account = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
+        const role = account?.workspaceRole;
+        const canReadNames = account?.token === token && (
+          (role === "gerente_tienda" && hotDogStoreCode(account.username) === storeCode) ||
+          (["gerente_zona", "gerente_distrito", "admin"].includes(role ?? "") &&
+            Boolean(account.zoneId && account.zoneId === String(store.zona_id)))
+        );
+        const wantsMissing = /\b(?:no (?:han |ha )?(?:marc(?:o|aron|ado)|registr(?:o|aron|ado))|sin marcajes?|faltaron|ausentes?)\b/.test(wording);
+        const asksEntries = /\b(?:entradas?|entraron|llegaron)\b/.test(wording);
+        const asksExits = /\b(?:salidas?|salieron)\b/.test(wording);
+        const detailedRead = !onlyTotals && canReadNames && !wantsMissing;
+        const limit = 500;
+        const rows = await read<AttendanceRow>("localizacion_registros", {
+          select: detailedRead ? "tipo,agente_id,hora_real,turno" : "tipo",
+          tienda_id: storeFilter, fecha: `eq.${day}`, limit: String(limit),
+          ...(detailedRead && { order: "hora_real.asc" }),
         });
         confirmedSections.add(section);
-        const entries = rows.filter(row => row.tipo === "entrada").length;
-        const exits = rows.filter(row => row.tipo === "salida").length;
-        if (!rows.length) return `No hay marcajes visibles para el ${day.date}. Workspace puede tardar unos cinco minutos en reflejarlos.`;
-        return `El ${day.date} figuran **${entries} ${entries === 1 ? "entrada" : "entradas"}** y **${exits} ${exits === 1 ? "salida" : "salidas"}** en los marcajes visibles de la tienda.`;
+        const entries = rows.filter(row => row.tipo === "entrada");
+        const exits = rows.filter(row => row.tipo === "salida");
+        const capped = rows.length >= limit
+          ? " La consulta alcanzó su límite; el total puede ser mayor." : "";
+        const summary = `El ${day} figuran **${entries.length} ${entries.length === 1 ? "entrada" : "entradas"}** y **${exits.length} ${exits.length === 1 ? "salida" : "salidas"}** en los marcajes visibles de la tienda.${capped}`;
+        if (wantsMissing)
+          return `${summary}\n\nLos marcajes no indican quién tenía turno. No puedo concluir que alguien faltó solo porque no figura en esta lista.`;
+        if (!entries.length && !exits.length)
+          return `No hay marcajes visibles para el ${day}. Workspace puede tardar unos cinco minutos en reflejarlos.`;
+        if (onlyTotals) return summary;
+        if (!canReadNames)
+          return `${summary}\n\nNo pude verificar un permiso de gerencia para mostrar nombres y horas de esta tienda. Si tenés ese acceso, usá **Verificar conexión**.`;
+        const requested = asksEntries === asksExits ? [...entries, ...exits] : asksEntries ? entries : exits;
+        if (!requested.length)
+          return `${summary}\n\nNo hay ${asksEntries ? "entradas" : "salidas"} visibles para listar.`;
+        if (signal?.aborted) return "";
+        const agents = await read<AttendanceAgent>("semaforo_agentes", {
+          select: "id,nombre", tienda_id: storeFilter, limit: String(limit), order: "id.asc",
+        }).catch(() => null);
+        if (signal?.aborted) return "";
+        if (!agents)
+          return `${summary}\n\nWorkspace no devolvió los nombres para estos marcajes. No pude verificar quiénes fueron.`;
+        const names = new Map(agents.map(agent => [String(agent.id), excerpt(agent.nombre, 120)]));
+        const details = requested.flatMap(row => {
+          const name = names.get(String(row.agente_id));
+          if (!name) return [];
+          const time = attendanceTime(row.hora_real);
+          const shift = row.turno === "AM" || row.turno === "PM" ? ` · Turno ${row.turno}` : "";
+          return [`**${literal(name)}** · ${row.tipo === "entrada" ? "Entrada" : "Salida"}${time ? ` · ${time}` : " · Hora no disponible"}${shift}`];
+        });
+        return [
+          summary,
+          ...(details.length ? [bulletList(details)] : []),
+          ...(details.length < requested.length
+            ? [`No pude verificar el nombre en ${requested.length - details.length} de estos marcajes.`] : []),
+        ].join("\n\n");
       }
       case "pizarra-hot-dog": {
         const requested = wording.match(/\btienda\s+(a[\s-]*\d{1,4})\b/i)?.[1]

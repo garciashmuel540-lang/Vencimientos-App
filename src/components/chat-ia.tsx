@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { confirmWorkspaceNotice, noticeSeenIntent, selectWorkspaceNotice, workspaceNoticeLabel, type WorkspaceNotice, type WorkspaceNoticeChoice } from "@/lib/vigia/workspace-notices";
 import { workspaceNoticeAccount } from "@/lib/vigia/workspace-session";
 import { requestWorkspaceTable } from "@/lib/vigia/workspace-prices";
-import { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
+import { streamWorkspaceChat, workspaceAttendanceDay, workspaceBlackDay, workspaceChatScope, type WorkspaceScope } from "@/lib/vigia/ai/workspace-chat";
 import { workspaceRoutingHints } from "@/lib/vigia/ai/workspace-routing";
 import { useSupabaseAuth, type SupabaseUser } from "@/lib/auth/supabase-auth";
 import { answerRitmoChat, ritmoChatScope, ritmoNameAnswer } from "@/lib/vigia/ai/ritmo-chat";
@@ -73,6 +73,7 @@ interface Message {
   scheduleScope?: NonNullable<ReturnType<typeof ritmoChatScope>>;
   workspaceScope?: WorkspaceScope;
   workspaceBlackDate?: string;
+  workspaceAttendanceDate?: string;
   workspaceTurn?: string;
   workspaceBoard?: WorkspaceBoardDetail[];
   workspaceEvidence?: WorkspaceEvidence[];
@@ -94,6 +95,8 @@ const privateVoiceSource = (message?: Message): PrivateVoiceSource | undefined =
   message?.workspaceScope ? "Workspace" : message?.localSchedule ? "RITMO" : undefined;
 const privateVoiceKey = (owner: string, source: PrivateVoiceSource) =>
   source === "Workspace" ? `vigia:workspace-voice:v2:${owner}` : `vigia:ritmo-voice:${owner}`;
+const attendanceVoiceLocal = (message?: Message) =>
+  Array.isArray(message?.workspaceScope) && message.workspaceScope.includes("asistencia");
 const isPrivate = (message?: Message) => Boolean(privateVoiceSource(message));
 
 const STOP_WORDS = new Set([
@@ -237,7 +240,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (isPrivate(message) && (!user?.id || message.privateOwner !== user.id)) return;
     const source = privateVoiceSource(message);
-    const voice = source ? voiceChoices?.[source] : "som";
+    const voice = attendanceVoiceLocal(message) ? "device" : source ? voiceChoices?.[source] : "som";
     if (message.voiceTurn) {
       if (live.phase && source && answer && !voice) {
         setPrivateVoicePrompt({ source, target });
@@ -248,7 +251,8 @@ function SomConversation({ user }: { user: SupabaseUser }) {
         : undefined);
       return;
     }
-    if (auto && voice === "som" && answer) void playVoice(target, answer, { privateText: Boolean(source) });
+    if (auto && (voice === "som" || attendanceVoiceLocal(message)) && answer)
+      void playVoice(target, answer, { localOnly: attendanceVoiceLocal(message), privateText: Boolean(source) });
   }, [auto, completedTurn, live, messages, open, pendingAction, playVoice, user?.id, voiceChoices]);
 
   useEffect(() => () => {
@@ -295,7 +299,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     if (privateVoiceSource(message) !== source || message?.privateOwner !== user.id) return;
     const answer = scrollRef.current?.querySelector<HTMLElement>(`[data-som-voice="${target}"]`);
     if (!answer) return;
-    const speak = () => playVoice(target, answer, { localOnly: voice === "device", privateText: Boolean(source) });
+    const speak = () => playVoice(target, answer, { localOnly: voice === "device" || attendanceVoiceLocal(message), privateText: Boolean(source) });
     if (live.phase) void live.reply(speak);
     else void speak();
   }
@@ -304,7 +308,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     const status = activeVoice?.target === target ? activeVoice.status : null;
     const playing = status === "playing" || status === "preparing";
     const source = privateVoiceSource(message);
-    const voice = source ? voiceChoices?.[source] : "som";
+    const voice = attendanceVoiceLocal(message) ? "device" : source ? voiceChoices?.[source] : "som";
     const idleLabel = source ? `${label} ${voice === "device" ? "con voz del celular" : "con Sôm"}` : label;
     return (
       <button type="button"
@@ -820,12 +824,17 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
+    const attendanceDay = workspaceAttendanceDay(q,
+      previous?.privateOwner === user?.id ? previous?.workspaceAttendanceDate : undefined);
+    const workspaceAttendanceDate = "date" in attendanceDay ? attendanceDay.date : undefined;
     const scheduleScope = workspaceScope ? null :
       ritmoChatScope(q, Boolean(previous?.localSchedule), previous?.scheduleScope) ??
       (replyName ? pending?.scope : null);
     ritmoPending.current = null;
     const privateContext = workspaceScope ? {
       workspaceScope,
+      workspaceAttendanceDate: Array.isArray(workspaceScope) && workspaceScope.includes("asistencia")
+        ? workspaceAttendanceDate : undefined,
       workspaceBlackDate: blackDay && "date" in blackDay ? blackDay.date : undefined,
       privateOwner: user?.id,
     } :
@@ -947,6 +956,11 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                   ? { ...message, workspaceScope: selectedScope } : message));
             }
           }
+          if (Array.isArray(selectedScope) && selectedScope.includes("asistencia")) {
+            setMessages(previous => previous.map(message =>
+              message.workspaceTurn === placeholder.workspaceTurn
+                ? { ...message, workspaceAttendanceDate } : message));
+          }
           for await (const text of streamWorkspaceChat(selectedScope, q, blackDay, controller.signal, (items, token) => {
             if (!controller.signal.aborted && user && placeholder.workspaceTurn) {
               lastWorkspaceNotices.current = { turn: placeholder.workspaceTurn, owner: user.id, token, items };
@@ -961,7 +975,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             setMessages(prev => prev.map(message =>
               message.workspaceTurn === placeholder.workspaceTurn && message.role === "model"
                 ? { ...message, workspaceEvidence: [...(message.workspaceEvidence ?? []), item] } : message));
-          })) {
+          }, attendanceDay)) {
             if (controller.signal.aborted) return;
             setStreaming(true);
             appendToLastModel(text, placeholder);
@@ -1401,7 +1415,8 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                         </Button>
                       )}
                       {isLast && !loading && Array.isArray(m.workspaceScope) &&
-                        m.workspaceScope.includes("hot-dog") && m.text.includes("no incluye la tienda autorizada") && (
+                        ((m.workspaceScope.includes("hot-dog") && m.text.includes("no incluye la tienda autorizada")) ||
+                          (m.workspaceScope.includes("asistencia") && m.text.includes("permiso de gerencia"))) && (
                           <Button asChild size="sm" variant="outline" className="mt-2">
                             <Link to="/workspace-precios" search={{ verificar: true }} onClick={() => {
                               live.stop();
@@ -1410,7 +1425,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
                           </Button>
                       )}
                       {!live.phase && (!loading || !isLast) && m.text && voiceButton(`${i}`, m, "Escuchar")}
-                      {isLast && voiceSource && voiceChoices?.[voiceSource] && privateVoicePrompt === null && !loading && (
+                      {isLast && voiceSource && !attendanceVoiceLocal(m) && voiceChoices?.[voiceSource] && privateVoicePrompt === null && !loading && (
                         <button type="button" className="mt-2 min-h-9 px-2 text-xs text-muted-foreground hover:underline"
                           onClick={() => setPrivateVoicePrompt({ source: voiceSource, target: "settings" })}>
                           Cambiar voz de {voiceSource}
