@@ -20,7 +20,7 @@ const hook = registerHooks({
     return next(specifier, context);
   },
 });
-const { streamWorkspaceChat, workspaceBlackDay, workspaceChatScope } =
+const { streamWorkspaceChat, workspaceAttendanceDay, workspaceBlackDay, workspaceChatScope } =
   await import("../../src/lib/vigia/ai/workspace-chat.ts");
 hook.deregister();
 
@@ -71,13 +71,14 @@ const fixtures = {
 
 function mockWorkspace(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T15:00:00Z") });
-  const calls = { tables: [], days: [] };
-  const storage = { getItem: () => "session-test" };
+  const calls = { tables: [], days: [], queries: [] };
+  const storage = { getItem: () => overrides.session ?? "session-test" };
   globalThis.window = { sessionStorage: storage };
   t.after(() => delete globalThis.window);
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const table = new URL(input).pathname.split("/").at(-1);
     calls.tables.push(table);
+    calls.queries.push(Object.fromEntries(new URL(input).searchParams));
     if (table === "arranque-api") {
       assert.equal(init.method, "POST");
       assert.equal(init.headers["x-sesion"], "session-test");
@@ -88,7 +89,9 @@ function mockWorkspace(t, overrides = {}) {
       const result = overrides[table];
       if (typeof result === "function") return result(payload.dia);
     }
-    return Response.json(overrides[table] ?? fixtures[table] ?? []);
+    const result = overrides[table];
+    if (typeof result === "function") return result(new URL(input).searchParams, init);
+    return Response.json(result ?? fixtures[table] ?? []);
   });
   return calls;
 }
@@ -283,6 +286,84 @@ test("asistencia resume entradas y salidas del día solicitado", async t => {
   const response = await answer("¿Cómo está la asistencia de ayer?");
   assert.match(response, /2026-12-03.*2 entradas.*1 salida/);
   assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros"]);
+});
+
+const attendanceFixture = {
+  session: JSON.stringify({
+    owner: "owner-test", workspaceRole: "gerente_tienda", username: "ampm74", token: "session-test",
+  }),
+  localizacion_registros: [
+    { tipo: "entrada", agente_id: "1", hora_real: "2026-12-04T13:15:00Z", turno: "AM" },
+    { tipo: "entrada", agente_id: "2", hora_real: "2026-12-04T13:45:00Z", turno: "AM" },
+    { tipo: "salida", agente_id: "3", hora_real: "2026-12-04T16:30:00Z", turno: "AM" },
+  ],
+  semaforo_agentes: [
+    { id: "1", nombre: "Agente Ejemplo Uno" },
+    { id: "2", nombre: "Agente Ejemplo Dos" },
+    { id: "3", nombre: "Agente Ejemplo Tres" },
+  ],
+};
+
+async function attendance(question, owner = "owner-test", previousDate) {
+  return (await Array.fromAsync(streamWorkspaceChat(["asistencia"], question, undefined,
+    undefined, undefined, owner, undefined, undefined, workspaceAttendanceDay(question, previousDate)))).join("");
+}
+
+test("quiénes han marcado entrada: usa las fuentes del portal y muestra nombre, hora de Nicaragua y turno", async t => {
+  const calls = mockWorkspace(t, attendanceFixture);
+  const question = "Quienes han marcado entrada hoy en workspace";
+  assert.deepEqual(workspaceChatScope(question), ["asistencia"]);
+  assert.deepEqual(workspaceChatScope("¿Quién marcó entrada hoy?"), ["asistencia"]);
+  const output = await attendance(question);
+  assert.match(output, /Agente Ejemplo Uno.*7:15.*Turno AM/);
+  assert.match(output, /Agente Ejemplo Dos.*7:45.*Turno AM/);
+  assert.doesNotMatch(output, /Agente Ejemplo Tres/);
+  assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros", "semaforo_agentes"]);
+  assert.deepEqual(calls.queries[1], {
+    select: "tipo,agente_id,hora_real,turno", tienda_id: "eq.tienda", fecha: "eq.2026-12-04",
+    order: "hora_real.asc", limit: "500",
+  });
+  assert.equal(calls.queries[2].select, "id,nombre");
+  assert.equal(calls.queries[2].tienda_id, "eq.tienda");
+});
+
+test("una consulta solo de cantidad no pide nombres ni horarios", async t => {
+  const calls = mockWorkspace(t, attendanceFixture);
+  assert.match(await attendance("¿Cuántas entradas figuran hoy en asistencia?"), /2 entradas/);
+  assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros"]);
+  assert.equal(calls.queries[1].select, "tipo");
+});
+
+test("asistencia conserva la fecha del hilo y no consulta otra tienda", async t => {
+  const calls = mockWorkspace(t, attendanceFixture);
+  assert.deepEqual(workspaceChatScope("¿Y las salidas?", ["asistencia"]), ["asistencia"]);
+  assert.equal(workspaceChatScope("¿Y mi horario?", ["asistencia"]), null);
+  const output = await attendance("¿Y las salidas?", "owner-test", "2026-12-03");
+  assert.match(output, /Agente Ejemplo Tres.*10:30/);
+  assert.doesNotMatch(output, /Agente Ejemplo Uno/);
+  assert.equal(calls.queries[1].fecha, "eq.2026-12-03");
+  assert.match(await attendance("¿Quién marcó entrada en tienda 75?"), /solo consulta/);
+  assert.equal(calls.tables.filter(table => table === "localizacion_registros").length, 1);
+});
+
+test("sin cuenta de gerencia vinculada al usuario solo usa datos agregados", async t => {
+  const calls = mockWorkspace(t, attendanceFixture);
+  const output = await attendance("¿Quién marcó entrada hoy?", "otro-usuario");
+  assert.match(output, /No pude verificar un permiso de gerencia/);
+  assert.doesNotMatch(output, /Agente Ejemplo Uno/);
+  assert.deepEqual(calls.tables, ["tiendas", "localizacion_registros"]);
+  assert.equal(calls.queries[1].select, "tipo");
+});
+
+test("no inventa nombres ni confunde falta de marcaje con ausencias", async t => {
+  const calls = mockWorkspace(t, {
+    ...attendanceFixture, semaforo_agentes: [attendanceFixture.semaforo_agentes[0]],
+  });
+  const output = await attendance("¿Quiénes marcaron entrada hoy?");
+  assert.match(output, /Agente Ejemplo Uno/);
+  assert.match(output, /No pude verificar el nombre en 1 de estos marcajes/);
+  assert.match(await attendance("¿Quiénes no marcaron entrada hoy?"), /No puedo concluir que alguien faltó/);
+  assert.equal(calls.tables.filter(table => table === "semaforo_agentes").length, 1);
 });
 
 test("consultar la Pizarra solo asocia avisos mostrados y no los marca como vistos", async (t) => {
