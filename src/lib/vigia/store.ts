@@ -5,6 +5,7 @@ import { getCatalogSearchIndex } from "./catalog-search";
 import { create } from "zustand";
 import { addHistory, getDb, getKv, getSettings, saveSettings, setKv } from "./db";
 import { syncOnLogin, syncPush, syncDelete } from "@/lib/data/inventory-sync";
+import { supabase } from "@/lib/supabase";
 import { rememberCatalog } from "./lookup";
 import { parsePromotionsFile } from "./promotions-parser";
 import { parseCatalogFile } from "./catalog-parser";
@@ -62,7 +63,7 @@ interface VigiaState {
   hydrate: () => Promise<void>;
   syncInventory: () => Promise<void>;
   refresh: () => Promise<void>;
-  upsertProduct: (draft: ProductDraft, id?: string) => Promise<Product>;
+  upsertProduct: (draft: ProductDraft, id?: string, catalogPhoto?: Promise<string | null>) => Promise<Product>;
   updatePrices: (
     barcode: string,
     prices: { price?: number; priceC?: number; cost?: number },
@@ -272,7 +273,7 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     finally { if (get().inventorySync === task) set({inventorySync: null}); }
   },
 
-  upsertProduct: async (draft, id) => {
+  upsertProduct: async (draft, id, catalogPhoto) => {
     if (!Number.isSafeInteger(draft.quantity) || draft.quantity < 1) {
       throw new Error("La cantidad debe ser un número entero mayor que cero.");
     }
@@ -318,9 +319,32 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     });
     await get().refresh();
     // Sync con Supabase en background (no bloquea la UI)
-    void syncPush(product).catch((err) => {
+    const sync = syncPush(product);
+    void sync.catch((err) => {
       console.warn("[vigia] syncPush (upsert) falló:", err);
     });
+    if (!product.image && catalogPhoto) {
+      const owner = supabase?.auth.getSession().then(({ data }) => data.session?.user.id);
+      void Promise.all([catalogPhoto, owner, sync]).then(async ([image, userId]) => {
+        if (!image) return;
+        const db = getDb();
+        const currentUser = () => supabase?.auth.getSession().then(({ data }) => data.session?.user.id);
+        if (await currentUser() !== userId) return;
+        const updated = await db.transaction("rw", db.products, db.catalog, async () => {
+          const current = await db.products.get(product.id);
+          if (!current || current.barcode !== product.barcode || current.image) return;
+          const entry = await db.catalog.get(current.barcode);
+          const photo = entry?.image || image;
+          const next = { ...current, image: photo, updatedAt: new Date().toISOString() };
+          await db.products.put(next);
+          if (entry && !entry.image) await db.catalog.update(entry.barcode, { image: photo });
+          return next;
+        });
+        if (!updated) return;
+        await get().refresh();
+        if (await currentUser() === userId) await syncPush(updated);
+      }).catch(() => undefined);
+    }
     return product;
   },
 

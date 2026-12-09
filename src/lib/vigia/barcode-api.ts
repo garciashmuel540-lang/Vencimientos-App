@@ -183,7 +183,8 @@ export const lookupBarcodeFn = createServerFn({ method: "POST" })
     const products = settled[3].status === "fulfilled" ? settled[3].value : null;
     const picked = off ?? upc ?? beauty ?? products;
     if (picked) {
-      return { ...picked, sourcesTried };
+      const image = [off, upc, beauty, products].find((result) => result?.image?.startsWith("https://"))?.image ?? null;
+      return { ...picked, image, sourcesTried };
     }
     return {
       barcode,
