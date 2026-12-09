@@ -381,6 +381,37 @@ test("consultar la Pizarra solo asocia avisos mostrados y no los marca como vist
   assert.deepEqual(calls.tables, ["tiendas", "pizarra"]);
 });
 
+test("el aviso más reciente no busca las palabras de la pregunta ni mezcla otros avisos", async (t) => {
+  const calls = mockWorkspace(t, {
+    session: JSON.stringify({ token: "session-test", owner: "owner-test", workspaceUserId: "42",
+      username: "ampm74", workspaceRole: "gerente_tienda", zoneId: "33" }),
+    tiendas: [{ id: "7", nombre: "AMPM74", zona_id: null }],
+    pizarra: (params) => Response.json(params.get("zona_id") === "eq.33" ? [
+      { id: "20", texto: "Inventario de cierre de prueba", created_at: "2026-12-04T13:00:00Z" },
+      { id: "19", texto: "Conteo anterior de prueba", created_at: "2026-12-03T13:00:00Z" },
+    ] : []),
+  });
+  for (const question of ["Mostrame el aviso más reciente de la pizarra del workspace",
+    "¿Cuál es el último aviso de la Pizarra?"]) {
+    const scope = workspaceChatScope(question);
+    assert.deepEqual(scope, ["pizarra"]);
+    const sources = [];
+    const result = (await Array.fromAsync(streamWorkspaceChat(scope, question, undefined,
+      undefined, undefined, "owner-test", undefined, source => sources.push(source)))).join("");
+    assert.match(result, /Inventario de cierre de prueba/);
+    assert.doesNotMatch(result, /Conteo anterior de prueba|No encontré avisos/);
+    assert.deepEqual(sources[0].capture, { accountId: "42", anchor: "Inventario de cierre de prueba" });
+  }
+  assert.equal(calls.queries.filter(query => query.zona_id === "eq.33").length, 2);
+});
+
+test("Pizarra distingue una fuente vacía de una búsqueda sin coincidencias", async (t) => {
+  mockWorkspace(t, { pizarra: [] });
+  const result = await answer("Mostrame el aviso más reciente de la pizarra del workspace");
+  assert.match(result, /Workspace no devolvió avisos activos visibles/);
+  assert.doesNotMatch(result, /avisos coincidentes/);
+});
+
 test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Service", async (t) => {
   const q = "Según Workspace, ¿cuántos hot dogs se esperan hoy en A74?";
   assert.deepEqual(workspaceChatScope(q), ["hot-dog"]);
