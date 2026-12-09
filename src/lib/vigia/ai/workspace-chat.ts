@@ -543,7 +543,7 @@ export async function* streamWorkspaceChat(
   const boardAnchors = new Map<WorkspaceTopic, string>();
   const captureAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
 
-  function recordBoardAnchor(section: WorkspaceTopic, value?: string) {
+  function recordBoardAnchor(section: WorkspaceTopic, value?: string | null) {
     if (!value) return;
     const anchor = value.replace(/\s+/g, " ").trim().slice(0, 100);
     if (anchor.length >= 16) boardAnchors.set(section, anchor);
