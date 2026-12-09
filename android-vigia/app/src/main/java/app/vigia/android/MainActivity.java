@@ -20,21 +20,30 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.browser.customtabs.CustomTabsCallback;
 import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsService;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.customtabs.CustomTabsServiceConnection;
 import androidx.browser.customtabs.CustomTabsSession;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 
 import java.util.Collections;
+import java.util.function.Predicate;
 
 public final class MainActivity extends Activity {
     private static final String SITE = "https://vencimientos-app-liart.vercel.app/";
+    private static final Uri ORIGIN = Uri.parse("https://vencimientos-app-liart.vercel.app");
+    private static final String CROP_READY = "{\"type\":\"vigia-workspace-crop-ready\"}";
     private static final int ACCENT = Color.rgb(72, 99, 51);
     private static final int INK = Color.rgb(48, 44, 40);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private CustomTabsServiceConnection browserConnection;
+    private CustomTabsSession browserSession;
+    private String browserPackage;
+    private boolean originValidated, pageLoaded, channelRequested, cropReady;
+    private final Predicate<String> cropSender = this::sendCrop;
     private LinearLayout screen;
     private TextView title;
     private TextView detail;
@@ -125,6 +134,10 @@ public final class MainActivity extends Activity {
                 this, Collections.singletonList("com.android.chrome"), true);
         if (provider == null) provider = CustomTabsClient.getPackageName(this, null);
 
+        if (browserSession != null) {
+            launchWebSession(uri, browserPackage);
+            return;
+        }
         if (provider == null || browserConnection != null) {
             if (browserConnection == null) openFallback(uri, null);
             return;
@@ -136,20 +149,19 @@ public final class MainActivity extends Activity {
             public void onCustomTabsServiceConnected(ComponentName name, CustomTabsClient client) {
                 if (browserConnection != this) return;
                 client.warmup(0);
-                CustomTabsSession session = client.newSession(null);
+                browserSession = client.newSession(cropCallback);
+                browserPackage = browser;
                 if (resumed) {
-                    if (session == null) {
+                    if (browserSession == null) {
+                        releaseBrowserConnection();
                         openFallback(uri, browser);
                     } else {
-                        try {
-                            new TrustedWebActivityIntentBuilder(uri).build(session)
-                                    .launchTrustedWebActivity(MainActivity.this);
-                        } catch (ActivityNotFoundException ignored) {
-                            openFallback(uri, browser);
-                        }
+                        browserSession.validateRelationship(CustomTabsService.RELATION_USE_AS_ORIGIN, ORIGIN, null);
+                        launchWebSession(uri, browser);
                     }
+                } else {
+                    releaseBrowserConnection();
                 }
-                releaseBrowserConnection();
             }
 
             @Override
@@ -167,13 +179,65 @@ public final class MainActivity extends Activity {
             return;
         }
         main.postDelayed(() -> {
-            if (browserConnection != connection) return;
+            if (browserConnection != connection || browserSession != null) return;
             releaseBrowserConnection();
             if (resumed) openFallback(uri, browser);
         }, 1800);
     }
 
+    private final CustomTabsCallback cropCallback = new CustomTabsCallback() {
+        @Override public void onRelationshipValidationResult(int relation, Uri uri, boolean result, Bundle extras) {
+            if (relation != CustomTabsService.RELATION_USE_AS_ORIGIN || !ORIGIN.equals(uri)) return;
+            originValidated = result;
+            openCropChannel();
+        }
+
+        @Override public void onNavigationEvent(int event, Bundle extras) {
+            if (event == NAVIGATION_STARTED) {
+                cropReady = false;
+                channelRequested = false;
+                pageLoaded = false;
+                WorkspaceCrop.clearSender(cropSender);
+            } else if (event == NAVIGATION_FINISHED) {
+                pageLoaded = true;
+                openCropChannel();
+            }
+        }
+
+        @Override public void onMessageChannelReady(Bundle extras) {
+            cropReady = true;
+            if (sendCrop(CROP_READY)) WorkspaceCrop.setSender(cropSender);
+        }
+    };
+
+    private void openCropChannel() {
+        if (browserSession != null && originValidated && pageLoaded && !channelRequested) {
+            channelRequested = browserSession.requestPostMessageChannel(ORIGIN, ORIGIN, new Bundle());
+        }
+    }
+
+    private boolean sendCrop(String message) {
+        return cropReady && browserSession != null
+                && browserSession.postMessage(message, null) == CustomTabsService.RESULT_SUCCESS;
+    }
+
+    private void launchWebSession(Uri uri, String browser) {
+        try {
+            new TrustedWebActivityIntentBuilder(uri).build(browserSession).launchTrustedWebActivity(this);
+        } catch (ActivityNotFoundException ignored) {
+            releaseBrowserConnection();
+            openFallback(uri, browser);
+        }
+    }
+
     private void releaseBrowserConnection() {
+        WorkspaceCrop.clearSender(cropSender);
+        cropReady = false;
+        pageLoaded = false;
+        originValidated = false;
+        channelRequested = false;
+        browserSession = null;
+        browserPackage = null;
         if (browserConnection != null) {
             unbindService(browserConnection);
             browserConnection = null;

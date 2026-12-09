@@ -57,7 +57,8 @@ public final class WorkspaceActivity extends Activity {
     private static final List<String> ENTRY_PATHS = Arrays.asList(
             "/dashboard", "/checklist", "/checklist-agentes", "/quejas", "/inventory",
             "/food-service", "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
-            "/report", "/semaforo-agentes", "/comprobantes", "/localizacion");
+            "/report", "/semaforo-agentes", "/comprobantes", "/localizacion",
+            "/food-service/plan_hot_dog.html");
 
     private WebView workspace;
     private ValueCallback<Uri[]> fileCallback;
@@ -91,6 +92,9 @@ public final class WorkspaceActivity extends Activity {
             finish();
             return;
         }
+
+        String cropId = workspaceEntry ? entry.getQueryParameter("recorte") : null;
+        boolean cropMode = cropId != null && cropId.matches("[a-f0-9-]{36}");
 
         Uri destination = new Uri.Builder().scheme("https")
                 .authority(marcaje ? MARCAJE_HOST : HOST)
@@ -141,6 +145,29 @@ public final class WorkspaceActivity extends Activity {
                 openBrowser(isWorkspace(current) ? current : destination);
             });
             controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
+        }
+        if (cropMode) {
+            Button recorte = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            recorte.setText("Recortar");
+            recorte.setAllCaps(false);
+            recorte.setOnClickListener(view -> {
+                String current = workspace.getUrl();
+                if (current == null || !isWorkspace(Uri.parse(current))
+                        || !destination.getPath().equals(Uri.parse(current).getPath())) {
+                    Toast.makeText(this, "Abrí la sección consultada en Workspace antes de recortar.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                workspace.evaluateJavascript(
+                        "document.readyState === 'complete' && !Array.from(document.querySelectorAll('input[type=password]')).some(el => el.getClientRects().length)",
+                        allowed -> {
+                            if ("true".equals(allowed) && current.equals(workspace.getUrl())) {
+                                WorkspaceCrop.capture(this, workspace, cropId);
+                            } else {
+                                Toast.makeText(this, "Iniciá sesión en Workspace y esperá que cargue la sección.", Toast.LENGTH_LONG).show();
+                            }
+                        });
+            });
+            controls.addView(recorte, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
         screen.addView(controls);
 

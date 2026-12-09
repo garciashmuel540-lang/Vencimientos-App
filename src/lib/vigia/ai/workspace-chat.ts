@@ -1027,8 +1027,7 @@ export async function* streamWorkspaceChat(
     const section = sections[index];
     const title = titles[section];
     if (onEvidence && confirmedSections.has(section)) {
-      const card = workspaceEvidence(section, title, storeCode, timestamp.slice(0, 16), body);
-      if (card) onEvidence(card);
+      onEvidence(workspaceEvidence(section, title));
     }
     yield overview ? `- **${title}** · ${body}\n` : `### ${title}\n\n${body}\n\n`;
   }

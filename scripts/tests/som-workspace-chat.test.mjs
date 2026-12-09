@@ -388,7 +388,7 @@ test("las paráfrasis conservan el ámbito de Workspace, sin capturar horarios d
   assert.deepEqual(workspaceChatScope("¿Qué dice la pizarra de Workspace?"), ["pizarra"]);
 });
 
-test("la promoción singular de A74 devuelve una ficha con los mismos datos de la lectura", async (t) => {
+test("la promoción singular de A74 enlaza a la sección original de Workspace", async (t) => {
   const calls = mockWorkspace(t, { pagina_datos_ver: { ofertas: [
     { cod: "12345", desc: "Combo propio de prueba", desde: "2026-12-04T08:00", hasta: "2026-12-04T12:00", lleva: 2 },
     { cod: "99999", desc: "Oferta vencida de prueba", desde: "2026-12-03T08:00", hasta: "2026-12-03T12:00" },
@@ -404,15 +404,10 @@ test("la promoción singular de A74 devuelve una ficha con los mismos datos de l
   assert.doesNotMatch(text, /Oferta vencida/);
   assert.deepEqual(calls.tables, ["tiendas", "pagina_datos_ver"]);
   assert.equal(proofs.length, 1);
-  assert.equal(proofs[0].section, "promos");
-  assert.equal(proofs[0].path, "/promos-tienda");
-  assert.equal(proofs[0].store, "AMPM74");
-  assert.equal(proofs[0].readAt, "2026-12-04 09:00");
-  assert.match(proofs[0].text, /Combo propio de prueba · código 12345 · al llevar 2.*hasta 2026-12-04T12:00/);
-  assert.doesNotMatch(JSON.stringify(proofs), /Oferta vencida|session-test|\*\*/);
+  assert.deepEqual(proofs, [{ section: "promos", title: "Promociones", path: "/promos-tienda" }]);
 });
 
-test("no genera una ficha de promociones para otra tienda ni ante datos incompletos", async (t) => {
+test("no ofrece una fuente de promociones para otra tienda ni ante datos incompletos", async (t) => {
   const calls = mockWorkspace(t, { pagina_datos_ver: {} });
   const proofs = [];
   async function consult(q) {
