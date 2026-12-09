@@ -1,4 +1,4 @@
-const host = "workspace-app-63o.pages.dev";
+import type { WorkspaceCapture } from "./ai/workspace-evidence";
 
 type CropMessage = { type?: string; id?: string; image?: string };
 
@@ -12,14 +12,13 @@ function receiveCrop(data: unknown) {
   let message: CropMessage;
   try { message = JSON.parse(data); } catch { return; }
   if (!message || !channel) return;
-  if (message.type === "vigia-workspace-crop-ready") {
+  if (message.type === "vigia-workspace-auto-crop-ready") {
     ready = true;
     for (const listener of listeners) listener();
   }
   if (message.type !== "vigia-workspace-crop" || typeof message.id !== "string") return;
   const receive = results.get(message.id);
   if (!receive) return;
-  results.delete(message.id);
   const image = typeof message.image === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(message.image)
     ? message.image : null;
   receive(image);
@@ -29,6 +28,8 @@ if (typeof window !== "undefined") {
   window.addEventListener("message", (event) => {
     if (event.origin !== window.location.origin || !event.ports[0]) return;
     channel?.close();
+    ready = false;
+    for (const listener of listeners) listener();
     channel = event.ports[0];
     channel.onmessage = ({ data }) => receiveCrop(data);
     receiveCrop(event.data);
@@ -43,11 +44,26 @@ export function subscribeWorkspaceCrop(listener: () => void) {
 export const workspaceCropReady = () => ready;
 export const workspaceCropNotReady = () => false;
 
-export function openWorkspaceCrop(path: string, receive: (image: string | null) => void) {
+export function requestWorkspaceCrop(path: string, capture: WorkspaceCapture, receive: (image: string | null) => void) {
+  if (!ready || !channel) {
+    receive(null);
+    return;
+  }
   const id = crypto.randomUUID();
-  results.set(id, receive);
-  const url = `https://${host}${path}`;
-  const intent = `intent://${host}${path}?recorte=${id}#Intent;scheme=vigia-workspace;package=app.vigia.android;S.browser_fallback_url=${encodeURIComponent(url)};end`;
-  window.location.assign(intent);
-  return () => { results.delete(id); };
+  const cancel = () => {
+    results.delete(id);
+    window.clearTimeout(timeout);
+  };
+  const complete = (image: string | null) => {
+    cancel();
+    receive(image);
+  };
+  const timeout = window.setTimeout(() => complete(null), 14_000);
+  results.set(id, complete);
+  try {
+    channel.postMessage(JSON.stringify({ type: "vigia-workspace-crop-request", id, path, ...capture }));
+  } catch {
+    complete(null);
+  }
+  return cancel;
 }

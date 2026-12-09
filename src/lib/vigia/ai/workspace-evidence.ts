@@ -6,12 +6,15 @@ const paths = {
   quejas: "/quejas", comprobantes: "/comprobantes", planimetria: "/planimetria-tienda",
 } as const;
 
+export type WorkspaceCapture = { accountId: string; anchor: string };
+
 export type WorkspaceEvidence = {
   section: keyof typeof paths;
   title: string;
   path: typeof paths[keyof typeof paths];
+  capture?: WorkspaceCapture;
 };
 
-export function workspaceEvidence(section: WorkspaceEvidence["section"], title: string): WorkspaceEvidence {
-  return { section, title, path: paths[section] };
+export function workspaceEvidence(section: WorkspaceEvidence["section"], title: string, capture?: WorkspaceCapture): WorkspaceEvidence {
+  return { section, title, path: paths[section], ...(capture && { capture }) };
 }

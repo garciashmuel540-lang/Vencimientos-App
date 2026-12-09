@@ -540,6 +540,14 @@ export async function* streamWorkspaceChat(
     .join("  \n");
 
   const confirmedSections = new Set<WorkspaceTopic>();
+  const boardAnchors = new Map<WorkspaceTopic, string>();
+  const captureAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
+
+  function recordBoardAnchor(section: WorkspaceTopic, value?: string) {
+    if (!value) return;
+    const anchor = value.replace(/\s+/g, " ").trim().slice(0, 100);
+    if (anchor.length >= 16) boardAnchors.set(section, anchor);
+  }
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "asistencia": {
@@ -617,6 +625,7 @@ export async function* streamWorkspaceChat(
           return `No encontré una meta o promoción de Hot Dog para **${storeCode}** en los avisos activos consultados${partial ? " (búsqueda parcial)" : ""}. No la voy a sustituir por el pronóstico de RMH.`;
         confirmedSections.add(section);
         const notices = [...new Set(matches.map(match => match.entry))];
+        recordBoardAnchor(section, notices[0]?.row.texto);
         await collectBoard(notices, /\b(comentarios|respuestas)\b/.test(wording));
         return [
           ...matches.map(match => {
@@ -642,11 +651,13 @@ export async function* streamWorkspaceChat(
           .replace(/\b\d{4}-\d{2}-\d{2}\b|\bayer\b|\bcon (?:imagen(?:es)?|fotos?|adjuntos?|comentarios|respuestas)\b|\b(?:urgentes?|comentarios|respuestas)\b/g, "");
         confirmedSections.add(section);
         const matches = rankWorkspaceBoard(visible, query);
+        if (!entries.length && !partial) recordBoardAnchor(section, "La pizarra está vacía");
         if (overview || countOnly) return `${matches.length}${partial ? " o más" : ""} avisos activos visibles.`;
         const pageSize = 8;
         const page = Math.max(1, requestedPage);
         const picked = matches.slice((page - 1) * pageSize, page * pageSize);
         if (!picked.length) return `No encontré avisos coincidentes${day ? ` del ${day}` : ""} en esta página.${partial ? " Workspace devolvió una parte de la Pizarra." : ""}`;
+        recordBoardAnchor(section, picked[0]?.row.texto);
         await collectBoard(picked, withComments);
         const body = picked.map((entry, index) => {
           const detail = workspaceBoardDetail(entry, index + 1);
@@ -1107,7 +1118,10 @@ export async function* streamWorkspaceChat(
     const section = sections[index];
     const title = titles[section];
     if (onEvidence && confirmedSections.has(section)) {
-      onEvidence(workspaceEvidence(section, title));
+      const anchor = boardAnchors.get(section);
+      const accountId = captureAccount?.workspaceUserId;
+      const capture = anchor && accountId && captureAccount.token === token ? { accountId, anchor } : undefined;
+      onEvidence(workspaceEvidence(section, title, capture));
     }
     yield overview ? `- **${title}** · ${body}\n` : `### ${title}\n\n${body}\n\n`;
   }
