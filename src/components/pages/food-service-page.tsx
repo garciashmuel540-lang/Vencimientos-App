@@ -82,7 +82,7 @@ const CATEGORY_META: Record<FSCategory, {
 export function FoodServicePage() {
   const { user, isAdmin } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
-  const { emails } = useUserEmails();
+  const { emails } = useUserEmails(user);
 
   const [date, setDate] = useState<string>(todayISO());
   const [rows, setRows] = useState<FSCountRow[]>([]);

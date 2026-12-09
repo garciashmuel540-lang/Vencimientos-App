@@ -1,5 +1,5 @@
 import { createSearchIndex } from "@/lib/vigia/search-index";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, Search, User, Users } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -46,8 +46,9 @@ export function InventoryPage() {
   const upsert = useVigiaStore((s) => s.upsertProduct);
   const soonWithin = Math.max(...settings.days, 30);
   const { user, isAdmin } = useSupabaseAuth();
-  const { emails } = useUserEmails();
+  const { emails } = useUserEmails(isAdmin ? user : null);
   const [q, setQ] = useState("");
+  const searchQuery = useDeferredValue(q);
   const [ownerFilter, setOwnerFilter] = useState<"all" | "mine" | string>("all");
   const { estado } = useSearch({ from: "/inventario" });
   const navigate = useNavigate({ from: "/inventario" });
@@ -82,7 +83,7 @@ export function InventoryPage() {
 
   const searchIndex = useMemo(() => createSearchIndex(products), [products]);
   const filtered = useMemo(() => {
-    const matches = q.trim() ? new Set(searchIndex.find(q, Infinity, true)) : null;
+    const matches = searchQuery.trim() ? new Set(searchIndex.find(searchQuery, Infinity, true)) : null;
     return products.filter((p) => {
       // Filtro de dueño (solo admin)
       if (isAdmin && ownerFilter !== "all") {
@@ -99,7 +100,12 @@ export function InventoryPage() {
       if (location !== "all" && p.location !== location) return false;
       return !matches || matches.has(p);
     });
-  }, [products, searchIndex, q, status, category, subcategory, location, soonWithin, isAdmin, ownerFilter, user?.id]);
+  }, [products, searchIndex, searchQuery, status, category, subcategory, location, soonWithin, isAdmin, ownerFilter, user?.id]);
+
+  const batches = useMemo(() => Array.from(
+    { length: Math.ceil(filtered.length / 16) },
+    (_, i) => filtered.slice(i * 16, (i + 1) * 16),
+  ), [filtered]);
 
   return (
     <main>
@@ -229,13 +235,23 @@ export function InventoryPage() {
             No hay productos con esos filtros. Prueba otra búsqueda o registra uno nuevo.
           </Card>
         ) : (
-          filtered.map((p) => (
-            <ProductCard
-              key={p.id}
-              product={p}
-              soonWithin={soonWithin}
-              onClick={() => setSelected(p)}
-            />
+          batches.map((batch) => (
+            <div
+              key={batch[0].id}
+              className="vigia-deferred-lots flex flex-col gap-2"
+              style={{ containIntrinsicBlockSize: `auto ${batch.length * 5.75}rem` }}
+            >
+              {batch.map((p) => (
+                <ProductCard
+                  key={p.id}
+                  product={p}
+                  soonWithin={soonWithin}
+                  onSelect={setSelected}
+                  ownerLabel={isAdmin && user && p.userId && p.userId !== user.id
+                    ? emails.get(p.userId) ?? "otro usuario" : undefined}
+                />
+              ))}
+            </div>
           ))
         )}
       </div>
