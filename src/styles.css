@@ -202,8 +202,8 @@ a,
   }
   to {
     opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
+    transform: none;
+    filter: none;
   }
 }
 
@@ -223,7 +223,7 @@ a,
 }
 
 .vigia-enter {
-  animation: vigia-enter 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: vigia-enter 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .vigia-enter-delay-1 {
@@ -307,7 +307,7 @@ a,
   }
 
   .som-page-header > :first-child, .som-panel[data-state="open"] {
-    animation: vigia-settle 210ms cubic-bezier(.18,.72,.22,1) both;
+    animation: vigia-settle 210ms cubic-bezier(.18,.72,.22,1) backwards;
   }
 }
 
@@ -721,5 +721,13 @@ a,
     .editorial-table :is(th, td) {
       padding-inline: .375rem;
     }
+  }
+}
+
+/* Keep every lot in the list, but let the browser paint groups of rows as they approach the viewport. */
+@media screen {
+  .vigia-deferred-lots {
+    content-visibility: auto;
+    overflow-clip-margin: .5rem;
   }
 }

@@ -11,6 +11,8 @@ import { productStatus } from "@/lib/vigia/dates";
 import { computeAlerts } from "@/lib/vigia/notifications";
 import { useVigiaStore } from "@/lib/vigia/store";
 import type { Product } from "@/lib/vigia/types";
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
+import { useUserEmails } from "@/lib/auth/use-user-emails";
 import { cn } from "@/lib/utils";
 
 export function DashboardPage() {
@@ -19,6 +21,8 @@ export function DashboardPage() {
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
   const demo = useVigiaStore((s) => s.demo);
   const soonWithin = Math.max(...settings.days, 30);
+  const { user, isAdmin } = useSupabaseAuth();
+  const { emails } = useUserEmails(isAdmin ? user : null);
   const [selected, setSelected] = useState<Product | null>(null);
   const stats = useMemo(() => {
     const live = products.filter((p) => p.quantity > 0);
@@ -121,7 +125,9 @@ export function DashboardPage() {
                 key={p.id}
                 product={p}
                 soonWithin={soonWithin}
-                onClick={() => setSelected(p)}
+                onSelect={setSelected}
+                ownerLabel={isAdmin && user && p.userId && p.userId !== user.id
+                  ? emails.get(p.userId) ?? "otro usuario" : undefined}
               />
             ))}
           </div>

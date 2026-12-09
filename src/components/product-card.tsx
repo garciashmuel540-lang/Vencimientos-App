@@ -1,45 +1,33 @@
+import { memo } from "react";
 import { CalendarClock, MapPin, Package, User } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { StatusBadge } from "@/components/status-badge";
 import { daysLabel, productStatus } from "@/lib/vigia/dates";
 import { LOCATION_LABEL, type Product } from "@/lib/vigia/types";
 import { cn } from "@/lib/utils";
-import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
-import { useUserEmails } from "@/lib/auth/use-user-emails";
 
-export function ProductCard({
+export const ProductCard = memo(function ProductCard({
   product,
   soonWithin,
-  onClick,
+  onSelect,
+  ownerLabel,
 }: {
   product: Product;
   soonWithin: number;
-  onClick: () => void;
+  onSelect: (product: Product) => void;
+  ownerLabel?: string;
 }) {
   const status = productStatus(product, soonWithin);
-  const { user, isAdmin } = useSupabaseAuth();
-  const { emails } = useUserEmails();
-
-  // Mostrar el dueño solo si:
-  //  1. El usuario actual es admin
-  //  2. El producto tiene userId
-  //  3. El producto NO es del usuario actual
-  const showOwner =
-    isAdmin &&
-    product.userId &&
-    user?.id &&
-    product.userId !== user.id;
-
-  const ownerEmail = product.userId ? emails.get(product.userId) : null;
+  const expiration = daysLabel(product.expiresAt);
 
   return (
     <button
       type="button"
       aria-haspopup="dialog"
       data-ui-sound="open"
-      onClick={onClick}
+      onClick={() => onSelect(product)}
       className="w-full text-left"
-      aria-label={`${product.name}, ${daysLabel(product.expiresAt)}`}
+      aria-label={`${product.name}, ${expiration}`}
     >
       <Card className="flex gap-3 p-3 transition-[box-shadow] duration-150 hover:shadow-md">
         <div
@@ -53,6 +41,8 @@ export function ProductCard({
             <img
               src={product.image}
               alt=""
+              loading="lazy"
+              decoding="async"
               className="size-full object-cover"
             />
           ) : (
@@ -70,18 +60,18 @@ export function ProductCard({
             </div>
             <StatusBadge status={status} />
           </div>
-          {showOwner && (
+          {ownerLabel && (
             <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
               <User className="size-2.5" />
               <span className="truncate max-w-[140px]">
-                {ownerEmail ?? "otro usuario"}
+                {ownerLabel}
               </span>
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               <CalendarClock className="size-3.5" />
-              {daysLabel(product.expiresAt)}
+              {expiration}
             </span>
             <span className="inline-flex items-center gap-1">
               <MapPin className="size-3.5" />
@@ -93,4 +83,4 @@ export function ProductCard({
       </Card>
     </button>
   );
-}
+});

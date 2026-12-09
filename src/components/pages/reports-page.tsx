@@ -34,7 +34,7 @@ export function ReportsPage() {
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
   const soonWithin = Math.max(...settings.days, 30);
   const { user, isAdmin } = useSupabaseAuth();
-  const { emails } = useUserEmails();
+  const { emails } = useUserEmails(isAdmin ? user : null);
 
   const [preparing, setPreparing] = useState(false);
   const [ready, setReady] = useState<{ files: File[]; products: typeof products } | null>(null);
