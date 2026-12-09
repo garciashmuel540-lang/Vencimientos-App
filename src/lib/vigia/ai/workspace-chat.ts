@@ -500,8 +500,16 @@ export async function* streamWorkspaceChat(
   const storeFilter = `eq.${store.id}`;
   const zoneFilter = store.zona_id ? `eq.${store.zona_id}` : null;
 
+  const captureAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
+  // The official dashboard uses the connected user's zone. Only use it as a
+  // fallback when the verified account is for this exact store.
+  const verifiedBoardZone = captureAccount?.token === token &&
+    captureAccount.workspaceRole === "gerente_tienda" &&
+    hotDogStoreCode(captureAccount.username) === storeCode
+    ? workspaceRecordId(captureAccount.zoneId) : null;
+  const boardZoneFilter = zoneFilter ?? (verifiedBoardZone ? `eq.${verifiedBoardZone}` : null);
   let boardLoad: ReturnType<typeof readWorkspaceBoard> | undefined;
-  const board = () => boardLoad ??= readWorkspaceBoard(read, storeFilter, zoneFilter, signal, storeCode);
+  const board = () => boardLoad ??= readWorkspaceBoard(read, storeFilter, boardZoneFilter, signal, storeCode);
   const boardNotice = (row: WorkspaceBoardRow): WorkspaceNotice | null => {
     const id = workspaceRecordId(row.id);
     const storeId = workspaceRecordId(store.id);
@@ -541,7 +549,6 @@ export async function* streamWorkspaceChat(
 
   const confirmedSections = new Set<WorkspaceTopic>();
   const boardAnchors = new Map<WorkspaceTopic, string>();
-  const captureAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
 
   function recordBoardAnchor(section: WorkspaceTopic, value?: string | null) {
     if (!value) return;
@@ -647,13 +654,18 @@ export async function* streamWorkspaceChat(
           (!urgent || row.tag === "urgente") && (!day ||
           new Date(row.created_at).toLocaleDateString("sv-SE", { timeZone: "America/Managua" }) === day));
         const requestedPage = Number(wording.match(/\b(?:pagina|pag)\s+(\d{1,3})\b/)?.[1] ?? 1);
+        const newest = /\b(?:ultim[oa]s?|mas recientes?)\b/.test(wording);
+        const singleLatest = /\bultim[oa]\b|\b(?:aviso|comunicado) mas reciente\b/.test(wording);
         const query = wording.replace(/\b(?:pagina|pag)\s+\d{1,3}\b/g, "")
           .replace(/\b\d{4}-\d{2}-\d{2}\b|\bayer\b|\bcon (?:imagen(?:es)?|fotos?|adjuntos?|comentarios|respuestas)\b|\b(?:urgentes?|comentarios|respuestas)\b/g, "");
         confirmedSections.add(section);
-        const matches = rankWorkspaceBoard(visible, query);
-        if (!entries.length && !partial) recordBoardAnchor(section, "La pizarra está vacía");
+        const ranked = rankWorkspaceBoard(visible, query);
+        const matches = newest ? [...ranked].sort((a, b) =>
+          Date.parse(b.row.created_at) - Date.parse(a.row.created_at)) : ranked;
         if (overview || countOnly) return `${matches.length}${partial ? " o más" : ""} avisos activos visibles.`;
-        const pageSize = 8;
+        if (!entries.length && !partial)
+          return "Workspace no devolvió avisos activos visibles para esta tienda y su zona consultada. No hay un aviso para recortar.";
+        const pageSize = singleLatest ? 1 : 8;
         const page = Math.max(1, requestedPage);
         const picked = matches.slice((page - 1) * pageSize, page * pageSize);
         if (!picked.length) return `No encontré avisos coincidentes${day ? ` del ${day}` : ""} en esta página.${partial ? " Workspace devolvió una parte de la Pizarra." : ""}`;
@@ -664,7 +676,7 @@ export async function* streamWorkspaceChat(
           return `**Aviso ${detail.number} · ${literal(detail.source)} · ${literal(detail.date)}**\n\n` +
             (detail.body ? boardText(detail.body, complete ? 48_000 : 220) : "Aviso con adjunto de Workspace.");
         });
-        if (matches.length > page * pageSize)
+        if (!singleLatest && matches.length > page * pageSize)
           body.push(`Mostré ${picked.length} de ${matches.length} avisos coincidentes. Pedime «Pizarra, página ${page + 1}» para seguir.`);
         if (partial) body.push("La consulta llegó al límite de páginas de esta revisión; puede haber más avisos.");
         return body.join("\n\n");

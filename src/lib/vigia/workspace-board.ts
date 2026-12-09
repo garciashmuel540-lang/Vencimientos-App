@@ -79,10 +79,10 @@ export async function readWorkspaceBoard(
 const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const stops = new Set([
   "aviso", "avisos", "busca", "buscame", "completo", "completa", "completos", "comunicado", "comunicados",
-  "cuanto", "cuantos", "cuantas", "dame", "datos", "del", "detalle", "detalles", "dice", "encontra", "entero", "entera", "hay", "hoy", "informa", "informacion", "mas",
+  "cual", "cuales", "cuanto", "cuantos", "cuantas", "dame", "datos", "del", "detalle", "detalles", "dice", "encontra", "entero", "entera", "hay", "hoy", "informa", "informacion", "mas",
   "lee", "leer", "los", "las", "mejor", "mostra", "mostrame", "muestra", "muestrame", "pizarra",
   "publicado", "que", "quiero", "reciente", "recientes", "sobre", "tema", "toda", "todo", "todos", "todas",
-  "un", "una", "ultimo", "ultimos", "ver", "zona", "workspace",
+  "un", "una", "ultima", "ultimas", "ultimo", "ultimos", "ver", "zona", "workspace",
 ]);
 
 export function rankWorkspaceBoard<T extends { row: WorkspaceBoardRow }>(entries: T[], question: string) {
