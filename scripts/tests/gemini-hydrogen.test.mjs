@@ -154,7 +154,12 @@ test("Llama receives the same document as Gemini and returns a separate reading"
   const requests = mockProviders(t, (model) => {
     if (model === hydrogen) return geminiResponse(rows("4"));
     assert.equal(model, llama);
-    return Response.json({ success: true, result: { response: JSON.stringify(rows("7")) } });
+    return Response.json({ success: true, result: {
+      response: "Cloudflare returns the text in both fields",
+      choices: [{ finish_reason: "stop", message: {
+        content: `I can read the table. Here is the JSON:\n${JSON.stringify(rows("7"))}\nThe physical count is unavailable.`,
+      } }],
+    } });
   }, {
     CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
     CLOUDFLARE_WORKERS_AI_TOKEN: "test-cloudflare",
@@ -181,4 +186,18 @@ test("a failed Llama reading keeps the verified Gemini response available", asyn
   const reads = await readInventoryDocument("data:image/jpeg;base64,/9j/AA==");
   assert.deepEqual(reads.map((read) => read.provider), ["Gemini"]);
   assert.equal(requests.length, 2);
+});
+
+test("a truncated Llama chat completion does not pass through the compatibility response", async (t) => {
+  const rows = { rows: [{ code: "0042", name: "Té", system: "12" }] };
+  mockProviders(t, (model) => model === hydrogen ? geminiResponse(rows) : Response.json({
+    success: true, result: {
+      response: JSON.stringify(rows),
+      choices: [{ finish_reason: "length", message: { content: JSON.stringify(rows) } }],
+    },
+  }), {
+    CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
+    CLOUDFLARE_WORKERS_AI_TOKEN: "test-cloudflare",
+  });
+  assert.deepEqual((await readInventoryDocument("data:image/jpeg;base64,/9j/AA==")).map(({ provider }) => provider), ["Gemini"]);
 });

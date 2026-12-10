@@ -1,7 +1,7 @@
 import Groq from "groq-sdk";
 import { firstModelResult } from "./ai/fallback";
 import { GEMINI_FLASH_LITE, GEMINI_HYDROGEN, geminiJson, type GeminiModel } from "./ai/gemini";
-import { documentPrompt, parseDocumentVision, type RecountVisionRead } from "./recount-vision";
+import { documentPrompt, parseDocumentVision, parseLlamaDocumentVision, type RecountVisionRead } from "./recount-vision";
 
 async function groqDocument(photo: string) {
   if (!process.env.GROQ_API_KEY) return null;
@@ -74,11 +74,18 @@ async function llamaDocument(photo: string): Promise<RecountVisionRead | null> {
   }
   const body = await response.json() as {
     success?: boolean;
-    result?: { response?: unknown; finish_reason?: string };
+    result?: {
+      response?: unknown;
+      finish_reason?: string;
+      choices?: { message?: { content?: unknown }; finish_reason?: string }[];
+    };
   };
-  if (body.success !== true || typeof body.result?.response !== "string" ||
-      (body.result.finish_reason && body.result.finish_reason !== "stop")) return null;
-  const rows = parseDocumentVision(body.result.response.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
+  const choice = body.result?.choices?.[0];
+  const content = choice?.message?.content ?? body.result?.response;
+  const reason = choice?.finish_reason ?? body.result?.finish_reason;
+  if (body.success !== true || typeof content !== "string" || (reason && reason !== "stop"))
+    return null;
+  const rows = parseLlamaDocumentVision(content);
   return rows.length ? { provider: "Llama 3.2 Vision", rows } : null;
 }
 
