@@ -17,15 +17,21 @@ export type RecountCross = {
   verifySize?: true;
 };
 
+// Confirmed for the A74 catalog: this promotion contains six of this exact loose SKU.
+const frostPack = "641194010125";
+const frostUnit = "641194101120";
+
+export function recountCrossCode(value: string) {
+  return value.trim().replace(/\s+/g, "").toLowerCase().replace(/^0(?=641194(?:010125|101120)$)/, "");
+}
+
 // Match a packaging conversion, not a similar name. Keep flavor, container and size.
 function presentation(name: string, code: string) {
   let normalized = name.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
     .replace(/×/g, "x").replace(/(\d)\s*ml(?=\b|x\d)/g, "$1 ml ")
     .replace(/(\d)x(?=\d)/g, "$1 x ").replace(/[^a-z0-9]+/g, " ").trim();
   normalized = normalized.replace(/\bvictoria clasic\b/g, "victoria clasica");
-  // The catalog identifies this exact promotional SKU as Frost 6×5, not a box of 30.
-  // Its stated volume differs from the loose SKU, so it is never an exact match.
-  if (code.replace(/^0+/, "") === "641194010125" && /^victoria frost lata 6 x 5$/.test(normalized))
+  if (code === frostPack && /^(?:cerveza )?victoria frost lata 6 x 5(?: (?:350|354|355) ml)?$/.test(normalized))
     return { key: null, family: "victoria frost lata", count: 6 };
   if (/\b\d{1,2}\s*x\s*\d{1,2}\b/.test(normalized)) return null;
   const pack = /\b(?:(?:paquetes?|packs?|pk|cajas?)\s*(?:de\s+|x\s*)?(\d{1,2})|(\d{1,2})\s*(?:paquetes?|packs?|pk|unidades?|uds?|un|latas?|botellas?)\b|x\s*(\d{1,2})(?:\s*(?:unidades?|uds?|un)\b)?|(\d{1,2})\s*x\s*(?=\d{2,4} ml\b))\b/g;
@@ -55,8 +61,9 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
   const groups = new Map<string, CrossLine[]>();
   const families = new Map<string, (CrossLine & { key: string | null })[]>();
   const seen = new Map<string, number>();
+  const confirmedFrost: CrossLine[] = [];
   for (const item of items) {
-    const code = item.code.trim().replace(/\s+/g, "").toLowerCase();
+    const code = recountCrossCode(item.code);
     if (code) seen.set(code, (seen.get(code) ?? 0) + 1);
     if (!code) continue;
     const pack = presentation(item.name, code);
@@ -67,6 +74,12 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
         !Number.isSafeInteger(system) || !Number.isSafeInteger(physical) || difference === null ||
         !Number.isSafeInteger(difference * pack.count)) continue;
     const row = { code, name: item.name, unitsPerPack: pack.count, difference };
+    if (code === frostPack) {
+      confirmedFrost.push(row);
+      continue;
+    }
+    if (code === frostUnit && pack.count === 1 && pack.family === "victoria frost lata" &&
+        /^victoria frost lata (?:350|354|355)$/.test(pack.key ?? "")) confirmedFrost.push(row);
     if (pack.key) {
       const group = groups.get(pack.key) ?? [];
       group.push(row);
@@ -80,9 +93,9 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
   }
   const crosses: RecountCross[] = [];
   const used = new Set<string>();
-  for (const group of groups.values()) {
+  for (const group of [confirmedFrost, ...groups.values()]) {
     // Do not reuse a single SKU across ambiguous matches.
-    if (group.length !== 2 || !group.every(row => seen.get(row.code) === 1)) continue;
+    if (group.length !== 2 || !group.every(row => seen.get(row.code) === 1 && !used.has(row.code))) continue;
     const [first, second] = group;
     if (first.unitsPerPack === second.unitsPerPack ||
         (first.unitsPerPack !== 1 && second.unitsPerPack !== 1)) continue;
@@ -133,7 +146,7 @@ export function formatRecountCross(cross: RecountCross) {
   const result = balance === 0 ? "Completo" : `${balance < 0
     ? (remaining === 1 ? "Falta" : "Faltan")
     : (remaining === 1 ? "Sobra" : "Sobran")} ${number(remaining)} ${recountCrossUnit(cross, remaining)}`;
-  return { detail: `${row(surplus)} → ${row(shortage)}`, result: `${result}${verifySize ? "*" : ""}` };
+  return { detail: `${row(surplus)} → ${row(shortage)}`, result: verifySize ? "Por verificar*" : result };
 }
 
 export function describeRecountCross(cross: RecountCross) {

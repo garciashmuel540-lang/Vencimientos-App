@@ -1,4 +1,4 @@
-import { formatRecountCross, recountCrosses, recountCrossUnit } from "./recount-cross";
+import { formatRecountCross, recountCrosses, recountCrossCode, recountCrossUnit } from "./recount-cross";
 import { loadSavedRecountFont } from "./recount-font";
 import { compareRecount, quantity, type Recount, type RecountItem } from "./recounts";
 
@@ -43,6 +43,7 @@ article { position:relative; box-sizing:border-box; width:${width}px; height:${h
   gap:12px; padding:5px 9px; font-size:18px; overflow-wrap:anywhere; }
 .recount-crosses li + li { border-top:1px solid var(--cross-rule); }
 .cross-result { text-align:right; max-width:160px; }
+.cross-result.pending { color:#854d0e; background:#fef3c7; }
 .cross-result.shortage { color:#8e2729; }
 .cross-result.surplus { color:#245724; }
 .cross-check { display:inline-block; width:15px; height:15px; vertical-align:-1px; margin-left:4px; }
@@ -192,16 +193,16 @@ export function makeRecountShareCaption(
   items: readonly Pick<RecountItem, "code" | "name" | "system" | "physical">[],
 ) {
   const crosses = recountCrosses(items);
-  const matches = new Map(crosses.map((cross) => [cross.shortage.code, cross]));
+  const matches = new Map(crosses.filter((cross) => !cross.verifySize).map((cross) => [cross.shortage.code, cross]));
   const lines = items.flatMap((item) => {
     const { status, difference } = compareRecount(item);
     if (status !== "falta" || difference === null) return [];
     const name = item.name.replace(/\s+/g, " ").trim() || item.code.trim() || "Artículo sin nombre";
-    const cross = matches.get(item.code.trim().replace(/\s+/g, "").toLowerCase());
+    const cross = matches.get(recountCrossCode(item.code));
     const amount = cross ? cross.needed - cross.offered : -difference;
     if (amount <= 0) return [];
     const noun = cross ? " " + recountCrossUnit(cross, amount) : "";
-    return [`• ${name}: ${amount === 1 ? "falta" : "faltan"} ${numbers.format(amount)}${noun}${cross?.verifySize ? "*" : ""}`];
+    return [`• ${name}: ${amount === 1 ? "falta" : "faltan"} ${numbers.format(amount)}${noun}`];
   });
   return {
     text: lines.length ? ["Faltantes", ...lines].join("\n") : "",
@@ -282,7 +283,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const crossTitle = document.createElement("h2");
   crossTitle.textContent = "Cruces del recuento";
   const note = document.createElement("p");
-  note.textContent = "* Válido si el tamaño coincide.";
+  note.textContent = "* El faltante se conserva hasta verificar el tamaño.";
   const crossList = document.createElement("ul");
   crossSection.append(crossTitle, crossList, note);
   content.append(table, crossSection);
@@ -356,9 +357,9 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
 
       const outcome = document.createElement("strong");
       const balance = cross.offered - cross.needed;
-      outcome.className = balance === 0 ? "cross-result" : `cross-result ${balance < 0 ? "shortage" : "surplus"}`;
+      outcome.className = cross.verifySize ? "cross-result pending" : balance === 0 ? "cross-result" : `cross-result ${balance < 0 ? "shortage" : "surplus"}`;
       outcome.textContent = result;
-      if (balance === 0) outcome.append(completeCheck());
+      if (!cross.verifySize && balance === 0) outcome.append(completeCheck());
       entry.append(explanation, outcome);
       if (cross.verifySize) entry.dataset.verifySize = "true";
       place(entry, crossList, (page) => page.crosses);
