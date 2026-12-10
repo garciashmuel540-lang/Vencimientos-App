@@ -346,6 +346,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       if (!images.length) return;
       let scanned = 0;
       let pendingAmounts = 0;
+      const onlineProviders = new Set<string>();
       const unreadPages: number[] = [];
       const recovered: { index: number; items: RecountItem[] }[] = [];
       const recoveredText: string[] = [];
@@ -359,6 +360,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
         },
         async (page, index) => {
           if (!mounted.current) return;
+          page.onlineProviders?.forEach((provider) => onlineProviders.add(provider));
           const items = reconcileRecountCatalog(page.items, catalog);
           scanned += items.length;
           pendingAmounts += items.filter((item) => quantity(item.system) === null).length;
@@ -414,12 +416,15 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
           },
         );
       }
-      if (scanned)
+      if (scanned) {
+        const online = !useVision ? "" : onlineProviders.size
+          ? `Lectura en línea: ${[...onlineProviders].join(" y ")}.`
+          : "La lectura en línea no estuvo disponible.";
+        const pending = pendingAmounts ? `${pendingAmounts} cantidades de sistema requieren revisión.` : "";
         toast.info(`${scanned} ítems reconocidos.`, {
-          description: pendingAmounts
-            ? `${pendingAmounts} cantidades de sistema requieren revisión.`
-            : undefined,
+          description: [online, pending].filter(Boolean).join(" ") || undefined,
         });
+      }
     } catch {
       if (!controller.signal.aborted)
         toast.error(
@@ -684,7 +689,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                     <span>
                       <span className="font-medium">Segunda lectura con IA en línea</span>
                       <span className="block text-xs text-muted-foreground">
-                        Envía la página al servicio de IA para revisar filas y anotaciones difíciles.
+                        Envía la página a Gemini y a Llama 3.2 Vision cuando está disponible para comparar filas y cantidades.
                       </span>
                     </span>
                   </label>

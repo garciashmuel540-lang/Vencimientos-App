@@ -297,3 +297,14 @@ test("compound article header, circled stock and printed pack sizes remain separ
   const reconciled = reconcileRecountCatalog(rows, [{barcode:"999999999999", name:rows[1].name}]);
   assert.equal(reconciled[1].code, rows[1].code);
 });
+
+test("a third document reading does not silently resolve a stock disagreement", () => {
+  const item = (id, system) => ({
+    id, code: "00050", name: "Producto de prueba", category: "Documento",
+    system, physical: "", raw: "", candidates: [],
+  });
+  const rows = reconcileDocumentVision([item("local", "10")], "", [item("gemini", "11")], [item("llama", "10")]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].system, "");
+  assert.deepEqual([...rows[0].candidates].sort(), ["10", "11"]);
+});

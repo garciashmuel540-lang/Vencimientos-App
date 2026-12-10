@@ -368,7 +368,11 @@ function rereadMatch(
 }
 
 /** Keep the document order and only combine rows that can be identified on both reads. */
-export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]): RecountItem[] {
+export function mergeDocumentRows(
+  primary: RecountItem[],
+  extra: RecountItem[],
+  preserveStockDisagreements = false,
+): RecountItem[] {
   if (!primary.length) return extra;
   if (!extra.length) return primary;
   const items = [...primary];
@@ -409,6 +413,9 @@ export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]):
     const observedStock = quantity(row.system);
     const conflict =
       originalStock !== null && observedStock !== null && originalStock !== observedStock;
+    const pendingDisagreement = preserveStockDisagreements &&
+      ((originalStock === null && first.candidates.length > 1) ||
+        (observedStock === null && row.candidates.length > 1));
     const suggestedCounts = [
       ...new Set(
         [first.suggestedPhysical, row.suggestedPhysical].filter((value) => value !== undefined),
@@ -418,14 +425,16 @@ export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]):
       ...first,
       code: first.code || row.code,
       name: productName(first) ? first.name : row.name || pendingName,
-      system: conflict ? "" : first.system || row.system,
+      system: conflict || pendingDisagreement ? "" : first.system || row.system,
       notes: first.notes ?? row.notes,
       stockPreview: first.stockPreview ?? row.stockPreview,
       candidates: [
         ...new Set([
           ...first.candidates,
           ...row.candidates,
-          ...(conflict ? [String(originalStock), String(observedStock)] : []),
+          ...(conflict || pendingDisagreement
+            ? [originalStock, observedStock].filter((value) => value !== null).map(String)
+            : []),
         ]),
       ],
       suggestedPhysical: suggestedCounts.length === 1 ? suggestedCounts[0] : undefined,
@@ -437,18 +446,22 @@ export function mergeDocumentRows(primary: RecountItem[], extra: RecountItem[]):
   ];
 }
 
-/** Cross-check model rows against visible print when the page OCR found a code column. */
-export function reconcileDocumentVision(local: RecountItem[], text: string, vision: RecountItem[]) {
+/** Cross-check each model against the original OCR and retain conflicting quantities for review. */
+export function reconcileDocumentVision(local: RecountItem[], text: string, ...reads: RecountItem[][]) {
   const codes = new Set(local.map(productCode).filter(Boolean));
-  if (codes.size < 3) return mergeDocumentRows(vision, local);
   const names = new Set(local.map(productName).filter(Boolean));
   const printedCodes = new Set(text.toUpperCase().match(/[A-Z0-9]+/g) ?? []);
   const printed = normal(text).replace(/[^a-z0-9]+/g, " ");
-  const supported = vision.filter((row) => {
-    const code = productCode(row);
-    const name = productName(row);
-    return codes.has(code) || names.has(name) || printedCodes.has(code) ||
-      (name.length >= 8 && (" " + printed + " ").includes(" " + name + " "));
-  });
-  return mergeDocumentRows(local, supported);
+  return reads.reduce((combined, vision, index) => {
+    if (codes.size < 3) {
+      return index === 0 ? mergeDocumentRows(vision, local, true) : mergeDocumentRows(combined, vision, true);
+    }
+    const supported = vision.filter((row) => {
+      const code = productCode(row);
+      const name = productName(row);
+      return codes.has(code) || names.has(name) || printedCodes.has(code) ||
+        (name.length >= 8 && (" " + printed + " ").includes(" " + name + " "));
+    });
+    return mergeDocumentRows(combined, supported, true);
+  }, local);
 }

@@ -20,7 +20,14 @@ import {
   type RecountItem,
 } from "./recounts";
 
-export type ScannedPage = { text: string; items: RecountItem[]; failed?: boolean };
+import type { RecountVisionRead } from "./recount-vision";
+
+export type ScannedPage = {
+  text: string;
+  items: RecountItem[];
+  failed?: boolean;
+  onlineProviders?: RecountVisionRead["provider"][];
+};
 
 function strongAgreement(readings: { value: string; confidence: number }[]) {
   const strong = readings.filter(({ confidence }) => confidence >= 85);
@@ -387,7 +394,7 @@ export async function readRecountPhotos(
   onProgress: (message: string) => void,
   onPage: (page: ScannedPage, index: number) => Promise<void>,
   signal?: AbortSignal,
-  readVision?: (image: string) => Promise<Omit<RecountItem, "id">[] | null>,
+  readVision?: (image: string) => Promise<RecountVisionRead[] | null>,
 ) {
   const base = new URL("/ocr/", window.location.origin).href;
   let localWorker: Worker | undefined;
@@ -453,7 +460,7 @@ export async function readRecountPhotos(
         signal?.throwIfAborted();
         if (
           !vision?.length ||
-          vision.some((item) => !item.system || item.name === "Descripción pendiente")
+          vision.some(({ rows }) => rows.some((item) => !item.system || item.name === "Descripción pendiente"))
         ) {
           if (needsDetail(local.items)) {
             const grid = await readGrid(
@@ -494,13 +501,14 @@ export async function readRecountPhotos(
         ? reconcileDocumentVision(
             local.items,
             local.text,
-            vision.map((row) => ({ ...row, id: crypto.randomUUID() })),
+            ...vision.map(({ rows }) => rows.map((row) => ({ ...row, id: crypto.randomUUID() }))),
           )
         : local.items;
       for (const item of items) {
         const amount = circles.get(item.code);
         if (
           amount === undefined ||
+          (vision?.length && !item.system && item.candidates.length > 1) ||
           items.some((other) => other !== item && other.code === item.code)
         )
           continue;
@@ -511,7 +519,8 @@ export async function readRecountPhotos(
         const visionText = items
           .map((row) => [row.raw, row.notes].filter(Boolean).join(" · Nota: "))
           .join("\n");
-        await onPage({ items, text: local.text.trim() || visionText }, i);
+        await onPage({ items, text: local.text.trim() || visionText,
+          onlineProviders: vision.map(({ provider }) => provider) }, i);
       } else {
         await onPage(local, i);
       }
