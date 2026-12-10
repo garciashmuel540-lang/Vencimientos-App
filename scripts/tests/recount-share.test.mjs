@@ -7,12 +7,15 @@ const hook = registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL === entry && specifier === "./recount-font")
       return next("data:text/javascript,export function recountFontCss(){return '';}", context);
-    if (context.parentURL === entry && specifier === "./recounts")
+    if ((context.parentURL === entry || context.parentURL?.endsWith("/recount-cross.ts")) && specifier === "./recounts")
       return next("./recounts.ts", context);
+    if (context.parentURL === entry && specifier === "./recount-cross")
+      return next("./recount-cross.ts", context);
     return next(specifier, context);
   },
 });
 const { recountShareRow } = await import(entry);
+const { recountCrosses, describeRecountCross } = await import("../../src/lib/vigia/recount-cross.ts");
 hook.deregister();
 
 test("la imagen compartida separa faltantes y sobrantes, sin compensarlos", () => {
@@ -30,4 +33,48 @@ test("la imagen compartida separa faltantes y sobrantes, sin compensarlos", () =
   assert.equal(row("12").status, "sobra");
   assert.equal(row("10").status, "ok");
   assert.equal(row("2", "").status, "pending");
+});
+
+const unit = { code: "101", name: "Cerveza Toña 355", system: "8", physical: "19" };
+const pack = { code: "202", name: "Toña 355ml paquete de 12", system: "4", physical: "3" };
+
+test("muestra 11 sueltas contra el paquete de 12 y deja una pendiente", () => {
+  const original = structuredClone([unit, pack]);
+  const matches = recountCrosses(original);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].offered, 11);
+  assert.equal(matches[0].needed, 12);
+  assert.match(describeRecountCross(matches[0]), /Cruce parcial · 11 de 12 unidades; falta 1 unidad/);
+  assert.deepEqual(original, [unit, pack]);
+});
+
+test("solo marca completo cuando las unidades equivalentes cuadran", () => {
+  const [exact] = recountCrosses([{...unit, physical: "20"}, pack]);
+  assert.match(describeRecountCross(exact), /Cruce completo · 12 unidades/);
+  const [extra] = recountCrosses([{...unit, physical: "21"}, pack]);
+  assert.match(describeRecountCross(extra), /Cruce parcial.*sobra 1 unidad/);
+  const [reverse] = recountCrosses([{...unit, physical: "0", system: "12"},
+    {...pack, physical: "5", name: "Toña 12x355ml"}]);
+  assert.match(describeRecountCross(reverse), /Cruce completo/);
+});
+
+test("no cruza tamaños, presentaciones ambiguas o SKU repetidos", () => {
+  for (const name of ["Toña Light 355ml x12", "Toña 473ml x12", "Toña botella 355ml x12",
+    "Victoria 355ml x12", "Toña 355ml paquete", "Toña 355ml x12 x6"]) {
+    assert.deepEqual(recountCrosses([unit, {...pack, name}]), [], name);
+  }
+  assert.deepEqual(recountCrosses([unit, {...pack, code: unit.code}]), []);
+  assert.deepEqual(recountCrosses([unit, pack, {...unit, code: "303"}]), []);
+  assert.deepEqual(recountCrosses([{...unit, physical: "8.5"}, pack]), []);
+  assert.deepEqual(recountCrosses([{...unit, system: "-1"}, pack]), []);
+});
+
+test("Frost en lata de 355: 6 sueltas cubren 6, no un paquete de 12", () => {
+  const loose = {...unit, name: "Cerveza Frost lata 355 mL", physical: "14"};
+  const [exact] = recountCrosses([loose, {...pack, name: "Frost paquete de 6 latas de 355 ml"}]);
+  assert.match(describeRecountCross(exact), /Cruce completo · 6 unidades/);
+  const [partial] = recountCrosses([loose, {...pack, name: "Frost 12 latas de 355 ml"}]);
+  assert.match(describeRecountCross(partial), /6 de 12 unidades; faltan 6 unidades/);
+  assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost 6 botellas de 355 ml"}]), []);
+  assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost Light 6 latas de 355 ml"}]), []);
 });

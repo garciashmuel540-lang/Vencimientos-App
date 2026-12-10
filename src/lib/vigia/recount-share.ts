@@ -1,4 +1,5 @@
 import temml from "temml";
+import { describeRecountCross, recountCrosses } from "./recount-cross";
 import { recountFontCss } from "./recount-font";
 import { compareRecount, quantity, type Recount, type RecountItem } from "./recounts";
 
@@ -28,6 +29,14 @@ mtd.recount-shortage { color:#991b1b; background-color:#fee2e2; font-weight:bold
 mtd.recount-surplus { color:#166534; background-color:#dcfce7; font-weight:bold; }
 mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
 mtr:first-child, footer div:first-child { font-weight:bold; }
+.recount-crosses { margin-top:16px; overflow-wrap:anywhere; }
+.recount-crosses h2 { margin:0 0 4px; font-size:22px; }
+.recount-crosses p { margin:0 0 6px; color:#404040; font-size:16px; }
+.recount-crosses ul { margin:0; padding:0; list-style:none; }
+.recount-crosses li { padding:5px 8px; margin-top:4px; border-left:3px solid #a16207;
+  background:#fffbeb; font-size:17px; }
+.recount-crosses li.cross-complete { border-color:#166534; background:#f0fdf4; }
+.recount-crosses small { display:block; font-size:15px; }
 footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
 footer div + div { margin-top:4px; }
 `;
@@ -113,14 +122,27 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
     text.textContent = line;
     footer.append(text);
   }
-  paper.append(sheetStyle, body, footer);
+  const crossSection = document.createElement("section");
+  crossSection.className = "recount-crosses";
+  crossSection.hidden = true;
+  const crossTitle = document.createElement("h2");
+  crossTitle.textContent = "Cruces sugeridos";
+  const note = document.createElement("p");
+  note.textContent = "Equivalencias para revisar. No cambian los conteos ni el inventario.";
+  const crossList = document.createElement("ul");
+  crossSection.append(crossTitle, note, crossList);
+  paper.append(sheetStyle, body, crossSection, footer);
   root.append(paper);
   document.body.append(host);
   const pages: Blob[] = [];
   const header = table.firstElementChild!;
   async function finishPage() {
+    body.hidden = table.children.length === 1;
+    crossSection.hidden = crossList.children.length === 0;
     pages.push(await renderPage(paper));
     table.replaceChildren(header);
+    crossList.replaceChildren();
+    crossSection.hidden = true;
   }
   try {
     for (const { cells: values, status } of rows) {
@@ -139,6 +161,27 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
       }
       if (paper.offsetHeight > height)
         throw new Error("Una fila supera el alto de la hoja. Revisá el código y la descripción.");
+    }
+    for (const cross of recountCrosses(doc.items)) {
+      const entry = document.createElement("li");
+      if (cross.offered === cross.needed) entry.className = "cross-complete";
+      const title = document.createElement("strong");
+      title.textContent = describeRecountCross(cross);
+      const source = document.createElement("small");
+      source.textContent = "Sobra: " + cross.surplus.name + " (" + cross.surplus.code +
+        ") · Falta: " + cross.shortage.name + " (" + cross.shortage.code + ").";
+      entry.append(title, source);
+      crossList.append(entry);
+      crossSection.hidden = false;
+      if (paper.offsetHeight > height) {
+        entry.remove();
+        if (table.children.length > 1 || crossList.children.length) await finishPage();
+        body.hidden = true;
+        crossList.append(entry);
+        crossSection.hidden = false;
+      }
+      if (paper.offsetHeight > height)
+        throw new Error("Un cruce supera el alto de la hoja. Revisá las descripciones.");
     }
     await finishPage();
     return pages.map(
