@@ -22,12 +22,11 @@ export async function saveRecountFont(file: File) {
   active = face;
 }
 
-export async function recountFontCss() {
+export async function loadSavedRecountFont() {
   const url = await getKv<string>(fontKey, "").catch(() => "");
   if (url && !active) {
     const face = await new FontFace(family, `url("${url}")`).load();
     document.fonts.add(face);
     active = face;
   }
-  return url ? `@font-face{font-family:${family};src:url("${url}")}` : "";
 }

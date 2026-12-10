@@ -1,47 +1,54 @@
-import temml from "temml";
-import { describeRecountCross, recountCrosses, recountCrossUnit } from "./recount-cross";
-import { recountFontCss } from "./recount-font";
+import { formatRecountCross, recountCrosses, recountCrossUnit } from "./recount-cross";
+import { loadSavedRecountFont } from "./recount-font";
 import { compareRecount, quantity, type Recount, type RecountItem } from "./recounts";
 
 const width = 960;
-const height = Math.round((width * 297) / 210);
+const height = 1280;
 const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
 const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
 
-// The TeX grid is fixed. Product text is inserted as text nodes, never as TeX or markup.
-const grid = String.raw`\begin{array}{|l|l|r|r|r|r|}\hline
-\text{Código} & \text{Descripción} & \text{Sistema} & \text{Físico} & \text{Faltantes} & \text{Sobrantes} \\ \hline
-\text{x} & \text{x} & \text{x} & \text{x} & \text{x} & \text{x} \\ \hline
-\end{array}`;
+const headings = ["Código", "Descripción", "Sistema", "Físico", "Faltantes", "Sobrantes"];
+const columnWidths = [15, 44, 10, 8, 11, 12];
 
 const styles = `
-article { box-sizing:border-box; width:${width}px; padding:52px 40px; background:white;
-  color:#151515; font:20px/1.18 VigiaRecountBell,"Bell MT",BellMT,"Times New Roman",serif; }
-math { display:block; font:inherit; }
-mtable { display:table; table-layout:fixed; width:100%; border-collapse:collapse; font:inherit; }
-mtr { display:table-row; }
-mtd { display:table-cell; vertical-align:middle; text-align:left; padding:4px 7px !important;
-  box-sizing:border-box; border-color:#555 !important; font:inherit; }
-mtd:nth-child(1) { width:19%; }
-mtd:nth-child(2) { width:33%; }
-mtd:nth-child(n+3) { width:12%; text-align:right; }
-mtd.recount-shortage { color:#991b1b; background-color:#fee2e2; font-weight:bold; }
-mtd.recount-surplus { color:#166534; background-color:#dcfce7; font-weight:bold; }
-mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
-mtr:first-child, footer div:first-child { font-weight:bold; }
-mtr:first-child mtd:nth-child(n+5) mtext { font-size:17px; white-space:nowrap; }
-.recount-crosses { margin-top:9px; overflow-wrap:anywhere; }
-.recount-crosses h2 { margin:0 0 3px; font-size:20px; }
-.recount-crosses p { margin:4px 0 0; color:#404040; font-size:15px; }
-.recount-crosses ul { margin:0; padding:0; list-style:none; }
-.recount-crosses li { padding:2px 6px; margin-top:2px; border-left:3px solid #a16207;
-  background:#fffbeb; font-size:17px; }
-.recount-crosses li.cross-complete { border-color:#166534; background:#f0fdf4; }
-.recount-crosses li strong { display:block; font-size:19px; line-height:1.18; }
-.recount-crosses .cross-check { width:15px; height:15px; vertical-align:-1px; margin-left:4px; }
+article { position:relative; box-sizing:border-box; width:${width}px; height:${height}px;
+  padding:34px 64px 0; background:white; color:#151515;
+  font:16px/1.16 VigiaRecountBell,"Latin Modern Roman","Times New Roman",serif;
+  --rule:#a3a3a3; --cross-rule:#666; }
+.running-head { display:flex; justify-content:space-between; align-items:end; gap:18px;
+  border-bottom:1px solid var(--rule); font-size:15px; padding-bottom:2px; }
+.running-head span:first-child { font-variant:small-caps; overflow-wrap:anywhere; }
+.running-head time { flex:none; }
+.report-title { text-align:center; padding:33px 0 41px; }
+.report-title h1 { margin:0; font-size:27px; line-height:32px; text-transform:uppercase;
+  overflow-wrap:anywhere; }
+.report-title p { margin:3px 0 0; font-size:19px; line-height:21px; font-style:italic; }
 
-footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
-footer div + div { margin-top:4px; }
+.recount-table { table-layout:fixed; border-collapse:collapse; width:calc(100% - 72px);
+  margin:0 auto; font-size:15px; font-variant-numeric:tabular-nums; }
+.recount-table th, .recount-table td { border:1px solid var(--rule); padding:2px 7px;
+  line-height:16.08px; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
+.recount-table th { background:#ededed; font-weight:bold; }
+.recount-table td:first-child { padding-right:2px; font-size:14px; }
+.recount-table th:nth-child(n+3), .recount-table td:nth-child(n+3) { text-align:center; padding-inline:2px; }
+.recount-table .recount-shortage { color:#802425; background:#f9cccf; font-weight:bold; }
+.recount-table .recount-surplus { color:#173f18; background:#d5edd1; font-weight:bold; }
+
+.recount-crosses { margin:22px -20px 0 0; }
+.recount-table[hidden] + .recount-crosses { margin-top:0; }
+.recount-crosses h2 { margin:0 0 17px; font-size:19px; line-height:25px; }
+.recount-crosses ul { margin:0; border:1px solid var(--cross-rule); padding:0; list-style:none; }
+.recount-crosses li { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:10px; padding:5px 9px; font-size:15px; overflow-wrap:anywhere; }
+.recount-crosses li + li { border-top:1px solid var(--cross-rule); }
+.cross-result { text-align:right; max-width:130px; }
+.cross-result.shortage { color:#8e2729; }
+.cross-result.surplus { color:#245724; }
+.cross-check { display:inline-block; width:13px; height:13px; vertical-align:-1px; margin-left:4px; }
+.recount-crosses p { margin:4px 0 0; font-size:14px; }
+
+footer { position:absolute; bottom:37px; left:64px; right:64px; text-align:center;
+  border-top:1px solid var(--rule); padding-top:5px; font-size:15px; }
 `;
 
 function caption(title: string, categories: Set<string>) {
@@ -51,19 +58,106 @@ function caption(title: string, categories: Set<string>) {
   return `Conteo de ${categories.size === 1 ? [...categories][0] : "inventario"}`;
 }
 
+function drawPage(ctx: CanvasRenderingContext2D, paper: HTMLElement) {
+  const page = paper.getBoundingClientRect();
+  ctx.scale(2, 2);
+  ctx.translate(-page.left, -page.top);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(page.left, page.top, page.width, page.height);
+
+  const cells = paper.querySelectorAll("th, td");
+  for (const cell of cells) {
+    const box = cell.getBoundingClientRect();
+    ctx.fillStyle = getComputedStyle(cell).backgroundColor;
+    ctx.fillRect(box.left, box.top, box.width, box.height);
+  }
+  for (const cell of cells) {
+    const box = cell.getBoundingClientRect();
+    ctx.strokeStyle = getComputedStyle(cell).borderTopColor;
+    ctx.strokeRect(box.left, box.top, box.width, box.height);
+  }
+  for (const element of paper.querySelectorAll(".running-head, footer, .recount-crosses ul, .recount-crosses li + li")) {
+    if (!element.getClientRects().length) continue;
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const running = element.classList.contains("running-head");
+    ctx.strokeStyle = running ? style.borderBottomColor : style.borderTopColor;
+    if (element.tagName === "UL") {
+      ctx.strokeRect(box.left, box.top, box.width, box.height);
+    } else {
+      const y = running ? box.bottom - .5 : box.top + .5;
+      ctx.beginPath();
+      ctx.moveTo(box.left, y);
+      ctx.lineTo(box.right, y);
+      ctx.stroke();
+    }
+  }
+
+  // Use the browser's laid-out text fragments so long descriptions wrap exactly
+  // as they did during pagination. Paint text directly to keep device fonts in PNGs.
+  const range = document.createRange();
+  const walker = document.createTreeWalker(paper, NodeFilter.SHOW_TEXT);
+  ctx.textBaseline = "middle";
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const element = node.parentElement;
+    if (!element || element.tagName === "STYLE" || !element.getClientRects().length) continue;
+    const style = getComputedStyle(element);
+    ctx.fillStyle = style.color;
+    ctx.font = `${style.fontStyle} ${style.fontVariantCaps === "small-caps" ? "small-caps " : ""}${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    range.selectNodeContents(node);
+    const fragments = range.getClientRects();
+    if (fragments.length === 1) {
+      const box = fragments[0];
+      const text = style.textTransform === "uppercase" ? node.data.toLocaleUpperCase("es-NI") : node.data;
+      if (box.width) ctx.fillText(text, box.left, box.top + box.height / 2);
+      continue;
+    }
+    let line = "";
+    let lineBox: DOMRect | undefined;
+    let offset = 0;
+    const paintLine = () => {
+      if (lineBox) ctx.fillText(line.trimEnd(), lineBox.left, lineBox.top + lineBox.height / 2);
+    };
+    for (const character of node.data) {
+      range.setStart(node, offset);
+      offset += character.length;
+      range.setEnd(node, offset);
+      const box = range.getBoundingClientRect();
+      if (!box.width) continue;
+      if (lineBox?.top !== box.top) {
+        paintLine();
+        line = "";
+        lineBox = box;
+      }
+      line += style.textTransform === "uppercase" ? character.toLocaleUpperCase("es-NI") : character;
+    }
+    paintLine();
+  }
+
+  for (const check of paper.querySelectorAll(".cross-check")) {
+    if (!check.getClientRects().length) continue;
+    const box = check.getBoundingClientRect();
+    ctx.save();
+    ctx.translate(box.left, box.top);
+    ctx.scale(box.width / 16, box.height / 16);
+    ctx.strokeStyle = getComputedStyle(check).color;
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke(new Path2D("M2.5 8.5 6.2 12 13.5 4"));
+    ctx.restore();
+  }
+}
+
 async function renderPage(paper: HTMLElement): Promise<Blob> {
-  const xml = new XMLSerializer().serializeToString(paper);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * 2}" height="${height * 2}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="white"/><foreignObject width="${width}" height="${height}">${xml}</foreignObject></svg>`;
-  const image = new Image();
-  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-  await image.decode();
   const canvas = document.createElement("canvas");
   canvas.width = width * 2;
   canvas.height = height * 2;
   try {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("No se pudo preparar el reporte.");
-    ctx.drawImage(image, 0, 0);
+    drawPage(ctx, paper);
     return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))),
@@ -114,20 +208,11 @@ export function makeRecountShareCaption(
   };
 }
 
-function greenCheck() {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "cross-check");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", "M2.5 8.5 6.2 12 13.5 4");
-  path.setAttribute("fill", "none");
-  path.setAttribute("stroke", "#15803d");
-  path.setAttribute("stroke-width", "2.6");
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.append(path);
-  return svg;
+function completeCheck() {
+  const marker = document.createElement("span");
+  marker.className = "cross-check";
+  marker.setAttribute("aria-hidden", "true");
+  return marker;
 }
 
 export async function makeRecountImages(doc: Recount): Promise<File[]> {
@@ -144,97 +229,153 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const date = new Date(doc.date + "T00:00:00Z");
   if (!Number.isFinite(date.getTime())) throw new Error("Elegí la fecha del recuento.");
 
+  const title = caption(doc.title, categories);
+  const formattedDate = dates.format(date);
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
   host.setAttribute("aria-hidden", "true");
   const root = host.attachShadow({ mode: "open" });
   const paper = document.createElement("article");
   const sheetStyle = document.createElement("style");
-  sheetStyle.textContent = styles + (await recountFontCss());
-  const body = document.createElement("div");
-  temml.render(grid, body, { throwOnError: true });
-  const table = body.querySelector("mtable")!;
-  const template = table.lastElementChild!;
-  template.remove();
-  const footer = document.createElement("footer");
-  for (const line of [caption(doc.title, categories), dates.format(date)]) {
-    const text = document.createElement("div");
-    text.textContent = line;
-    footer.append(text);
+  await loadSavedRecountFont();
+  sheetStyle.textContent = styles;
+
+  const runningHead = document.createElement("header");
+  runningHead.className = "running-head";
+  const runningTitle = document.createElement("span");
+  runningTitle.textContent = title;
+  const runningDate = document.createElement("time");
+  runningDate.dateTime = doc.date;
+  runningDate.textContent = formattedDate;
+  runningHead.append(runningTitle, runningDate);
+
+  const titleBlock = document.createElement("div");
+  titleBlock.className = "report-title";
+  const heading = document.createElement("h1");
+  heading.textContent = title;
+  const subtitle = document.createElement("p");
+  subtitle.textContent = `Inventario Físico vs. Sistema — ${formattedDate}`;
+  titleBlock.append(heading, subtitle);
+
+  const content = document.createElement("div");
+  const table = document.createElement("table");
+  table.className = "recount-table";
+  const columns = document.createElement("colgroup");
+  for (const percent of columnWidths) {
+    const col = document.createElement("col");
+    col.style.width = `${percent}%`;
+    columns.append(col);
   }
+  table.append(columns);
+  const headerRow = table.createTHead().insertRow();
+  for (const label of headings) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = label;
+    headerRow.append(th);
+  }
+  const body = table.createTBody();
+
   const crossSection = document.createElement("section");
   crossSection.className = "recount-crosses";
-  crossSection.hidden = true;
   const crossTitle = document.createElement("h2");
   crossTitle.textContent = "Cruces del recuento";
   const note = document.createElement("p");
   note.textContent = "* Válido si el tamaño coincide.";
-  note.hidden = true;
   const crossList = document.createElement("ul");
   crossSection.append(crossTitle, crossList, note);
-  paper.append(sheetStyle, body, crossSection, footer);
+  content.append(table, crossSection);
+
+  const footer = document.createElement("footer");
+  footer.textContent = "Página 1 de 1";
+  paper.append(sheetStyle, runningHead, titleBlock, content, footer);
   root.append(paper);
   document.body.append(host);
-  const pages: Blob[] = [];
-  const header = table.firstElementChild!;
-  async function finishPage() {
-    body.hidden = table.children.length === 1;
-    crossSection.hidden = crossList.children.length === 0;
-    pages.push(await renderPage(paper));
-    table.replaceChildren(header);
-    crossList.replaceChildren();
-    note.hidden = true;
-    crossSection.hidden = true;
+
+  type Sheet = { rows: HTMLTableRowElement[]; crosses: HTMLLIElement[] };
+  const sheets: Sheet[] = [];
+  let sheet: Sheet = { rows: [], crosses: [] };
+
+  function updateVisibility() {
+    table.hidden = sheet.rows.length === 0;
+    crossSection.hidden = sheet.crosses.length === 0;
+    note.hidden = !sheet.crosses.some((row) => row.dataset.verifySize);
   }
+
+  function startNextSheet() {
+    sheets.push(sheet);
+    sheet = { rows: [], crosses: [] };
+    body.replaceChildren();
+    crossList.replaceChildren();
+  }
+
+  function place<T extends HTMLTableRowElement | HTMLLIElement>(
+    node: T, target: HTMLElement, entries: (page: Sheet) => T[],
+  ) {
+    const fits = () => content.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top - 20;
+    entries(sheet).push(node);
+    target.append(node);
+    updateVisibility();
+    if (fits()) return;
+    entries(sheet).pop();
+    node.remove();
+    if (sheet.rows.length || sheet.crosses.length) {
+      startNextSheet();
+      entries(sheet).push(node);
+      target.append(node);
+      updateVisibility();
+      if (fits()) return;
+    }
+    throw new Error("Una entrada supera el alto de la hoja. Revisá las descripciones.");
+  }
+
   try {
-    for (const { cells: values, status } of rows) {
-      const row = template.cloneNode(true) as Element;
-      const cells = row.querySelectorAll("mtext");
-      values.forEach((value, i) => {
-        cells[i].textContent = value;
+    await Promise.all([
+      document.fonts.load('15px "Latin Modern Roman"'),
+      document.fonts.load('bold 30px "Latin Modern Roman"'),
+      document.fonts.load('italic 18px "Latin Modern Roman"'),
+    ]).catch(() => {});
+    for (const { cells, status } of rows) {
+      const row = document.createElement("tr");
+      cells.forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.textContent = value;
+        if (status === "falta" && index === 4) cell.className = "recount-shortage";
+        if (status === "sobra" && index === 5) cell.className = "recount-surplus";
       });
-      if (status === "falta") row.children.item(4)?.classList.add("recount-shortage");
-      if (status === "sobra") row.children.item(5)?.classList.add("recount-surplus");
-      table.append(row);
-      if (paper.offsetHeight > height && row.previousElementSibling !== header) {
-        row.remove();
-        await finishPage();
-        table.append(row);
-      }
-      if (paper.offsetHeight > height)
-        throw new Error("Una fila supera el alto de la hoja. Revisá el código y la descripción.");
+      place(row, body, (page) => page.rows);
     }
     for (const cross of recountCrosses(doc.items)) {
+      const { detail, result } = formatRecountCross(cross);
       const entry = document.createElement("li");
-      if (!cross.verifySize && cross.offered === cross.needed) entry.className = "cross-complete";
-      const title = document.createElement("strong");
-      title.textContent = describeRecountCross(cross);
-      if (cross.offered === cross.needed) title.append(greenCheck());
-      entry.append(title);
+      const explanation = document.createElement("span");
+      const label = document.createElement("strong");
+      label.textContent = "Cruce:";
+      explanation.append(label, " " + detail);
+
+      const outcome = document.createElement("strong");
+      const balance = cross.offered - cross.needed;
+      outcome.className = balance === 0 ? "cross-result" : `cross-result ${balance < 0 ? "shortage" : "surplus"}`;
+      outcome.textContent = result;
+      if (balance === 0) outcome.append(completeCheck());
+      entry.append(explanation, outcome);
       if (cross.verifySize) entry.dataset.verifySize = "true";
-      const appendCross = () => {
-        crossList.append(entry);
-        crossSection.hidden = false;
-        if (cross.verifySize) note.hidden = false;
-      };
-      appendCross();
-      if (paper.offsetHeight > height) {
-        entry.remove();
-        note.hidden = !crossList.querySelector("[data-verify-size]");
-        if (table.children.length > 1 || crossList.children.length) await finishPage();
-        body.hidden = true;
-        appendCross();
-      }
-      if (paper.offsetHeight > height)
-        throw new Error("Un cruce supera el alto de la hoja. Revisá las descripciones.");
+      place(entry, crossList, (page) => page.crosses);
     }
-    await finishPage();
-    return pages.map(
-      (blob, i) =>
-        new File([blob], `recuento-${doc.date}${pages.length > 1 ? `-${i + 1}` : ""}.png`, {
-          type: "image/png",
-        }),
-    );
+    sheets.push(sheet);
+
+    const files: File[] = [];
+    for (const [index, page] of sheets.entries()) {
+      sheet = page;
+      body.replaceChildren(...page.rows);
+      crossList.replaceChildren(...page.crosses);
+      updateVisibility();
+      footer.textContent = `Página ${index + 1} de ${sheets.length}`;
+      const blob = await renderPage(paper);
+      const suffix = sheets.length > 1 ? `-${index + 1}` : "";
+      files.push(new File([blob], `recuento-${doc.date}${suffix}.png`, { type: "image/png" }));
+    }
+    return files;
   } finally {
     host.remove();
   }

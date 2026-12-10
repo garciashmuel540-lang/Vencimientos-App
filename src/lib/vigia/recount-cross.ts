@@ -119,7 +119,7 @@ export function recountCrossUnit(cross: RecountCross, amount: number) {
   return amount === 1 ? "unidad" : "unidades";
 }
 
-export function describeRecountCross(cross: RecountCross) {
+export function formatRecountCross(cross: RecountCross) {
   const { offered, needed, surplus, shortage, verifySize } = cross;
   const number = (n: number) => n.toLocaleString("es-NI");
   const row = ({ name, difference, unitsPerPack }: CrossLine) => {
@@ -133,5 +133,10 @@ export function describeRecountCross(cross: RecountCross) {
   const result = balance === 0 ? "Completo" : `${balance < 0
     ? (remaining === 1 ? "Falta" : "Faltan")
     : (remaining === 1 ? "Sobra" : "Sobran")} ${number(remaining)} ${recountCrossUnit(cross, remaining)}`;
-  return `Cruce: ${row(surplus)} → ${row(shortage)} | ${result}${verifySize ? "*" : ""}`;
+  return { detail: `${row(surplus)} → ${row(shortage)}`, result: `${result}${verifySize ? "*" : ""}` };
+}
+
+export function describeRecountCross(cross: RecountCross) {
+  const { detail, result } = formatRecountCross(cross);
+  return `Cruce: ${detail} | ${result}`;
 }
