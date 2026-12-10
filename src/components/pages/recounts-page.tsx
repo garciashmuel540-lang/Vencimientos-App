@@ -69,7 +69,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(""),
     [search, setSearch] = useState(""),
     [saved, setSaved] = useState("");
-  const [readyImages, setReadyImages] = useState<File[]>([]),
+  const [readyShare, setReadyShare] = useState<{ files: File[]; text: string } | null>(null),
     [sources, setSources] = useState(false);
   const [documentCamera, setDocumentCamera] = useState(false);
   const [useVision, setUseVision] = useState(false);
@@ -106,7 +106,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     setSearch("");
     setSelectedId(null);
     setSources(false);
-    setReadyImages([]);
+    setReadyShare(null);
     setSaveError(false);
   }
   useEffect(() => {
@@ -164,7 +164,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     next = { ...next, updatedAt: new Date().toISOString() };
     current.current = next;
     setDoc(next);
-    setReadyImages([]);
+    setReadyShare(null);
     setSaved("Guardando…");
     setSaveError(false);
     setHistory((old) => [summarizeRecount(next), ...old.filter((d) => d.id !== next.id)]);
@@ -230,7 +230,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     current.current = null;
     syncedPhotos.current = null;
     setDoc(null);
-    setReadyImages([]);
+    setReadyShare(null);
     setSelectedId(null);
     sessionStorage.removeItem(resumeKey);
   }
@@ -437,10 +437,10 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     lock.current = true;
     setBusy("Preparando imagen del conteo…");
     try {
-      const { makeRecountImages } = await import("@/lib/vigia/recount-share");
+      const { makeRecountImages, makeRecountShareText } = await import("@/lib/vigia/recount-share");
       const files = await makeRecountImages(doc);
-      if (mounted.current) {
-        setReadyImages(files);
+      if (mounted.current && current.current === doc) {
+        setReadyShare({ files, text: makeRecountShareText(doc.items) });
         toast.success(files.length === 1 ? "Imagen lista para compartir." : `${files.length} hojas listas para compartir.`);
       }
     } catch (error) {
@@ -451,11 +451,14 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     }
   }
   async function sendFiles() {
-    if (!readyImages.length) return;
+    if (!readyShare) return;
     try {
-      const files = readyImages;
-      if (navigator.canShare?.({ files })) {
-        await navigator.share({ files, title: doc?.title ?? "Recuento" });
+      const { files, text } = readyShare;
+      const payload = text ? { files, text } : { files };
+      if (navigator.canShare?.(payload)) {
+        await navigator.share(payload);
+      } else if (navigator.canShare?.({ files })) {
+        await navigator.share({ files });
       } else {
         for (const file of files) {
           const url = URL.createObjectURL(file);
@@ -470,6 +473,15 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     } catch (e) {
       if (!(e instanceof Error && e.name === "AbortError"))
         toast.error("No se pudo compartir el reporte.");
+    }
+  }
+  async function copyShortages() {
+    if (!readyShare?.text) return;
+    try {
+      await navigator.clipboard.writeText(readyShare.text);
+      toast.success("Faltantes copiados.");
+    } catch {
+      toast.info("Seleccioná y copiá el texto de faltantes.");
     }
   }
   const measured = doc?.items.filter((i) => quantity(i.physical) !== null).length ?? 0;
@@ -976,7 +988,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                     className="w-full"
                     onClick={() => {
                       persist({ ...doc, reviewed: false });
-                      setReadyImages([]);
+                      setReadyShare(null);
                     }}
                   >
                     Revisar documento o agregar páginas
@@ -997,7 +1009,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                           try {
                             const { saveRecountFont } = await import("@/lib/vigia/recount-font");
                             await saveRecountFont(file);
-                            setReadyImages([]);
+                            setReadyShare(null);
                             toast.success("Fuente guardada para los recuentos de este dispositivo.");
                           } catch {
                             toast.error("No se pudo cargar esa fuente.");
@@ -1029,12 +1041,26 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 {busy}
               </p>
             )}
-            {readyImages.length > 0 && (
+            {readyShare && (
               <div className="rounded-xl border border-primary p-4">
-                <p className="mb-3 text-sm">{readyImages.length === 1 ? "Una hoja A4 vertical." : `${readyImages.length} hojas A4 verticales.`}</p>
+                <p className="mb-3 text-sm">{readyShare.files.length === 1 ? "Una hoja A4 vertical." : `${readyShare.files.length} hojas A4 verticales.`}</p>
                 <Button className="w-full" onClick={() => void sendFiles()}>
-                  {readyImages.length === 1 ? "Enviar imagen" : "Enviar hojas"}
+                  {readyShare.files.length === 1 ? "Enviar imagen" : "Enviar hojas"}
                 </Button>
+                {readyShare.text && (
+                  <div className="mt-3 space-y-2">
+                    <textarea
+                      aria-label="Texto de faltantes"
+                      readOnly
+                      value={readyShare.text}
+                      rows={3}
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+                    />
+                    <Button variant="outline" size="sm" onClick={() => void copyShortages()}>
+                      Copiar faltantes
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
             <p role="status" className="text-xs text-muted-foreground">

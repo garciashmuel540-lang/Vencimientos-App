@@ -114,12 +114,14 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
 
 export function describeRecountCross({ offered, needed, surplus, shortage, verifySize }: RecountCross) {
   const unit = surplus.unitsPerPack === 1 ? surplus : shortage;
+  const pack = surplus.unitsPerPack > 1 ? surplus : shortage;
   const name = unit.name.replace(/\s*\(unidad\)\s*$/i, "").trim();
   const number = (n: number) => n.toLocaleString("es-NI");
   const balance = offered - needed;
   const result = balance === 0 ? "Cuadra" : balance < 0
     ? (balance === -1 ? "Falta " : "Faltan ") + number(-balance)
     : (balance === 1 ? "Sobra " : "Sobran ") + number(balance);
-  return name + ": " + number(Math.min(offered, needed)) + "/" +
-    number(needed) + " · " + result + (verifySize ? "*" : "");
+  return "Cruce: " + name + " ↔ " + pack.name.trim() + " · " +
+    number(Math.min(offered, needed)) + "/" + number(needed) + " · " + result +
+    (verifySize ? "*" : "");
 }
