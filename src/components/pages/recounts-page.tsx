@@ -69,7 +69,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(""),
     [search, setSearch] = useState(""),
     [saved, setSaved] = useState("");
-  const [readyShare, setReadyShare] = useState<{ files: File[]; text: string; needsSizeCheck: boolean } | null>(null),
+  const [readyShare, setReadyShare] = useState<{ files: File[]; pdf: File | null; text: string; needsSizeCheck: boolean } | null>(null),
     [sources, setSources] = useState(false);
   const [documentCamera, setDocumentCamera] = useState(false);
   const [useVision, setUseVision] = useState(false);
@@ -437,11 +437,17 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     lock.current = true;
     setBusy("Preparando imagen del conteo…");
     try {
-      const { makeRecountImages, makeRecountShareCaption } = await import("@/lib/vigia/recount-share");
+      const { makeRecountDocument, makeRecountImages, makeRecountShareCaption } = await import("@/lib/vigia/recount-share");
       const files = await makeRecountImages(doc);
+      if (!mounted.current || current.current !== doc) return;
+      const caption = makeRecountShareCaption(doc.items);
+      setReadyShare({ files, pdf: null, ...caption });
+      setBusy("Preparando PDF en alta calidad…");
+      const pdf = await makeRecountDocument(files, doc.date).catch(() => null);
       if (mounted.current && current.current === doc) {
-        setReadyShare({ files, ...makeRecountShareCaption(doc.items) });
-        toast.success(files.length === 1 ? "Imagen lista para compartir." : `${files.length} hojas listas para compartir.`);
+        setReadyShare({ files, pdf, ...caption });
+        if (pdf) toast.success("Recuento listo para compartir.");
+        else toast.warning("Las imágenes están listas. No se pudo crear el PDF.");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "No se pudo preparar el reporte.");
@@ -450,10 +456,11 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       if (mounted.current) setBusy("");
     }
   }
-  async function sendFiles() {
-    if (!readyShare) return;
+  async function sendFiles(asDocument = false) {
+    if (!readyShare || (asDocument && !readyShare.pdf)) return;
     try {
-      const { files, text } = readyShare;
+      const { pdf, text } = readyShare;
+      const files = asDocument && pdf ? [pdf] : readyShare.files;
       const payload = text ? { files, text } : { files };
       if (navigator.canShare?.(payload)) {
         await navigator.share(payload);
@@ -1052,8 +1059,14 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
             {readyShare && (
               <div className="rounded-xl border border-primary p-4">
                 <p className="mb-3 text-sm">{readyShare.files.length === 1 ? "Una hoja vertical." : `${readyShare.files.length} hojas verticales.`}</p>
-                <Button className="w-full" onClick={() => void sendFiles()}>
-                  {readyShare.files.length === 1 ? "Enviar imagen" : "Enviar hojas"}
+                {readyShare.pdf && (
+                  <Button className="w-full" onClick={() => void sendFiles(true)}>
+                    Enviar PDF en alta calidad
+                  </Button>
+                )}
+                <Button variant={readyShare.pdf ? "outline" : "default"} className={readyShare.pdf ? "mt-2 w-full" : "w-full"}
+                  onClick={() => void sendFiles()}>
+                  {readyShare.files.length === 1 ? "Enviar imagen" : "Enviar imágenes"}
                 </Button>
                 {readyShare.needsSizeCheck && (
                   <p className="mt-3 text-xs text-muted-foreground">

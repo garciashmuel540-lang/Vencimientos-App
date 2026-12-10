@@ -4,6 +4,7 @@ import { compareRecount, quantity, type Recount, type RecountItem } from "./reco
 
 const width = 960;
 const height = 1280;
+const imageScale = 3;
 const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
 const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
 
@@ -12,43 +13,43 @@ const columnWidths = [18, 37, 11, 8, 13, 13];
 
 const styles = `
 article { position:relative; box-sizing:border-box; width:${width}px; height:${height}px;
-  padding:34px 34px 0; background:white; color:#151515;
-  font:20px/1.2 VigiaRecountBell,"Latin Modern Roman","Times New Roman",serif;
+  padding:30px 40px 0; background:white; color:#151515;
+  font:18px/1.2 VigiaRecountBell,"Latin Modern Roman","Times New Roman",serif;
   --rule:#a3a3a3; --cross-rule:#666; }
 .running-head { display:flex; justify-content:space-between; align-items:end; gap:18px;
-  border-bottom:1px solid var(--rule); font-size:18px; padding-bottom:4px; }
+  border-bottom:1px solid var(--rule); font-size:16px; padding-bottom:3px; }
 .running-head span:first-child { font-variant:small-caps; overflow-wrap:anywhere; }
 .running-head time { flex:none; }
-.report-title { text-align:center; padding:25px 0 28px; }
-.report-title h1 { margin:0; font-size:34px; line-height:1.13; text-transform:uppercase;
+.report-title { text-align:center; padding:22px 0 21px; }
+.report-title h1 { margin:0; font-size:31px; line-height:1.13; text-transform:uppercase;
   overflow-wrap:anywhere; }
-.report-title p { margin:3px 0 0; font-size:22px; line-height:1.2; font-style:italic; }
+.report-title p { margin:3px 0 0; font-size:20px; line-height:1.2; font-style:italic; }
 
 .recount-table { table-layout:fixed; border-collapse:collapse; width:100%;
-  margin:0 auto; font-size:24px; font-variant-numeric:tabular-nums; }
-.recount-table th, .recount-table td { border:1px solid var(--rule); padding:4px 8px;
-  line-height:1.18; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
-.recount-table th { background:#ededed; font-size:22px; font-weight:bold; }
-.recount-table td:first-child { padding-right:4px; font-size:19px; }
+  margin:0 auto; font-size:18.5px; font-variant-numeric:tabular-nums; }
+.recount-table th, .recount-table td { border:1px solid var(--rule); padding:0.5px 8px;
+  line-height:20px; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
+.recount-table th { background:#ededed; font-size:18px; font-weight:bold; }
+.recount-table td:first-child { padding-right:4px; font-size:17px; }
 .recount-table th:nth-child(n+3), .recount-table td:nth-child(n+3) { text-align:center; padding-inline:2px; }
 .recount-table .recount-shortage { color:#802425; background:#f9cccf; font-weight:bold; }
 .recount-table .recount-surplus { color:#173f18; background:#d5edd1; font-weight:bold; }
 
-.recount-crosses { margin:24px 0 0; }
+.recount-crosses { margin:18px 0 0; }
 .recount-table[hidden] + .recount-crosses { margin-top:0; }
-.recount-crosses h2 { margin:0 0 12px; font-size:27px; line-height:1.2; }
+.recount-crosses h2 { margin:0 0 10px; font-size:22px; line-height:1.2; }
 .recount-crosses ul { margin:0; border:1px solid var(--cross-rule); padding:0; list-style:none; }
 .recount-crosses li { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
-  gap:16px; padding:9px 11px; font-size:23px; overflow-wrap:anywhere; }
+  gap:12px; padding:5px 9px; font-size:18px; overflow-wrap:anywhere; }
 .recount-crosses li + li { border-top:1px solid var(--cross-rule); }
-.cross-result { text-align:right; max-width:190px; }
+.cross-result { text-align:right; max-width:160px; }
 .cross-result.shortage { color:#8e2729; }
 .cross-result.surplus { color:#245724; }
-.cross-check { display:inline-block; width:18px; height:18px; vertical-align:-1px; margin-left:4px; }
-.recount-crosses p { margin:8px 0 0; font-size:19px; }
+.cross-check { display:inline-block; width:15px; height:15px; vertical-align:-1px; margin-left:4px; }
+.recount-crosses p { margin:6px 0 0; font-size:16px; }
 
-footer { position:absolute; bottom:30px; left:34px; right:34px; text-align:center;
-  border-top:1px solid var(--rule); padding-top:6px; font-size:18px; }
+footer { position:absolute; bottom:30px; left:40px; right:40px; text-align:center;
+  border-top:1px solid var(--rule); padding-top:6px; font-size:16px; }
 `;
 
 function caption(title: string, categories: Set<string>) {
@@ -60,7 +61,7 @@ function caption(title: string, categories: Set<string>) {
 
 function drawPage(ctx: CanvasRenderingContext2D, paper: HTMLElement) {
   const page = paper.getBoundingClientRect();
-  ctx.scale(2, 2);
+  ctx.scale(imageScale, imageScale);
   ctx.translate(-page.left, -page.top);
   ctx.fillStyle = "#fff";
   ctx.fillRect(page.left, page.top, page.width, page.height);
@@ -152,10 +153,10 @@ function drawPage(ctx: CanvasRenderingContext2D, paper: HTMLElement) {
 
 async function renderPage(paper: HTMLElement): Promise<Blob> {
   const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
+  canvas.width = width * imageScale;
+  canvas.height = height * imageScale;
   try {
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("No se pudo preparar el reporte.");
     drawPage(ctx, paper);
     return await new Promise<Blob>((resolve, reject) =>
@@ -331,9 +332,9 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
 
   try {
     await Promise.all([
-      document.fonts.load('24px "Latin Modern Roman"'),
-      document.fonts.load('bold 34px "Latin Modern Roman"'),
-      document.fonts.load('italic 22px "Latin Modern Roman"'),
+      document.fonts.load('18.5px "Latin Modern Roman"'),
+      document.fonts.load('bold 31px "Latin Modern Roman"'),
+      document.fonts.load('italic 20px "Latin Modern Roman"'),
     ]).catch(() => {});
     for (const { cells, status } of rows) {
       const row = document.createElement("tr");
@@ -379,4 +380,20 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   } finally {
     host.remove();
   }
+}
+
+export async function makeRecountDocument(files: readonly File[], date: string): Promise<File> {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  pdf.setTitle("Recuento de inventario");
+  for (const file of files) {
+    const image = await pdf.embedPng(await file.arrayBuffer());
+    const page = pdf.addPage([540, 540 * image.height / image.width]);
+    const { width, height } = page.getSize();
+    page.drawImage(image, { x: 0, y: 0, width, height });
+    // Release decoded image pixels before moving on to the next report page.
+    await image.embed();
+  }
+  const bytes = await pdf.save();
+  return new File([new Uint8Array(bytes)], `recuento-${date}.pdf`, { type: "application/pdf" });
 }
