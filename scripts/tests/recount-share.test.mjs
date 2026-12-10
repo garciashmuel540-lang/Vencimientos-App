@@ -86,7 +86,7 @@ test("detecta los tres cruces del reporte aun si las etiquetas de los paquetes n
     loose("101", "Victoria Clasica Lata 350 ml", 6),
     missing("102", "Victoria Clásic Lata x 6"),
     loose("103", "Victoria Clasica Lata 473 ml", 0),
-    loose("104", "Victoria Frost Lata 350ml", 6),
+    loose("641194101120", "Victoria Frost Lata 350ml", 6),
     missing("641194010125", "Victoria Frost Lata 6x5"),
     loose("106", "Victoria Frost Botella 350ml", 0),
     loose("107", "Toña Lata 350 ml (Unidad)", 11),
@@ -96,10 +96,10 @@ test("detecta los tres cruces del reporte aun si las etiquetas de los paquetes n
     loose("111", "Toña Lata 473ml 1 unidad", 0),
   ];
   const crosses = recountCrosses(rows);
-  assert.deepEqual(crosses.map(x => [x.offered,x.needed,x.verifySize]), [[6,6,true],[6,6,true],[11,12,true]]);
-  assert.equal(describeRecountCross(crosses[2]), "Cruce: Toña Lata 350 ml sobran 11 → Toña Lata x 12 falta 1 paquete x12 | Falta 1 lata*");
-  assert.equal(describeRecountCross(crosses[1]), "Cruce: Victoria Frost Lata 350ml sobran 6 → Victoria Frost Lata 6x5 falta 1 paquete x6 | Completo*");
-  assert.deepEqual(makeRecountShareCaption(rows), {text: "Faltantes\n• Toña Lata x 12: falta 1 lata*", needsSizeCheck: true});
+  assert.deepEqual(crosses.map(x => [x.offered,x.needed,x.verifySize]), [[6,6,undefined],[6,6,true],[11,12,true]]);
+  assert.equal(describeRecountCross(crosses[2]), "Cruce: Toña Lata 350 ml sobran 11 → Toña Lata x 12 falta 1 paquete x12 | Por verificar*");
+  assert.equal(describeRecountCross(crosses[0]), "Cruce: Victoria Frost Lata 350ml sobran 6 → Victoria Frost Lata 6x5 falta 1 paquete x6 | Completo");
+  assert.deepEqual(makeRecountShareCaption(rows), {text: "Faltantes\n• Victoria Clásic Lata x 6: falta 1\n• Toña Lata x 12: falta 1", needsSizeCheck: true});
   assert.equal(recountCrosses([...rows, loose("112", "Victoria Clasica Lata 473 ml", 4)]).length, 2);
   assert.equal(recountCrosses(rows.map(r => r.code === "641194010125" ? {...r,code:"unknown"} : r)).length, 2);
 });
@@ -117,14 +117,24 @@ test("el mensaje para compartir solo incluye faltantes cuantificados", () => {
   assert.deepEqual(makeRecountShareCaption([row("001", "Café", "10", "10")]), {text: "", needsSizeCheck: false});
 });
 
-test("el texto descuenta los cruces y advierte si el tamaño quedó por confirmar", () => {
+test("el texto descuenta solo cruces confirmados y conserva los pendientes", () => {
   const loose = { ...unit, name: "Toña Lata 350 ml", system: "5", physical: "16" };
   const packaged = { ...pack, name: "Toña Lata 350 ml x 12", system: "5", physical: "4" };
   assert.equal(makeRecountShareCaption([loose, packaged]).text, "Faltantes\n• Toña Lata 350 ml x 12: falta 1 lata");
   const exact = { ...loose, physical: "17" };
   assert.equal(makeRecountShareCaption([exact, packaged]).text, "");
   assert.deepEqual(makeRecountShareCaption([exact, { ...packaged, name: "Toña Lata x 12" }]),
-    {text: "", needsSizeCheck: true});
+    {text: "Faltantes\n• Toña Lata x 12: falta 1", needsSizeCheck: true});
   assert.deepEqual(makeRecountShareCaption([exact, { ...packaged, name: "Toña Lata 473 ml x 12" }]),
     {text: "Faltantes\n• Toña Lata 473 ml x 12: falta 1", needsSizeCheck: false});
+});
+
+test("Frost 6×5 cuadra solo con la lata autorizada, incluido el EAN con cero inicial", () => {
+  const loose = { code: "0641194101120", name: "Victoria Frost Lata 350ml", system: "5", physical: "11" };
+  const pack = { code: "0641194010125", name: "Victoria Frost Lata 6x5 - 354 ml", system: "10", physical: "9" };
+  assert.deepEqual(makeRecountShareCaption([loose, pack]), { text: "", needsSizeCheck: false });
+  assert.equal(recountCrosses([loose, pack])[0].needed, 6);
+  assert.match(describeRecountCross(recountCrosses([loose, pack])[0]), /Completo$/);
+  assert.equal(makeRecountShareCaption([{...loose, code: "otro"}, pack]).text, "Faltantes\n• Victoria Frost Lata 6x5 - 354 ml: falta 1");
+  assert.equal(recountCrosses([loose, {...loose, code: "641194101120"}, pack]).length, 0);
 });
