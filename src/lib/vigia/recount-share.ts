@@ -8,47 +8,47 @@ const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
 const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
 
 const headings = ["Código", "Descripción", "Sistema", "Físico", "Faltantes", "Sobrantes"];
-const columnWidths = [15, 44, 10, 8, 11, 12];
+const columnWidths = [16, 39, 11, 8, 13, 13];
 
 const styles = `
 article { position:relative; box-sizing:border-box; width:${width}px; height:${height}px;
-  padding:34px 64px 0; background:white; color:#151515;
-  font:16px/1.16 VigiaRecountBell,"Latin Modern Roman","Times New Roman",serif;
+  padding:34px 34px 0; background:white; color:#151515;
+  font:20px/1.2 VigiaRecountBell,"Latin Modern Roman","Times New Roman",serif;
   --rule:#a3a3a3; --cross-rule:#666; }
 .running-head { display:flex; justify-content:space-between; align-items:end; gap:18px;
-  border-bottom:1px solid var(--rule); font-size:15px; padding-bottom:2px; }
+  border-bottom:1px solid var(--rule); font-size:18px; padding-bottom:4px; }
 .running-head span:first-child { font-variant:small-caps; overflow-wrap:anywhere; }
 .running-head time { flex:none; }
-.report-title { text-align:center; padding:33px 0 41px; }
-.report-title h1 { margin:0; font-size:27px; line-height:32px; text-transform:uppercase;
+.report-title { text-align:center; padding:25px 0 28px; }
+.report-title h1 { margin:0; font-size:34px; line-height:1.13; text-transform:uppercase;
   overflow-wrap:anywhere; }
-.report-title p { margin:3px 0 0; font-size:19px; line-height:21px; font-style:italic; }
+.report-title p { margin:3px 0 0; font-size:22px; line-height:1.2; font-style:italic; }
 
-.recount-table { table-layout:fixed; border-collapse:collapse; width:calc(100% - 72px);
-  margin:0 auto; font-size:15px; font-variant-numeric:tabular-nums; }
-.recount-table th, .recount-table td { border:1px solid var(--rule); padding:2px 7px;
-  line-height:16.08px; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
-.recount-table th { background:#ededed; font-weight:bold; }
-.recount-table td:first-child { padding-right:2px; font-size:14px; }
+.recount-table { table-layout:fixed; border-collapse:collapse; width:100%;
+  margin:0 auto; font-size:24px; font-variant-numeric:tabular-nums; }
+.recount-table th, .recount-table td { border:1px solid var(--rule); padding:4px 8px;
+  line-height:1.18; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
+.recount-table th { background:#ededed; font-size:22px; font-weight:bold; }
+.recount-table td:first-child { padding-right:4px; font-size:19px; }
 .recount-table th:nth-child(n+3), .recount-table td:nth-child(n+3) { text-align:center; padding-inline:2px; }
 .recount-table .recount-shortage { color:#802425; background:#f9cccf; font-weight:bold; }
 .recount-table .recount-surplus { color:#173f18; background:#d5edd1; font-weight:bold; }
 
-.recount-crosses { margin:22px -20px 0 0; }
+.recount-crosses { margin:24px 0 0; }
 .recount-table[hidden] + .recount-crosses { margin-top:0; }
-.recount-crosses h2 { margin:0 0 17px; font-size:19px; line-height:25px; }
+.recount-crosses h2 { margin:0 0 12px; font-size:27px; line-height:1.2; }
 .recount-crosses ul { margin:0; border:1px solid var(--cross-rule); padding:0; list-style:none; }
 .recount-crosses li { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
-  gap:10px; padding:5px 9px; font-size:15px; overflow-wrap:anywhere; }
+  gap:16px; padding:9px 11px; font-size:23px; overflow-wrap:anywhere; }
 .recount-crosses li + li { border-top:1px solid var(--cross-rule); }
-.cross-result { text-align:right; max-width:130px; }
+.cross-result { text-align:right; max-width:190px; }
 .cross-result.shortage { color:#8e2729; }
 .cross-result.surplus { color:#245724; }
-.cross-check { display:inline-block; width:13px; height:13px; vertical-align:-1px; margin-left:4px; }
-.recount-crosses p { margin:4px 0 0; font-size:14px; }
+.cross-check { display:inline-block; width:18px; height:18px; vertical-align:-1px; margin-left:4px; }
+.recount-crosses p { margin:8px 0 0; font-size:19px; }
 
-footer { position:absolute; bottom:37px; left:64px; right:64px; text-align:center;
-  border-top:1px solid var(--rule); padding-top:5px; font-size:15px; }
+footer { position:absolute; bottom:30px; left:34px; right:34px; text-align:center;
+  border-top:1px solid var(--rule); padding-top:6px; font-size:18px; }
 `;
 
 function caption(title: string, categories: Set<string>) {
@@ -331,9 +331,9 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
 
   try {
     await Promise.all([
-      document.fonts.load('15px "Latin Modern Roman"'),
-      document.fonts.load('bold 30px "Latin Modern Roman"'),
-      document.fonts.load('italic 18px "Latin Modern Roman"'),
+      document.fonts.load('24px "Latin Modern Roman"'),
+      document.fonts.load('bold 34px "Latin Modern Roman"'),
+      document.fonts.load('italic 22px "Latin Modern Roman"'),
     ]).catch(() => {});
     for (const { cells, status } of rows) {
       const row = document.createElement("tr");
