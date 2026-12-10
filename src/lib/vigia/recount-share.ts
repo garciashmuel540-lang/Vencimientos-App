@@ -27,7 +27,7 @@ article { position:relative; box-sizing:border-box; width:${width}px; height:${h
 
 .recount-table { table-layout:fixed; border-collapse:collapse; width:100%;
   margin:0 auto; font-size:18.5px; font-variant-numeric:tabular-nums; }
-.recount-table th, .recount-table td { border:1px solid var(--rule); padding:1px 8px;
+.recount-table th, .recount-table td { border:1px solid var(--rule); padding:0.5px 8px;
   line-height:20px; vertical-align:middle; text-align:left; overflow-wrap:anywhere; }
 .recount-table th { background:#ededed; font-size:18px; font-weight:bold; }
 .recount-table td:first-child { padding-right:4px; font-size:17px; }
