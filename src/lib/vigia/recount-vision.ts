@@ -66,3 +66,33 @@ export function parseDocumentVision(content: string): Omit<RecountItem, "id">[] 
     ];
   });
 }
+
+/** Workers AI can surround its JSON answer with explanatory text. */
+export function parseLlamaDocumentVision(content: string): Omit<RecountItem, "id">[] {
+  const results: Omit<RecountItem, "id">[][] = [];
+  for (const opening of content.matchAll(/\{\s*"rows"\s*:/g)) {
+    let depth = 0;
+    let quoted = false;
+    let escaped = false;
+    const start = opening.index;
+    for (let i = start; i < content.length; i++) {
+      const character = content[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (character === "\\") escaped = true;
+        else if (character === '"') quoted = false;
+      } else if (character === '"') quoted = true;
+      else if (character === "{") depth++;
+      else if (character === "}" && --depth === 0) {
+        try {
+          results.push(parseDocumentVision(content.slice(start, i + 1)));
+        } catch {
+          // Ignore malformed fragments.
+        }
+        break;
+      }
+    }
+    if (results.length > 1) return [];
+  }
+  return results[0] ?? [];
+}
