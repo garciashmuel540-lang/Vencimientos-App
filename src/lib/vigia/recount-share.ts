@@ -30,15 +30,15 @@ mtd.recount-surplus { color:#166534; background-color:#dcfce7; font-weight:bold;
 mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
 mtr:first-child, footer div:first-child { font-weight:bold; }
 mtr:first-child mtd:nth-child(n+5) mtext { font-size:17px; white-space:nowrap; }
-.recount-crosses { margin-top:16px; overflow-wrap:anywhere; }
-.recount-crosses h2 { margin:0 0 4px; font-size:25px; }
-.recount-crosses p { margin:0 0 6px; color:#404040; font-size:16px; }
+.recount-crosses { margin-top:9px; overflow-wrap:anywhere; }
+.recount-crosses h2 { margin:0 0 3px; font-size:20px; }
+.recount-crosses p { margin:4px 0 0; color:#404040; font-size:15px; }
 .recount-crosses ul { margin:0; padding:0; list-style:none; }
-.recount-crosses li { padding:5px 8px; margin-top:4px; border-left:3px solid #a16207;
+.recount-crosses li { padding:2px 6px; margin-top:2px; border-left:3px solid #a16207;
   background:#fffbeb; font-size:17px; }
 .recount-crosses li.cross-complete { border-color:#166534; background:#f0fdf4; }
-.recount-crosses li strong { display:block; font-size:22px; line-height:1.21; }
-.recount-crosses small { display:block; margin-top:3px; font-size:17px; }
+.recount-crosses li strong { display:block; font-size:19px; line-height:1.18; }
+
 footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
 footer div + div { margin-top:4px; }
 `;
@@ -130,9 +130,10 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const crossTitle = document.createElement("h2");
   crossTitle.textContent = "Cruces del recuento";
   const note = document.createElement("p");
-  note.textContent = "El cálculo no cambia los conteos ni el inventario.";
+  note.textContent = "* Válido si el tamaño coincide.";
+  note.hidden = true;
   const crossList = document.createElement("ul");
-  crossSection.append(crossTitle, note, crossList);
+  crossSection.append(crossTitle, crossList, note);
   paper.append(sheetStyle, body, crossSection, footer);
   root.append(paper);
   document.body.append(host);
@@ -144,6 +145,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
     pages.push(await renderPage(paper));
     table.replaceChildren(header);
     crossList.replaceChildren();
+    note.hidden = true;
     crossSection.hidden = true;
   }
   try {
@@ -169,19 +171,20 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
       if (!cross.verifySize && cross.offered === cross.needed) entry.className = "cross-complete";
       const title = document.createElement("strong");
       title.textContent = describeRecountCross(cross);
-      const source = document.createElement("small");
-      const pack = cross.surplus.unitsPerPack > 1 ? cross.surplus : cross.shortage;
-      source.textContent = "Paquete: " + pack.name + " (" + pack.code + ")." +
-        (cross.verifySize ? " El cálculo aplica solo si las latas o botellas son del mismo tamaño." : "");
-      entry.append(title, source);
-      crossList.append(entry);
-      crossSection.hidden = false;
-      if (paper.offsetHeight > height) {
-        entry.remove();
-        if (table.children.length > 1 || crossList.children.length) await finishPage();
-        body.hidden = true;
+      entry.append(title);
+      if (cross.verifySize) entry.dataset.verifySize = "true";
+      const appendCross = () => {
         crossList.append(entry);
         crossSection.hidden = false;
+        if (cross.verifySize) note.hidden = false;
+      };
+      appendCross();
+      if (paper.offsetHeight > height) {
+        entry.remove();
+        note.hidden = !crossList.querySelector("[data-verify-size]");
+        if (table.children.length > 1 || crossList.children.length) await finishPage();
+        body.hidden = true;
+        appendCross();
       }
       if (paper.offsetHeight > height)
         throw new Error("Un cruce supera el alto de la hoja. Revisá las descripciones.");

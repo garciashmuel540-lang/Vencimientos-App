@@ -44,18 +44,18 @@ test("muestra 11 sueltas contra el paquete de 12 y deja una pendiente", () => {
   assert.equal(matches.length, 1);
   assert.equal(matches[0].offered, 11);
   assert.equal(matches[0].needed, 12);
-  assert.match(describeRecountCross(matches[0]), /11 de 12 unidades\. Falta 1\./);
+  assert.equal(describeRecountCross(matches[0]), "Cerveza Toña 355: 11/12 · Falta 1");
   assert.deepEqual(original, [unit, pack]);
 });
 
 test("solo marca completo cuando las unidades equivalentes cuadran", () => {
   const [exact] = recountCrosses([{...unit, physical: "20"}, pack]);
-  assert.match(describeRecountCross(exact), /12 de 12 unidades\. Cuadra\./);
+  assert.equal(describeRecountCross(exact), "Cerveza Toña 355: 12/12 · Cuadra");
   const [extra] = recountCrosses([{...unit, physical: "21"}, pack]);
-  assert.match(describeRecountCross(extra), /12 de 12 unidades\. Sobra 1\./);
+  assert.equal(describeRecountCross(extra), "Cerveza Toña 355: 12/12 · Sobra 1");
   const [reverse] = recountCrosses([{...unit, physical: "0", system: "12"},
     {...pack, physical: "5", name: "Toña 12x355ml"}]);
-  assert.match(describeRecountCross(reverse), /Cuadra\./);
+  assert.match(describeRecountCross(reverse), /Cuadra$/);
 });
 
 test("no cruza tamaños, presentaciones ambiguas o SKU repetidos", () => {
@@ -72,9 +72,9 @@ test("no cruza tamaños, presentaciones ambiguas o SKU repetidos", () => {
 test("Frost en lata de 355: 6 sueltas cubren 6, no un paquete de 12", () => {
   const loose = {...unit, name: "Cerveza Frost lata 355 mL", physical: "14"};
   const [exact] = recountCrosses([loose, {...pack, name: "Frost paquete de 6 latas de 355 ml"}]);
-  assert.match(describeRecountCross(exact), /6 de 6 latas\. Cuadra\./);
+  assert.match(describeRecountCross(exact), /6\/6 · Cuadra$/);
   const [partial] = recountCrosses([loose, {...pack, name: "Frost 12 latas de 355 ml"}]);
-  assert.match(describeRecountCross(partial), /6 de 12 latas\. Faltan 6\./);
+  assert.match(describeRecountCross(partial), /6\/12 · Faltan 6$/);
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost 6 botellas de 355 ml"}]), []);
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost Light 6 latas de 355 ml"}]), []);
 });
@@ -97,8 +97,8 @@ test("detecta los tres cruces del reporte aun si las etiquetas de los paquetes n
   ];
   const crosses = recountCrosses(rows);
   assert.deepEqual(crosses.map(x => [x.offered,x.needed,x.verifySize]), [[6,6,true],[6,6,true],[11,12,true]]);
-  assert.match(describeRecountCross(crosses[2]), /Toña Lata 350 ml: 11 de 12 latas\. Falta 1\./);
-  assert.match(describeRecountCross(crosses[1]), /6 de 6 latas\. Cuadra\./);
+  assert.equal(describeRecountCross(crosses[2]), "Toña Lata 350 ml: 11/12 · Falta 1*");
+  assert.equal(describeRecountCross(crosses[1]), "Victoria Frost Lata 350ml: 6/6 · Cuadra*");
   assert.equal(recountCrosses([...rows, loose("112", "Victoria Clasica Lata 473 ml", 4)]).length, 2);
   assert.equal(recountCrosses(rows.map(r => r.code === "641194010125" ? {...r,code:"unknown"} : r)).length, 2);
 });
