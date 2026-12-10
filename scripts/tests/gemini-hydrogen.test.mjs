@@ -27,14 +27,18 @@ const context = {
   question: "Entonces, ¿podés eliminarlo?",
 };
 
-function mockProviders(t, respond) {
+function mockProviders(t, respond, config = {}) {
   const requests = [];
   for (const [name, value] of Object.entries({
     GEMINI_API_KEY: "test-gemini",
     GROQ_API_KEY: "test-groq",
+    CLOUDFLARE_ACCOUNT_ID: undefined,
+    CLOUDFLARE_WORKERS_AI_TOKEN: undefined,
+    ...config,
   })) {
     const previous = process.env[name];
-    process.env[name] = value;
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
     t.after(() => {
       if (previous === undefined) delete process.env[name];
       else process.env[name] = previous;
@@ -44,7 +48,8 @@ function mockProviders(t, respond) {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const body = await request.json();
-    const model = url.pathname.match(/\/models\/([^:]+):generateContent$/)?.[1] ?? body.model;
+    const model = url.pathname.match(/\/models\/([^:]+):generateContent$/)?.[1]
+      ?? url.pathname.split("/ai/run/")[1] ?? body.model;
     requests.push({ model, body, headers: request.headers });
     return respond(model);
   });
@@ -110,14 +115,15 @@ test("inventory photos go to Hydrogen first and keep suggested counts separate",
     geminiResponse({ rows: [{ code: "0098", name: "Café", system: "4", notes: "2+3" }] }),
   );
 
-  const rows = await readInventoryDocument(`data:${image.mimeType};base64,${image.data}`);
+  const [read] = await readInventoryDocument(`data:${image.mimeType};base64,${image.data}`);
+  assert.equal(read.provider, "Gemini");
   assert.deepEqual(
     requests.map(({ model }) => model),
     [hydrogen],
   );
   assert.deepEqual(requests[0].body.contents[0].parts[1].inlineData, image);
   assert.deepEqual(
-    rows.map(({ code, system, physical, suggestedPhysical }) => [
+    read.rows.map(({ code, system, physical, suggestedPhysical }) => [
       code,
       system,
       physical,
@@ -134,9 +140,45 @@ test("inventory photos still fall back when Hydrogen returns a truncated result"
     if (model === flash) return geminiResponse({ rows });
     return Response.json({ choices: [{ message: { content: null }, finish_reason: "stop" }] });
   });
-  assert.equal((await readInventoryDocument("data:image/jpeg;base64,/9j/AA=="))[0].code, "0098");
+  assert.equal((await readInventoryDocument("data:image/jpeg;base64,/9j/AA=="))[0].rows[0].code, "0098");
   assert.deepEqual(
     requests.map(({ model }) => model),
     [hydrogen, "qwen/qwen3.8-27b", flash],
   );
+});
+
+test("Llama receives the same document as Gemini and returns a separate reading", async (t) => {
+  const llama = "@cf/meta/llama-3.2-11b-vision-instruct";
+  const photo = "data:image/jpeg;base64,/9j/AA==";
+  const rows = (system) => ({ rows: [{ code: "0098", name: "Café", system }] });
+  const requests = mockProviders(t, (model) => {
+    if (model === hydrogen) return geminiResponse(rows("4"));
+    assert.equal(model, llama);
+    return Response.json({ success: true, result: { response: JSON.stringify(rows("7")) } });
+  }, {
+    CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
+    CLOUDFLARE_WORKERS_AI_TOKEN: "test-cloudflare",
+  });
+  const reads = await readInventoryDocument(photo);
+  assert.deepEqual(reads.map(({ provider, rows }) => [provider, rows[0].system]), [
+    ["Gemini", "4"], ["Llama 3.2 Vision", "7"],
+  ]);
+  const request = requests.find(({ model }) => model === llama);
+  assert.equal(request.headers.get("Authorization"), "Bearer test-cloudflare");
+  assert.deepEqual(request.body.messages[0].content[1], {
+    type: "image_url", image_url: { url: photo },
+  });
+  assert.equal(requests.length, 2);
+});
+
+test("a failed Llama reading keeps the verified Gemini response available", async (t) => {
+  const requests = mockProviders(t, (model) => model === hydrogen
+    ? geminiResponse({ rows: [{ code: "0098", name: "Café", system: "4" }] })
+    : Response.json({ success: false }, { status: 403 }), {
+    CLOUDFLARE_ACCOUNT_ID: "00000000000000000000000000000000",
+    CLOUDFLARE_WORKERS_AI_TOKEN: "test-cloudflare",
+  });
+  const reads = await readInventoryDocument("data:image/jpeg;base64,/9j/AA==");
+  assert.deepEqual(reads.map((read) => read.provider), ["Gemini"]);
+  assert.equal(requests.length, 2);
 });

@@ -91,3 +91,17 @@ servicio de push. Vigía:
   autorizadas: Puck de Gemini o voz local. No pasan por Cedar.
 - Si fallan los servicios, el chat normal puede usar una voz local masculina
   en español reconocida. Esta opción depende de las voces instaladas.
+
+### Llama 3.2 Vision en los recuentos (opcional)
+
+La segunda lectura en línea conserva Gemini con `GEMINI_API_KEY`. Para añadir
+Llama, el titular de la cuenta debe aceptar la licencia del modelo en Cloudflare
+Workers AI y configurar `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_WORKERS_AI_TOKEN`
+como variables del servidor en Vercel. Usá un token con permiso de Workers AI y
+publicá de nuevo.
+
+Activá **Segunda lectura con IA en línea** en el recuento. Después de escanear,
+Vigía indica cuáles proveedores devolvieron una lectura. Si las cantidades de
+sistema difieren, quedan pendientes para revisar con la foto.
+
+[Modelo e instrucciones de Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/llama-3.2-11b-vision-instruct/)
