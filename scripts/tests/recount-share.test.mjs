@@ -14,7 +14,7 @@ const hook = registerHooks({
     return next(specifier, context);
   },
 });
-const { recountShareRow, makeRecountShareText } = await import(entry);
+const { recountShareRow, makeRecountShareCaption } = await import(entry);
 const { recountCrosses, describeRecountCross } = await import("../../src/lib/vigia/recount-cross.ts");
 hook.deregister();
 
@@ -44,18 +44,18 @@ test("muestra 11 sueltas contra el paquete de 12 y deja una pendiente", () => {
   assert.equal(matches.length, 1);
   assert.equal(matches[0].offered, 11);
   assert.equal(matches[0].needed, 12);
-  assert.equal(describeRecountCross(matches[0]), "Cruce: Cerveza Toña 355 ↔ Toña 355ml paquete de 12 · 11/12 · Falta 1");
+  assert.equal(describeRecountCross(matches[0]), "Cruce: Cerveza Toña 355 sobran 11 → Toña 355ml paquete de 12 falta 1 paquete x12 | Falta 1 unidad");
   assert.deepEqual(original, [unit, pack]);
 });
 
 test("solo marca completo cuando las unidades equivalentes cuadran", () => {
   const [exact] = recountCrosses([{...unit, physical: "20"}, pack]);
-  assert.equal(describeRecountCross(exact), "Cruce: Cerveza Toña 355 ↔ Toña 355ml paquete de 12 · 12/12 · Cuadra");
+  assert.equal(describeRecountCross(exact), "Cruce: Cerveza Toña 355 sobran 12 → Toña 355ml paquete de 12 falta 1 paquete x12 | Completo");
   const [extra] = recountCrosses([{...unit, physical: "21"}, pack]);
-  assert.equal(describeRecountCross(extra), "Cruce: Cerveza Toña 355 ↔ Toña 355ml paquete de 12 · 12/12 · Sobra 1");
+  assert.equal(describeRecountCross(extra), "Cruce: Cerveza Toña 355 sobran 13 → Toña 355ml paquete de 12 falta 1 paquete x12 | Sobra 1 unidad");
   const [reverse] = recountCrosses([{...unit, physical: "0", system: "12"},
     {...pack, physical: "5", name: "Toña 12x355ml"}]);
-  assert.equal(describeRecountCross(reverse), "Cruce: Cerveza Toña 355 ↔ Toña 12x355ml · 12/12 · Cuadra");
+  assert.equal(describeRecountCross(reverse), "Cruce: Toña 12x355ml sobra 1 paquete x12 → Cerveza Toña 355 faltan 12 | Completo");
 });
 
 test("no cruza tamaños, presentaciones ambiguas o SKU repetidos", () => {
@@ -72,9 +72,9 @@ test("no cruza tamaños, presentaciones ambiguas o SKU repetidos", () => {
 test("Frost en lata de 355: 6 sueltas cubren 6, no un paquete de 12", () => {
   const loose = {...unit, name: "Cerveza Frost lata 355 mL", physical: "14"};
   const [exact] = recountCrosses([loose, {...pack, name: "Frost paquete de 6 latas de 355 ml"}]);
-  assert.match(describeRecountCross(exact), /6\/6 · Cuadra$/);
+  assert.match(describeRecountCross(exact), /falta 1 paquete x6 \| Completo$/);
   const [partial] = recountCrosses([loose, {...pack, name: "Frost 12 latas de 355 ml"}]);
-  assert.match(describeRecountCross(partial), /6\/12 · Faltan 6$/);
+  assert.match(describeRecountCross(partial), /falta 1 paquete x12 \| Faltan 6 latas$/);
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost 6 botellas de 355 ml"}]), []);
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost Light 6 latas de 355 ml"}]), []);
 });
@@ -97,31 +97,34 @@ test("detecta los tres cruces del reporte aun si las etiquetas de los paquetes n
   ];
   const crosses = recountCrosses(rows);
   assert.deepEqual(crosses.map(x => [x.offered,x.needed,x.verifySize]), [[6,6,true],[6,6,true],[11,12,true]]);
-  assert.equal(describeRecountCross(crosses[2]), "Cruce: Toña Lata 350 ml ↔ Toña Lata x 12 · 11/12 · Falta 1*");
-  assert.equal(describeRecountCross(crosses[1]), "Cruce: Victoria Frost Lata 350ml ↔ Victoria Frost Lata 6x5 · 6/6 · Cuadra*");
+  assert.equal(describeRecountCross(crosses[2]), "Cruce: Toña Lata 350 ml sobran 11 → Toña Lata x 12 falta 1 paquete x12 | Falta 1 lata*");
+  assert.equal(describeRecountCross(crosses[1]), "Cruce: Victoria Frost Lata 350ml sobran 6 → Victoria Frost Lata 6x5 falta 1 paquete x6 | Completo*");
+  assert.deepEqual(makeRecountShareCaption(rows), {text: "Faltantes\n• Toña Lata x 12: falta 1 lata*", needsSizeCheck: true});
   assert.equal(recountCrosses([...rows, loose("112", "Victoria Clasica Lata 473 ml", 4)]).length, 2);
   assert.equal(recountCrosses(rows.map(r => r.code === "641194010125" ? {...r,code:"unknown"} : r)).length, 2);
 });
 
 test("el mensaje para compartir solo incluye faltantes cuantificados", () => {
   const row = (code, name, system, physical) => ({ code, name, system, physical });
-  assert.equal(makeRecountShareText([
+  assert.equal(makeRecountShareCaption([
     row("001", "Café", "10", "7"),
     row("002", "Azúcar", "2", "3"),
     row("003", "Harina", "1", "1"),
     row("004", "Pendiente", "", "1"),
     row("005", "Arroz", "8", ""),
     row("006", "Sal", "4", "3"),
-  ]), "Faltantes\n• Café: faltan 3\n• Sal: falta 1");
-  assert.equal(makeRecountShareText([row("001", "Café", "10", "10")]), "");
+  ]).text, "Faltantes\n• Café: faltan 3\n• Sal: falta 1");
+  assert.deepEqual(makeRecountShareCaption([row("001", "Café", "10", "10")]), {text: "", needsSizeCheck: false});
 });
 
-test("solo un cruce de tamaño verificado se descuenta del texto de faltantes", () => {
+test("el texto descuenta los cruces y advierte si el tamaño quedó por confirmar", () => {
   const loose = { ...unit, name: "Toña Lata 350 ml", system: "5", physical: "16" };
   const packaged = { ...pack, name: "Toña Lata 350 ml x 12", system: "5", physical: "4" };
-  assert.equal(makeRecountShareText([loose, packaged]), "Faltantes\n• Toña Lata 350 ml x 12: falta 1 lata");
+  assert.equal(makeRecountShareCaption([loose, packaged]).text, "Faltantes\n• Toña Lata 350 ml x 12: falta 1 lata");
   const exact = { ...loose, physical: "17" };
-  assert.equal(makeRecountShareText([exact, packaged]), "");
-  assert.equal(makeRecountShareText([exact, { ...packaged, name: "Toña Lata x 12" }]),
-    "Faltantes\n• Toña Lata x 12: falta 1");
+  assert.equal(makeRecountShareCaption([exact, packaged]).text, "");
+  assert.deepEqual(makeRecountShareCaption([exact, { ...packaged, name: "Toña Lata x 12" }]),
+    {text: "", needsSizeCheck: true});
+  assert.deepEqual(makeRecountShareCaption([exact, { ...packaged, name: "Toña Lata 473 ml x 12" }]),
+    {text: "Faltantes\n• Toña Lata 473 ml x 12: falta 1", needsSizeCheck: false});
 });

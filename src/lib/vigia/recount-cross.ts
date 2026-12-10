@@ -112,16 +112,26 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
   return crosses;
 }
 
-export function describeRecountCross({ offered, needed, surplus, shortage, verifySize }: RecountCross) {
-  const unit = surplus.unitsPerPack === 1 ? surplus : shortage;
-  const pack = surplus.unitsPerPack > 1 ? surplus : shortage;
-  const name = unit.name.replace(/\s*\(unidad\)\s*$/i, "").trim();
+export function recountCrossUnit(cross: RecountCross, amount: number) {
+  const unit = cross.surplus.unitsPerPack === 1 ? cross.surplus : cross.shortage;
+  if (/\blatas?\b/i.test(unit.name)) return amount === 1 ? "lata" : "latas";
+  if (/\bbotellas?\b/i.test(unit.name)) return amount === 1 ? "botella" : "botellas";
+  return amount === 1 ? "unidad" : "unidades";
+}
+
+export function describeRecountCross(cross: RecountCross) {
+  const { offered, needed, surplus, shortage, verifySize } = cross;
   const number = (n: number) => n.toLocaleString("es-NI");
+  const row = ({ name, difference, unitsPerPack }: CrossLine) => {
+    const count = Math.abs(difference);
+    const verb = difference > 0 ? (count === 1 ? "sobra" : "sobran") : (count === 1 ? "falta" : "faltan");
+    const pack = unitsPerPack === 1 ? "" : ` ${count === 1 ? "paquete" : "paquetes"} x${unitsPerPack}`;
+    return `${name.replace(/\s*\(unidad\)\s*$/i, "").trim()} ${verb} ${number(count)}${pack}`;
+  };
   const balance = offered - needed;
-  const result = balance === 0 ? "Cuadra" : balance < 0
-    ? (balance === -1 ? "Falta " : "Faltan ") + number(-balance)
-    : (balance === 1 ? "Sobra " : "Sobran ") + number(balance);
-  return "Cruce: " + name + " ↔ " + pack.name.trim() + " · " +
-    number(Math.min(offered, needed)) + "/" + number(needed) + " · " + result +
-    (verifySize ? "*" : "");
+  const remaining = Math.abs(balance);
+  const result = balance === 0 ? "Completo" : `${balance < 0
+    ? (remaining === 1 ? "Falta" : "Faltan")
+    : (remaining === 1 ? "Sobra" : "Sobran")} ${number(remaining)} ${recountCrossUnit(cross, remaining)}`;
+  return `Cruce: ${row(surplus)} → ${row(shortage)} | ${result}${verifySize ? "*" : ""}`;
 }
