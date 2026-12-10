@@ -92,6 +92,29 @@ export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "syste
   };
 }
 
+// A verified cross can cover a shortage; an unverified size never reduces it.
+export function makeRecountShareText(
+  items: readonly Pick<RecountItem, "code" | "name" | "system" | "physical">[],
+): string {
+  const verified = new Map(
+    recountCrosses(items).filter((cross) => !cross.verifySize).map((cross) => [cross.shortage.code, cross]),
+  );
+  const lines = items.flatMap((item) => {
+    const { status, difference } = compareRecount(item);
+    if (status !== "falta" || difference === null) return [];
+    const name = item.name.replace(/\s+/g, " ").trim() || item.code.trim() || "Artículo sin nombre";
+    const cross = verified.get(item.code.trim().replace(/\s+/g, "").toLowerCase());
+    const amount = cross ? cross.needed - cross.offered : -difference;
+    if (amount <= 0) return [];
+    const unit = cross && (cross.surplus.unitsPerPack === 1 ? cross.surplus : cross.shortage);
+    const noun = !unit ? "" : /\blatas?\b/i.test(unit.name) ? (amount === 1 ? " lata" : " latas")
+      : /\bbotellas?\b/i.test(unit.name) ? (amount === 1 ? " botella" : " botellas")
+      : (amount === 1 ? " unidad" : " unidades");
+    return [`• ${name}: ${amount === 1 ? "falta" : "faltan"} ${numbers.format(amount)}${noun}`];
+  });
+  return lines.length ? ["Faltantes", ...lines].join("\n") : "";
+}
+
 export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const rows: NonNullable<ReturnType<typeof recountShareRow>>[] = [];
   const categories = new Set<string>();
