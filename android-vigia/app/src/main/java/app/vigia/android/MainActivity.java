@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onPostMessage(String message, Bundle extras) {
-            if (!cropReady || message == null || message.length() > 1024) return;
+            if (!cropReady || message == null || message.length() > 1600) return;
             try {
                 JSONObject request = new JSONObject(message);
                 if (!"vigia-workspace-crop-request".equals(request.optString("type"))) return;

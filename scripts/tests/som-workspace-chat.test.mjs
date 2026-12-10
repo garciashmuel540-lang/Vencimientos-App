@@ -400,9 +400,27 @@ test("el aviso más reciente no busca las palabras de la pregunta ni mezcla otro
       undefined, undefined, "owner-test", undefined, source => sources.push(source)))).join("");
     assert.match(result, /Inventario de cierre de prueba/);
     assert.doesNotMatch(result, /Conteo anterior de prueba|No encontré avisos/);
-    assert.deepEqual(sources[0].capture, { accountId: "42", anchor: "Inventario de cierre de prueba" });
+    assert.deepEqual(sources[0].capture, { accountId: "42", anchor: "Inventario de cierre de prueba",
+      publishedAt: "2026-12-04T13:00:00.000Z" });
   }
   assert.equal(calls.queries.filter(query => query.zona_id === "eq.33").length, 2);
+});
+
+test("el recorte de un aviso con solo una imagen se vincula a la publicación y la cuenta", async (t) => {
+  const attachment = "https://ezjofbioyuodoblrujmm.supabase.co/storage/v1/object/public/workspace-images/pizarra/33/aviso.png";
+  mockWorkspace(t, {
+    session: JSON.stringify({ token: "session-test", owner: "owner-test", workspaceUserId: "42" }),
+    pizarra: [{ id: "20", texto: null, imagen_url: attachment, created_at: "2026-12-04T13:00:00Z" }],
+  });
+  const question = "¿Cuál es el último aviso de la Pizarra?";
+  const sources = [];
+  const reply = owner => Array.fromAsync(streamWorkspaceChat(["pizarra"], question, undefined,
+    undefined, undefined, owner, undefined, source => sources.push(source)));
+  assert.match((await reply("owner-test")).join(""), /Aviso con adjunto de Workspace/);
+  assert.deepEqual(sources[0].capture, { accountId: "42", anchor: "", attachment,
+    publishedAt: "2026-12-04T13:00:00.000Z" });
+  await reply("otro-owner");
+  assert.equal(sources[1].capture, undefined);
 });
 
 test("Pizarra distingue una fuente vacía de una búsqueda sin coincidencias", async (t) => {

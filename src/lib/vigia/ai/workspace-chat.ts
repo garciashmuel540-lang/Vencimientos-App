@@ -12,7 +12,7 @@ import { workspaceStoreAccount, workspacePriceSession } from "../workspace-sessi
 import { answerWorkspaceHotDog, hotDogStoreCode, workspaceHotDogDay, workspaceHotDogReading } from "../workspace-hot-dog";
 import { workspaceRecordId, type WorkspaceNotice } from "../workspace-notices";
 import { normalize, relevance } from "./context";
-import { workspaceEvidence, type WorkspaceEvidence } from "./workspace-evidence";
+import { workspaceEvidence, type WorkspaceCapture, type WorkspaceEvidence } from "./workspace-evidence";
 import { workspaceRoutingHints } from "./workspace-routing";
 import {
   hotDogBoardTargets, rankWorkspaceBoard, readWorkspaceBoard, workspaceBoardDetail,
@@ -548,13 +548,23 @@ export async function* streamWorkspaceChat(
     .join("  \n");
 
   const confirmedSections = new Set<WorkspaceTopic>();
-  const boardAnchors = new Map<WorkspaceTopic, string>();
+  const boardCaptures = new Map<WorkspaceTopic, WorkspaceCapture>();
 
-  function recordBoardAnchor(section: WorkspaceTopic, value?: string | null) {
-    if (!value) return;
-    const anchor = value.replace(/\s+/g, " ").trim().slice(0, 100);
-    if (anchor.length >= 16) boardAnchors.set(section, anchor);
+  function recordBoardCapture(section: WorkspaceTopic, entry?: { row: WorkspaceBoardRow; source: string }) {
+    const accountId = captureAccount?.workspaceUserId;
+    if (!entry || !accountId || captureAccount.token !== token) return;
+    const timestamp = Date.parse(entry.row.created_at);
+    if (!Number.isFinite(timestamp)) return;
+    const anchor = excerpt(entry.row.texto, 100);
+    const image = workspaceBoardDetail(entry, 1).image;
+    const attachment = image && image.length <= 500 ? image : undefined;
+    if (anchor || attachment) {
+      boardCaptures.set(section, {
+        accountId, anchor, publishedAt: new Date(timestamp).toISOString(), ...(attachment && { attachment }),
+      });
+    }
   }
+
   async function show(section: WorkspaceTopic): Promise<string> {
     switch (section) {
       case "asistencia": {
@@ -632,7 +642,7 @@ export async function* streamWorkspaceChat(
           return `No encontré una meta o promoción de Hot Dog para **${storeCode}** en los avisos activos consultados${partial ? " (búsqueda parcial)" : ""}. No la voy a sustituir por el pronóstico de RMH.`;
         confirmedSections.add(section);
         const notices = [...new Set(matches.map(match => match.entry))];
-        recordBoardAnchor(section, notices[0]?.row.texto);
+        recordBoardCapture(section, notices[0]);
         await collectBoard(notices, /\b(comentarios|respuestas)\b/.test(wording));
         return [
           ...matches.map(match => {
@@ -669,7 +679,7 @@ export async function* streamWorkspaceChat(
         const page = Math.max(1, requestedPage);
         const picked = matches.slice((page - 1) * pageSize, page * pageSize);
         if (!picked.length) return `No encontré avisos coincidentes${day ? ` del ${day}` : ""} en esta página.${partial ? " Workspace devolvió una parte de la Pizarra." : ""}`;
-        recordBoardAnchor(section, picked[0]?.row.texto);
+        recordBoardCapture(section, picked[0]);
         await collectBoard(picked, withComments);
         const body = picked.map((entry, index) => {
           const detail = workspaceBoardDetail(entry, index + 1);
@@ -1130,10 +1140,7 @@ export async function* streamWorkspaceChat(
     const section = sections[index];
     const title = titles[section];
     if (onEvidence && confirmedSections.has(section)) {
-      const anchor = boardAnchors.get(section);
-      const accountId = captureAccount?.workspaceUserId;
-      const capture = anchor && accountId && captureAccount.token === token ? { accountId, anchor } : undefined;
-      onEvidence(workspaceEvidence(section, title, capture));
+      onEvidence(workspaceEvidence(section, title, boardCaptures.get(section)));
     }
     yield overview ? `- **${title}** · ${body}\n` : `### ${title}\n\n${body}\n\n`;
   }

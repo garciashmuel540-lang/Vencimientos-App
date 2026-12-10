@@ -6,7 +6,12 @@ const paths = {
   quejas: "/quejas", comprobantes: "/comprobantes", planimetria: "/planimetria-tienda",
 } as const;
 
-export type WorkspaceCapture = { accountId: string; anchor: string };
+export type WorkspaceCapture = {
+  accountId: string;
+  anchor: string;
+  publishedAt: string;
+  attachment?: string;
+};
 
 export type WorkspaceEvidence = {
   section: keyof typeof paths;

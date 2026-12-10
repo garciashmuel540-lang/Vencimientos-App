@@ -54,8 +54,15 @@ final class WorkspaceCrop {
         String id = request.optString("id");
         String accountId = request.optString("accountId");
         String anchor = request.optString("anchor");
+        String publishedAt = request.optString("publishedAt");
+        String attachment = request.optString("attachment");
         if (!id.matches("[a-f0-9-]{36}") || !"/dashboard".equals(request.optString("path"))
-                || !accountId.matches("[A-Za-z0-9_-]{1,100}") || anchor.length() < 16 || anchor.length() > 100) {
+                || !accountId.matches("[A-Za-z0-9_-]{1,100}") || anchor.length() > 100
+                || publishedAt.length() > 30 || attachment.length() > 500
+                || (!attachment.isEmpty() && !attachment.startsWith(
+                    "https://ezjofbioyuodoblrujmm.supabase.co/storage/v1/object/public/workspace-images/"))
+                || (anchor.isEmpty() && attachment.isEmpty())
+                || (publishedAt.isEmpty() && anchor.length() < 16)) {
             return null;
         }
         try (InputStream input = context.getAssets().open("workspace-crop.js");
@@ -64,7 +71,8 @@ final class WorkspaceCrop {
             int count;
             while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
             String probe = "(" + new String(bytes.toByteArray(), StandardCharsets.UTF_8) + ")("
-                    + JSONObject.quote(accountId) + "," + JSONObject.quote(anchor) + ")";
+                    + JSONObject.quote(accountId) + "," + JSONObject.quote(anchor) + ","
+                    + JSONObject.quote(publishedAt) + "," + JSONObject.quote(attachment) + ")";
             WorkspaceCrop crop = new WorkspaceCrop(ui, id, probe, reply);
             try {
                 crop.load(context);
