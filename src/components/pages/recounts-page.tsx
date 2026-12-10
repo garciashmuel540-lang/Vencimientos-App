@@ -460,14 +460,22 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
       } else if (navigator.canShare?.({ files })) {
         await navigator.share({ files });
       } else {
-        for (const file of files) {
-          const url = URL.createObjectURL(file);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = file.name;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        let file = files[0];
+        if (files.length > 1) {
+          const { zipSync } = await import("fflate");
+          const entries = await Promise.all(files.map(async (page) =>
+            [page.name, new Uint8Array(await page.arrayBuffer())] as const
+          ));
+          const archive = zipSync(Object.fromEntries(entries), { level: 0 });
+          const name = file.name.replace(/-1\.png$/, ".zip");
+          file = new File([new Uint8Array(archive)], name, { type: "application/zip" });
         }
+        const url = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = file.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
         toast.success("Reporte descargado.");
       }
     } catch (e) {
