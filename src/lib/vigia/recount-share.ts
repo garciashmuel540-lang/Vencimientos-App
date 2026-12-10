@@ -24,6 +24,8 @@ mtd { display:table-cell; vertical-align:middle; text-align:left; padding:4px 7p
 mtd:nth-child(1) { width:19%; }
 mtd:nth-child(2) { width:33%; }
 mtd:nth-child(n+3) { width:12%; text-align:right; }
+mtd.recount-shortage { color:#991b1b; background-color:#fee2e2; font-weight:bold; }
+mtd.recount-surplus { color:#166534; background-color:#dcfce7; font-weight:bold; }
 mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
 mtr:first-child, footer div:first-child { font-weight:bold; }
 footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
@@ -65,19 +67,22 @@ export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "syste
   const count = quantity(item.physical);
   if (count === null) return null;
   const system = quantity(item.system);
-  const { difference } = compareRecount(item);
-  return [
-    item.code || "",
-    item.name,
-    system === null ? "—" : numbers.format(system),
-    numbers.format(count),
-    difference === null ? "—" : numbers.format(Math.max(0, -difference)),
-    difference === null ? "—" : numbers.format(Math.max(0, difference)),
-  ];
+  const { difference, status } = compareRecount(item);
+  return {
+    status,
+    cells: [
+      item.code || "",
+      item.name,
+      system === null ? "—" : numbers.format(system),
+      numbers.format(count),
+      difference === null ? "—" : numbers.format(Math.max(0, -difference)),
+      difference === null ? "—" : numbers.format(Math.max(0, difference)),
+    ],
+  };
 }
 
 export async function makeRecountImages(doc: Recount): Promise<File[]> {
-  const rows: string[][] = [];
+  const rows: NonNullable<ReturnType<typeof recountShareRow>>[] = [];
   const categories = new Set<string>();
   for (const item of doc.items) {
     const row = recountShareRow(item);
@@ -118,12 +123,14 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
     table.replaceChildren(header);
   }
   try {
-    for (const values of rows) {
+    for (const { cells: values, status } of rows) {
       const row = template.cloneNode(true) as Element;
       const cells = row.querySelectorAll("mtext");
       values.forEach((value, i) => {
         cells[i].textContent = value;
       });
+      if (status === "falta") row.children.item(4)?.classList.add("recount-shortage");
+      if (status === "sobra") row.children.item(5)?.classList.add("recount-surplus");
       table.append(row);
       if (paper.offsetHeight > height && row.previousElementSibling !== header) {
         row.remove();
