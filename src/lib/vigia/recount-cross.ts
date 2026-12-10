@@ -112,19 +112,15 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
   return crosses;
 }
 
-export function describeRecountCross({ offered, needed, verifySize }: RecountCross) {
-  const units = (n: number) => n === 1 ? "1 unidad" : n.toLocaleString("es-NI") + " unidades";
-  if (verifySize && offered === needed)
-    return "Cruce por confirmar · " + units(needed) + " cubrirían la diferencia si el tamaño coincide.";
-  if (offered === needed) return "Cruce completo · " + units(needed) + " coinciden por equivalencia.";
-  const used = Math.min(offered, needed);
-  const remaining = needed - offered;
-  const pending = remaining > 0
-    ? (remaining === 1 ? "falta " : "faltan ") + units(remaining)
-    : (remaining === -1 ? "sobra " : "sobran ") + units(-remaining);
-  if (verifySize)
-    return "Cruce por confirmar · Si el tamaño coincide: " + used.toLocaleString("es-NI") +
-      " de " + units(needed) + "; " + pending + ".";
-  return "Cruce parcial · " + used.toLocaleString("es-NI") + " de " +
-    units(needed) + "; " + pending + " después del cruce.";
+export function describeRecountCross({ offered, needed, surplus, shortage }: RecountCross) {
+  const unit = surplus.unitsPerPack === 1 ? surplus : shortage;
+  const name = unit.name.replace(/\s*\(unidad\)\s*$/i, "").trim();
+  const noun = /\blatas?\b/i.test(name) ? "latas" : /\bbotellas?\b/i.test(name) ? "botellas" : "unidades";
+  const number = (n: number) => n.toLocaleString("es-NI");
+  const balance = offered - needed;
+  const result = balance === 0 ? "Cuadra." : balance < 0
+    ? (balance === -1 ? "Falta " : "Faltan ") + number(-balance) + "."
+    : (balance === 1 ? "Sobra " : "Sobran ") + number(balance) + ".";
+  return name + ": " + number(Math.min(offered, needed)) + " de " +
+    number(needed) + " " + noun + ". " + result;
 }
