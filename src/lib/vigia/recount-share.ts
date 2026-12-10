@@ -29,6 +29,7 @@ mtd.recount-shortage { color:#991b1b; background-color:#fee2e2; font-weight:bold
 mtd.recount-surplus { color:#166534; background-color:#dcfce7; font-weight:bold; }
 mtext { display:block; font:inherit; white-space:normal; overflow-wrap:anywhere; }
 mtr:first-child, footer div:first-child { font-weight:bold; }
+mtr:first-child mtd:nth-child(n+5) mtext { font-size:17px; white-space:nowrap; }
 .recount-crosses { margin-top:16px; overflow-wrap:anywhere; }
 .recount-crosses h2 { margin:0 0 4px; font-size:22px; }
 .recount-crosses p { margin:0 0 6px; color:#404040; font-size:16px; }
@@ -164,7 +165,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
     }
     for (const cross of recountCrosses(doc.items)) {
       const entry = document.createElement("li");
-      if (cross.offered === cross.needed) entry.className = "cross-complete";
+      if (!cross.verifySize && cross.offered === cross.needed) entry.className = "cross-complete";
       const title = document.createElement("strong");
       title.textContent = describeRecountCross(cross);
       const source = document.createElement("small");

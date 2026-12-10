@@ -78,3 +78,27 @@ test("Frost en lata de 355: 6 sueltas cubren 6, no un paquete de 12", () => {
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost 6 botellas de 355 ml"}]), []);
   assert.deepEqual(recountCrosses([loose, {...pack, name: "Frost Light 6 latas de 355 ml"}]), []);
 });
+
+test("detecta los tres cruces del reporte aun si las etiquetas de los paquetes no traen mililitros", () => {
+  const loose = (code, name, n) => ({code, name, system:"10", physical:String(10+n)});
+  const missing = (code, name) => ({code, name, system:"10", physical:"9"});
+  const rows = [
+    loose("101", "Victoria Clasica Lata 350 ml", 6),
+    missing("102", "Victoria Clásic Lata x 6"),
+    loose("103", "Victoria Clasica Lata 473 ml", 0),
+    loose("104", "Victoria Frost Lata 350ml", 6),
+    missing("641194010125", "Victoria Frost Lata 6x5"),
+    loose("106", "Victoria Frost Botella 350ml", 0),
+    loose("107", "Toña Lata 350 ml (Unidad)", 11),
+    missing("108", "Toña Lata x 12"),
+    loose("109", "Toña Lata x 6", 0),
+    loose("110", "Toña Lata 18x15", 0),
+    loose("111", "Toña Lata 473ml 1 unidad", 0),
+  ];
+  const crosses = recountCrosses(rows);
+  assert.deepEqual(crosses.map(x => [x.offered,x.needed,x.verifySize]), [[6,6,true],[6,6,true],[11,12,true]]);
+  assert.match(describeRecountCross(crosses[2]), /Cruce por confirmar.*11 de 12 unidades; falta 1 unidad/);
+  assert.match(describeRecountCross(crosses[1]), /Cruce por confirmar.*6 unidades/);
+  assert.equal(recountCrosses([...rows, loose("112", "Victoria Clasica Lata 473 ml", 4)]).length, 2);
+  assert.equal(recountCrosses(rows.map(r => r.code === "641194010125" ? {...r,code:"unknown"} : r)).length, 2);
+});

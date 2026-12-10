@@ -14,13 +14,20 @@ export type RecountCross = {
   shortage: CrossLine;
   offered: number;
   needed: number;
+  verifySize?: true;
 };
 
 // Match a packaging conversion, not a similar name. Keep flavor, container and size.
-function presentation(name: string) {
+function presentation(name: string, code: string) {
   let normalized = name.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
     .replace(/×/g, "x").replace(/(\d)\s*ml(?=\b|x\d)/g, "$1 ml ")
     .replace(/(\d)x(?=\d)/g, "$1 x ").replace(/[^a-z0-9]+/g, " ").trim();
+  normalized = normalized.replace(/\bvictoria clasic\b/g, "victoria clasica");
+  // The catalog identifies this exact promotional SKU as Frost 6×5, not a box of 30.
+  // Its stated volume differs from the loose SKU, so it is never an exact match.
+  if (code.replace(/^0+/, "") === "641194010125" && /^victoria frost lata 6 x 5$/.test(normalized))
+    return { key: null, family: "victoria frost lata", count: 6 };
+  if (/\b\d{1,2}\s*x\s*\d{1,2}\b/.test(normalized)) return null;
   const pack = /\b(?:(?:paquetes?|packs?|pk|cajas?)\s*(?:de\s+|x\s*)?(\d{1,2})|(\d{1,2})\s*(?:paquetes?|packs?|pk|unidades?|uds?|un|latas?|botellas?)\b|x\s*(\d{1,2})(?:\s*(?:unidades?|uds?|un)\b)?|(\d{1,2})\s*x\s*(?=\d{2,4} ml\b))\b/g;
   const matches = Array.from(normalized.matchAll(pack));
   if (matches.length > 1) return null;
@@ -35,32 +42,44 @@ function presentation(name: string) {
     .replace(/\s+/g, " ").trim();
   // A package without a clear count or an unlabeled size is not a safe equivalent.
   if (/\b(?:paquetes?|packs?|pk|cajas?|sixpack|six pack)\b/.test(normalized)) return null;
-  if (!/\b\d{2,4} ml\b|\b(?:250|269|330|350|355|375|410|473|500|600|650|710|750|1000)\b/.test(normalized))
-    return null;
-  const key = normalized.replace(/\b(\d{2,4}) ml\b/g, "$1");
-  if (!/[a-z]{2}/.test(key)) return null;
-  return { key, count };
+  const volume = /\b\d{2,4} ml\b|\b(?:250|269|330|350|355|375|410|473|500|600|650|710|750|1000)\b/;
+  const sized = volume.test(normalized);
+  if (!sized && (count === 1 || !/\b(?:lata|botella)\b/.test(normalized))) return null;
+  const key = sized ? normalized.replace(/\b(\d{2,4}) ml\b/g, "$1") : null;
+  const family = normalized.replace(volume, " ").replace(/\s+/g, " ").trim();
+  if (!/[a-z]{2}/.test(family)) return null;
+  return { key, family, count };
 }
 
 export function recountCrosses(items: readonly Item[]): RecountCross[] {
   const groups = new Map<string, CrossLine[]>();
+  const families = new Map<string, (CrossLine & { key: string | null })[]>();
   const seen = new Map<string, number>();
   for (const item of items) {
     const code = item.code.trim().replace(/\s+/g, "").toLowerCase();
     if (code) seen.set(code, (seen.get(code) ?? 0) + 1);
     if (!code) continue;
-    const pack = presentation(item.name);
+    const pack = presentation(item.name, code);
     const system = quantity(item.system);
     const physical = quantity(item.physical);
     const { difference } = compareRecount(item);
     if (!pack || system === null || physical === null || system < 0 || physical < 0 ||
         !Number.isSafeInteger(system) || !Number.isSafeInteger(physical) || difference === null ||
         !Number.isSafeInteger(difference * pack.count)) continue;
-    const group = groups.get(pack.key) ?? [];
-    group.push({ code, name: item.name, unitsPerPack: pack.count, difference });
-    groups.set(pack.key, group);
+    const row = { code, name: item.name, unitsPerPack: pack.count, difference };
+    if (pack.key) {
+      const group = groups.get(pack.key) ?? [];
+      group.push(row);
+      groups.set(pack.key, group);
+    }
+    if (difference && /\b(?:lata|botella)\b/.test(pack.family)) {
+      const family = families.get(pack.family) ?? [];
+      family.push({ ...row, key: pack.key });
+      families.set(pack.family, family);
+    }
   }
   const crosses: RecountCross[] = [];
+  const used = new Set<string>();
   for (const group of groups.values()) {
     // Do not reuse a single SKU across ambiguous matches.
     if (group.length !== 2 || !group.every(row => seen.get(row.code) === 1)) continue;
@@ -70,8 +89,22 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
     const surplus = group.find(row => row.difference > 0);
     const shortage = group.find(row => row.difference < 0);
     if (!surplus || !shortage) continue;
+    used.add(surplus.code);
+    used.add(shortage.code);
     crosses.push({
       surplus, shortage,
+      offered: surplus.difference * surplus.unitsPerPack,
+      needed: -shortage.difference * shortage.unitsPerPack,
+    });
+  }
+  for (const family of families.values()) {
+    if (family.length !== 2 || !family.every(row => seen.get(row.code) === 1 && !used.has(row.code))) continue;
+    const unit = family.find(row => row.unitsPerPack === 1 && row.key !== null);
+    const pack = family.find(row => row.unitsPerPack > 1 && row.key === null);
+    if (!unit || !pack || Math.sign(unit.difference) === Math.sign(pack.difference)) continue;
+    const [surplus, shortage] = unit.difference > 0 ? [unit, pack] : [pack, unit];
+    crosses.push({
+      surplus, shortage, verifySize: true,
       offered: surplus.difference * surplus.unitsPerPack,
       needed: -shortage.difference * shortage.unitsPerPack,
     });
@@ -79,14 +112,19 @@ export function recountCrosses(items: readonly Item[]): RecountCross[] {
   return crosses;
 }
 
-export function describeRecountCross({ offered, needed }: RecountCross) {
+export function describeRecountCross({ offered, needed, verifySize }: RecountCross) {
   const units = (n: number) => n === 1 ? "1 unidad" : n.toLocaleString("es-NI") + " unidades";
+  if (verifySize && offered === needed)
+    return "Cruce por confirmar · " + units(needed) + " cubrirían la diferencia si el tamaño coincide.";
   if (offered === needed) return "Cruce completo · " + units(needed) + " coinciden por equivalencia.";
   const used = Math.min(offered, needed);
   const remaining = needed - offered;
   const pending = remaining > 0
     ? (remaining === 1 ? "falta " : "faltan ") + units(remaining)
     : (remaining === -1 ? "sobra " : "sobran ") + units(-remaining);
+  if (verifySize)
+    return "Cruce por confirmar · Si el tamaño coincide: " + used.toLocaleString("es-NI") +
+      " de " + units(needed) + "; " + pending + ".";
   return "Cruce parcial · " + used.toLocaleString("es-NI") + " de " +
     units(needed) + "; " + pending + " después del cruce.";
 }
