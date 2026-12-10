@@ -17,7 +17,8 @@ hook.deregister();
 
 test("la imagen compartida separa faltantes y sobrantes, sin compensarlos", () => {
   const item = { code: "001", name: "Producto de prueba", system: "10" };
-  const cells = (physical, system = item.system) => recountShareRow({ ...item, physical, system });
+  const row = (physical, system = item.system) => recountShareRow({ ...item, physical, system });
+  const cells = (physical, system) => row(physical, system)?.cells ?? null;
   assert.deepEqual(cells("12"), ["001", item.name, "10", "12", "0", "2"]);
   assert.deepEqual(cells("7"), ["001", item.name, "10", "7", "3", "0"]);
   assert.deepEqual(cells("10").slice(-2), ["0", "0"]);
@@ -25,4 +26,8 @@ test("la imagen compartida separa faltantes y sobrantes, sin compensarlos", () =
   assert.deepEqual(cells("2", "").slice(-2), ["—", "—"]);
   assert.deepEqual(cells("2,5", "1").slice(-2), ["0", (1.5).toLocaleString("es-NI")]);
   assert.equal(cells(""), null);
+  assert.equal(row("7").status, "falta");
+  assert.equal(row("12").status, "sobra");
+  assert.equal(row("10").status, "ok");
+  assert.equal(row("2", "").status, "pending");
 });
