@@ -6,7 +6,7 @@ const entry = new URL("../../src/lib/vigia/recount-share.ts", import.meta.url).h
 const hook = registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL === entry && specifier === "./recount-font")
-      return next("data:text/javascript,export function recountFontCss(){return '';}", context);
+      return next("data:text/javascript,export function loadSavedRecountFont(){}", context);
     if ((context.parentURL === entry || context.parentURL?.endsWith("/recount-cross.ts")) && specifier === "./recounts")
       return next("./recounts.ts", context);
     if (context.parentURL === entry && specifier === "./recount-cross")

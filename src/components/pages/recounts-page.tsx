@@ -996,7 +996,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                   <details className="text-sm">
                     <summary className="cursor-pointer">Tipografía de la imagen</summary>
                     <label className="mt-2 block">
-                      Si tu teléfono no tiene Bell MT, cargá su archivo de fuente una vez.
+                      El reporte usa Latin Modern Roman. Si preferís Bell MT, podés cargar su archivo.
                       <Input
                         className="mt-2"
                         type="file"
@@ -1043,7 +1043,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
             )}
             {readyShare && (
               <div className="rounded-xl border border-primary p-4">
-                <p className="mb-3 text-sm">{readyShare.files.length === 1 ? "Una hoja A4 vertical." : `${readyShare.files.length} hojas A4 verticales.`}</p>
+                <p className="mb-3 text-sm">{readyShare.files.length === 1 ? "Una hoja vertical." : `${readyShare.files.length} hojas verticales.`}</p>
                 <Button className="w-full" onClick={() => void sendFiles()}>
                   {readyShare.files.length === 1 ? "Enviar imagen" : "Enviar hojas"}
                 </Button>
