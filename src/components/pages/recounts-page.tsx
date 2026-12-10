@@ -69,7 +69,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(""),
     [search, setSearch] = useState(""),
     [saved, setSaved] = useState("");
-  const [readyShare, setReadyShare] = useState<{ files: File[]; text: string } | null>(null),
+  const [readyShare, setReadyShare] = useState<{ files: File[]; text: string; needsSizeCheck: boolean } | null>(null),
     [sources, setSources] = useState(false);
   const [documentCamera, setDocumentCamera] = useState(false);
   const [useVision, setUseVision] = useState(false);
@@ -437,10 +437,10 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     lock.current = true;
     setBusy("Preparando imagen del conteo…");
     try {
-      const { makeRecountImages, makeRecountShareText } = await import("@/lib/vigia/recount-share");
+      const { makeRecountImages, makeRecountShareCaption } = await import("@/lib/vigia/recount-share");
       const files = await makeRecountImages(doc);
       if (mounted.current && current.current === doc) {
-        setReadyShare({ files, text: makeRecountShareText(doc.items) });
+        setReadyShare({ files, ...makeRecountShareCaption(doc.items) });
         toast.success(files.length === 1 ? "Imagen lista para compartir." : `${files.length} hojas listas para compartir.`);
       }
     } catch (error) {
@@ -1047,6 +1047,11 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 <Button className="w-full" onClick={() => void sendFiles()}>
                   {readyShare.files.length === 1 ? "Enviar imagen" : "Enviar hojas"}
                 </Button>
+                {readyShare.needsSizeCheck && (
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    * Revisá que el tamaño coincida en los cruces marcados.
+                  </p>
+                )}
                 {readyShare.text && (
                   <div className="mt-3 space-y-2">
                     <textarea

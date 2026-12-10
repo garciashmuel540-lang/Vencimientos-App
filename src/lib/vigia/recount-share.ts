@@ -1,5 +1,5 @@
 import temml from "temml";
-import { describeRecountCross, recountCrosses } from "./recount-cross";
+import { describeRecountCross, recountCrosses, recountCrossUnit } from "./recount-cross";
 import { recountFontCss } from "./recount-font";
 import { compareRecount, quantity, type Recount, type RecountItem } from "./recounts";
 
@@ -38,6 +38,7 @@ mtr:first-child mtd:nth-child(n+5) mtext { font-size:17px; white-space:nowrap; }
   background:#fffbeb; font-size:17px; }
 .recount-crosses li.cross-complete { border-color:#166534; background:#f0fdf4; }
 .recount-crosses li strong { display:block; font-size:19px; line-height:1.18; }
+.recount-crosses .cross-check { width:15px; height:15px; vertical-align:-1px; margin-left:4px; }
 
 footer { margin-top:20px; text-align:center; overflow-wrap:anywhere; }
 footer div + div { margin-top:4px; }
@@ -92,27 +93,41 @@ export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "syste
   };
 }
 
-// A verified cross can cover a shortage; an unverified size never reduces it.
-export function makeRecountShareText(
+export function makeRecountShareCaption(
   items: readonly Pick<RecountItem, "code" | "name" | "system" | "physical">[],
-): string {
-  const verified = new Map(
-    recountCrosses(items).filter((cross) => !cross.verifySize).map((cross) => [cross.shortage.code, cross]),
-  );
+) {
+  const crosses = recountCrosses(items);
+  const matches = new Map(crosses.map((cross) => [cross.shortage.code, cross]));
   const lines = items.flatMap((item) => {
     const { status, difference } = compareRecount(item);
     if (status !== "falta" || difference === null) return [];
     const name = item.name.replace(/\s+/g, " ").trim() || item.code.trim() || "Artículo sin nombre";
-    const cross = verified.get(item.code.trim().replace(/\s+/g, "").toLowerCase());
+    const cross = matches.get(item.code.trim().replace(/\s+/g, "").toLowerCase());
     const amount = cross ? cross.needed - cross.offered : -difference;
     if (amount <= 0) return [];
-    const unit = cross && (cross.surplus.unitsPerPack === 1 ? cross.surplus : cross.shortage);
-    const noun = !unit ? "" : /\blatas?\b/i.test(unit.name) ? (amount === 1 ? " lata" : " latas")
-      : /\bbotellas?\b/i.test(unit.name) ? (amount === 1 ? " botella" : " botellas")
-      : (amount === 1 ? " unidad" : " unidades");
-    return [`• ${name}: ${amount === 1 ? "falta" : "faltan"} ${numbers.format(amount)}${noun}`];
+    const noun = cross ? " " + recountCrossUnit(cross, amount) : "";
+    return [`• ${name}: ${amount === 1 ? "falta" : "faltan"} ${numbers.format(amount)}${noun}${cross?.verifySize ? "*" : ""}`];
   });
-  return lines.length ? ["Faltantes", ...lines].join("\n") : "";
+  return {
+    text: lines.length ? ["Faltantes", ...lines].join("\n") : "",
+    needsSizeCheck: crosses.some((cross) => cross.verifySize),
+  };
+}
+
+function greenCheck() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "cross-check");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", "M2.5 8.5 6.2 12 13.5 4");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "#15803d");
+  path.setAttribute("stroke-width", "2.6");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
 }
 
 export async function makeRecountImages(doc: Recount): Promise<File[]> {
@@ -194,6 +209,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
       if (!cross.verifySize && cross.offered === cross.needed) entry.className = "cross-complete";
       const title = document.createElement("strong");
       title.textContent = describeRecountCross(cross);
+      if (cross.offered === cross.needed) title.append(greenCheck());
       entry.append(title);
       if (cross.verifySize) entry.dataset.verifySize = "true";
       const appendCross = () => {
