@@ -8,7 +8,7 @@ const numbers = new Intl.NumberFormat("es-NI", { maximumFractionDigits: 6 });
 const dates = new Intl.DateTimeFormat("es-NI", { dateStyle: "long", timeZone: "UTC" });
 
 const headings = ["Código", "Descripción", "Sistema", "Físico", "Faltantes", "Sobrantes"];
-const columnWidths = [16, 39, 11, 8, 13, 13];
+const columnWidths = [18, 37, 11, 8, 13, 13];
 
 const styles = `
 article { position:relative; box-sizing:border-box; width:${width}px; height:${height}px;
