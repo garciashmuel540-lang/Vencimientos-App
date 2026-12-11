@@ -72,7 +72,7 @@ async function currentWorkspaceAccount(token: string) {
   const permission = user?.app_metadata?.vigia_role === "admin" ? "administrator" : "employee";
   if (!account || account.token !== token || account.access !== permission)
     throw new Error("Esta consulta no está habilitada para tu cuenta de Vigía.");
-  return { account, permission };
+  return { account, permission } as const;
 }
 
 export async function authorizeWorkspaceRead(
