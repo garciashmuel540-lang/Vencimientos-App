@@ -11,7 +11,7 @@ import {
   FileText,
   LogIn,
   LayoutDashboard,
-  Map,
+  Map as MapIcon,
   MessageCircle,
   Package,
   Receipt,
@@ -55,7 +55,7 @@ const sections = [
       { path: "/food-service", label: "Food Service", icon: UtensilsCrossed },
       { path: "/promos-tienda", label: "Promos en tienda", icon: Tags },
       { path: "/cambios-precio", label: "Cambios de precio", icon: Tag },
-      { path: "/planimetria-tienda", label: "Planimetría de góndolas", icon: Map },
+      { path: "/planimetria-tienda", label: "Planimetría de góndolas", icon: MapIcon },
     ],
   },
   {
