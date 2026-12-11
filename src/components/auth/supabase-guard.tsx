@@ -9,18 +9,21 @@ import { useVigiaStore } from "@/lib/vigia/store";
 import { rememberedSalesOwner, rememberSalesOwner } from "@/lib/vigia/offline-sales";
 import { supabase } from "@/lib/supabase";
 
-import { dismissBootSplash } from "@/lib/vigia/boot-splash";
+import { dismissBootSplash, showBootRecovery } from "@/lib/vigia/boot-splash";
 
 const LOGIN_PATH = "/login";
 
 export function SupabaseGuard({ children }: { children: ReactNode }) {
-  const { user, loading } = useSupabaseAuth();
+  const { user, loading, sessionError } = useSupabaseAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   // Conservar el mismo splash hasta que el destino esté listo.
   useEffect(() => {
+    if (sessionError && pathname !== LOGIN_PATH) {
+      showBootRecovery("No se pudo comprobar tu sesión. Reintentá sin borrar los datos.");
+    }
     if (pathname === LOGIN_PATH && !loading && !user) dismissBootSplash();
-  }, [pathname, loading, user]);
+  }, [pathname, loading, user, sessionError]);
 
   // A session cached before the upgrade may not yet have the protected role.
   useEffect(() => {
@@ -39,7 +42,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
 
   // Detectar logout y limpiar Dexie (para que el próximo usuario empiece limpio)
   useEffect(() => {
-    if (user || loading || (pathname === "/facturador" && rememberedSalesOwner())) return;
+    if (user || loading || sessionError || (pathname === "/facturador" && rememberedSalesOwner())) return;
     // Sin usuario → limpiar Dexie para no dejar rastros
     void (async () => {
       try {
@@ -52,7 +55,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
         console.warn("[vigia] no se pudo limpiar Dexie al logout:", err);
       }
     })();
-  }, [user, loading, pathname]);
+  }, [user, loading, pathname, sessionError]);
 
   // Estamos en /login:
   // - si NO hay sesión, dejamos pasar (mostrar el formulario)
@@ -68,7 +71,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
   if (pathname === "/facturador") return <>{children}</>;
 
   // La pantalla inicial cubre la comprobación de sesión.
-  if (loading) return null;
+  if (loading || sessionError) return null;
 
   // Sin sesión → redirigir a login
   if (!user) {
