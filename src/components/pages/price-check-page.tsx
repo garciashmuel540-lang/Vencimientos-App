@@ -1,7 +1,7 @@
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Info, Pencil, Plus, RefreshCw, ScanBarcode } from "lucide-react";
+import { Info, Pencil, Plus, ReceiptText, RefreshCw, ScanBarcode } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
@@ -440,6 +440,11 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
               {promotionWarning && <p className="text-sm text-warn" role="status">{promotionWarning}</p>}
             </DialogContent>
           </Dialog>
+          <Button asChild variant="ghost" size="icon" className="shrink-0">
+            <a href="/facturador" aria-label="Facturador sin luz" title="Facturador sin luz">
+              <ReceiptText />
+            </a>
+          </Button>
         </section>
         <div className="grid grid-cols-2 gap-2">
           <Button

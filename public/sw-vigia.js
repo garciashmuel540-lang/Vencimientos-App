@@ -97,3 +97,83 @@ self.addEventListener("notificationclick", (event) => {
     })(),
   );
 });
+
+const SALES_ROUTE = "/facturador";
+const SALES_POINTER = "vigia-facturador-current";
+const SALES_RELEASE = "vigia-facturador-release-";
+const SALES_MARKER = "/vigia-facturador-version";
+let preparingSales;
+
+async function salesCacheName() {
+  const pointer = await caches.open(SALES_POINTER);
+  const result = await pointer.match(SALES_MARKER);
+  const name = result && await result.text();
+  return name && /^vigia-facturador-release-[0-9a-f]{20}$/.test(name) ? name : undefined;
+}
+
+async function prepareSales() {
+  const response = await fetch("/vigia-facturador.json", { cache: "no-store", credentials: "omit" });
+  if (!response.ok) throw new Error("Facturador no disponible.");
+  const { version, assets } = await response.json();
+  if (!/^[0-9a-f]{20}$/.test(version) || !Array.isArray(assets) || !assets.length ||
+      assets.length > 300 || !assets.every((url) => typeof url === "string" && /^\/assets\/[\w.-]+\.(js|css)$/.test(url))) {
+    throw new Error("Archivos del facturador inválidos.");
+  }
+  const name = SALES_RELEASE + version;
+  if (await salesCacheName() !== name) {
+    const cache = await caches.open(name);
+    try {
+      await cache.addAll([SALES_ROUTE, ...assets, "/catalogo-precios.json", "/vigia-som.svg",
+        "/fonts/lmroman10-regular.otf", "/fonts/lmroman10-bold.otf",
+      ].map((path) => new Request(new URL(path, self.location.origin), { credentials: "omit", cache: "reload" })));
+      const pointer = await caches.open(SALES_POINTER);
+      await pointer.put(SALES_MARKER, new Response(name));
+    } catch (error) {
+      await caches.delete(name);
+      throw error;
+    }
+  }
+  // Keep the previous release available for browsers already using its HTML.
+  const old = (await caches.keys()).filter((key) => key.startsWith(SALES_RELEASE) && key !== name);
+  await Promise.all(old.slice(0, -1).map((key) => caches.delete(key)));
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "PREPARE_FACTURADOR") return;
+  preparingSales ??= prepareSales().finally(() => { preparingSales = undefined; });
+  event.waitUntil(preparingSales.catch(() => {}).then(async () => {
+    const name = await salesCacheName();
+    const ready = Boolean(name && await (await caches.open(name)).match(SALES_ROUTE));
+    event.ports[0]?.postMessage(ready);
+  }));
+});
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const { origin, pathname } = new URL(request.url);
+  if (request.method !== "GET" || origin !== self.location.origin) return;
+
+  if (request.mode === "navigate" && ["/", "/precio", SALES_ROUTE].includes(pathname)) {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request, pathname === SALES_ROUTE ? { signal: AbortSignal.timeout(4000) } : {});
+        if (response.ok || response.status < 500) return response;
+      } catch { /* Try the locally prepared sales page. */ }
+      const name = await salesCacheName();
+      const cached = name && await (await caches.open(name)).match(SALES_ROUTE);
+      if (!cached) return Response.error();
+      return pathname === SALES_ROUTE ? cached : Response.redirect(new URL(SALES_ROUTE, origin).href);
+    })());
+  } else if (pathname.startsWith("/assets/") || pathname.startsWith("/fonts/") ||
+      pathname === "/catalogo-precios.json" || pathname === "/vigia-som.svg") {
+    event.respondWith((async () => {
+      try { return await fetch(request); } catch (error) {
+        const name = await salesCacheName();
+        const cached = name && await (await caches.open(name)).match(request);
+        const previous = pathname.startsWith("/assets/")
+          ? await caches.match(request) : undefined;
+        return cached || previous || Response.error();
+      }
+    })());
+  }
+});

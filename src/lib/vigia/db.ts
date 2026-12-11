@@ -2,6 +2,7 @@
  * Persistencia local con IndexedDB (Dexie).
  * Todo el inventario vive en el dispositivo: funciona sin conexión.
  */
+import type { OfflineSale } from "./offline-sales";
 import type { Recount } from "./recounts";
 import Dexie, { type Table } from "dexie";
 import type {
@@ -16,6 +17,7 @@ import { DEFAULT_SETTINGS } from "./types";
 
 export class VigiaDB extends Dexie {
   recounts!: Table<Recount, string>;
+  sales!: Table<OfflineSale, string>;
   products!: Table<Product, string>;
   catalog!: Table<CatalogEntry, string>;
   history!: Table<HistoryEntry, string>;
@@ -40,6 +42,7 @@ export class VigiaDB extends Dexie {
       products: "id, barcode, name, category, location, expiresAt, updatedAt, pendingSync",
     });
     this.version(4).stores({ recounts: "id, userId, date, updatedAt" });
+    this.version(5).stores({ sales: "id, owner" });
   }
 }
 

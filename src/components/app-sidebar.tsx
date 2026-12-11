@@ -16,6 +16,7 @@ import {
   LogIn,
   Package,
   ScanBarcode,
+  ReceiptText,
   Store,
   Settings,
   Tag,
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 const NAV = [
   { to: "/", label: "Inicio", icon: LayoutGrid },
+  { to: "/facturador", label: "Facturador sin luz", icon: ReceiptText },
   { to: "/mi-turno", label: "Mi turno", icon: ClipboardList },
   { to: "/inventario", label: "Vencimientos", icon: Package },
   { to: "/food-service", label: "Food Service", icon: UtensilsCrossed },
@@ -100,6 +102,7 @@ export function AppSidebar({ open, onClose }: Props) {
                   <Link
                     to={item.to}
                     search={{}}
+                    reloadDocument={item.to === "/facturador"}
                     onClick={onClose}
                     className={cn(
                       "mx-2 my-0.5 flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-colors",

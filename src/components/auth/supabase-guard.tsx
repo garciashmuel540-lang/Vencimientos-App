@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 import { Navigate, useRouterState } from "@tanstack/react-router";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useVigiaStore } from "@/lib/vigia/store";
+import { rememberedSalesOwner, rememberSalesOwner } from "@/lib/vigia/offline-sales";
 import { supabase } from "@/lib/supabase";
 
 import { dismissBootSplash } from "@/lib/vigia/boot-splash";
@@ -24,6 +25,8 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
   // A session cached before the upgrade may not yet have the protected role.
   useEffect(() => {
     if (!user || !supabase) return;
+    rememberSalesOwner(user.id);
+    if (!navigator.onLine) return;
     void supabase.auth.refreshSession().catch(() => undefined);
   }, [user?.id]);
 
@@ -36,7 +39,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
 
   // Detectar logout y limpiar Dexie (para que el próximo usuario empiece limpio)
   useEffect(() => {
-    if (user || loading) return;
+    if (user || loading || (pathname === "/facturador" && rememberedSalesOwner())) return;
     // Sin usuario → limpiar Dexie para no dejar rastros
     void (async () => {
       try {
@@ -49,7 +52,7 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
         console.warn("[vigia] no se pudo limpiar Dexie al logout:", err);
       }
     })();
-  }, [user, loading]);
+  }, [user, loading, pathname]);
 
   // Estamos en /login:
   // - si NO hay sesión, dejamos pasar (mostrar el formulario)
@@ -60,6 +63,9 @@ export function SupabaseGuard({ children }: { children: ReactNode }) {
     }
     return <>{children}</>;
   }
+
+  // El facturador verifica su propio acceso local antes de mostrar ventas.
+  if (pathname === "/facturador") return <>{children}</>;
 
   // La pantalla inicial cubre la comprobación de sesión.
   if (loading) return null;

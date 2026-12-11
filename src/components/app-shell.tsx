@@ -29,6 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isLoginPage = pathname === "/login";
   // Recuentos tiene su propio acceso a la cámara para mantener la hoja abierta.
   const hideScanFab =
+    pathname.startsWith("/facturador") ||
     pathname.startsWith("/escanear") ||
     pathname.startsWith("/precio") ||
     pathname.startsWith("/tienda") ||
@@ -46,6 +47,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const t = window.setTimeout(() => void fireOpenAlerts(), 600);
     return () => window.clearTimeout(t);
   }, [ready, isLoginPage, fireOpenAlerts]);
+
+  useEffect(() => {
+    if (!ready || isLoginPage || !("serviceWorker" in navigator)) return;
+    let active = true;
+    const prepare = () => {
+      void navigator.serviceWorker.ready.then((registration) => {
+        if (active && navigator.onLine)
+          registration.active?.postMessage({ type: "PREPARE_FACTURADOR" });
+      });
+    };
+    prepare();
+    window.addEventListener("online", prepare);
+    return () => {
+      active = false;
+      window.removeEventListener("online", prepare);
+    };
+  }, [ready, isLoginPage]);
 
   useEffect(() => {
     if (!ready || isLoginPage || !("serviceWorker" in navigator)) return;

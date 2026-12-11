@@ -172,9 +172,13 @@ export default defineConfig(({ command, isPreview }) => ({
         if (this.environment.name !== "client") return;
         // Client asset hashes change whenever a new web version ships.
         const assets = Object.keys(bundle).filter(name => name.endsWith(".js")).sort();
-        this.emitFile({type: "asset", fileName: "vigia-version.json", source: JSON.stringify({
-          version: vigiaWebVersion || createHash("sha256").update(assets.join("\n")).digest("hex").slice(0, 20)
-        })});
+        const version = vigiaWebVersion || createHash("sha256").update(assets.join("\n")).digest("hex").slice(0, 20);
+        this.emitFile({ type: "asset", fileName: "vigia-version.json", source: JSON.stringify({ version }) });
+        const offlineAssets = Object.keys(bundle).filter((name) => /^assets\/[\w.-]+\.(js|css)$/.test(name));
+        this.emitFile({
+          type: "asset", fileName: "vigia-facturador.json",
+          source: JSON.stringify({ version, assets: offlineAssets.map((name) => "/" + name) }),
+        });
       },
     },
     pgliteBootstrapPlugin(),
