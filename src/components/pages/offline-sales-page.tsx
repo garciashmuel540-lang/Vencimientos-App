@@ -1,5 +1,5 @@
 import {
-  archiveRegisterSale, dropVerifiedLocalSale, importRegisterSales, listRegisterSales,
+  deleteRegisterSale, dropVerifiedLocalSale, importRegisterSales, listRegisterSales,
   markRegisterSalePosted, saveRegisterSale,
 } from "@/lib/vigia/register-sales";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -103,7 +103,7 @@ function SalesWorkspace({
   const legacyDraft = useRef<OfflineSale | undefined>(undefined);
   const restored = useRef(false);
   const pendingSave = useRef<OfflineSale | undefined>(undefined);
-  const [archiving, setArchiving] = useState<string>();
+  const [deleting, setDeleting] = useState<OfflineSale>();
 
   const [working, setWorking] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -681,35 +681,42 @@ function SalesWorkspace({
                   </p>
                 )
               )}
-              {sale.state === "posted" && (
-                <Button type="button" variant="ghost" className="text-bad" disabled={disabled}
-                  onClick={() => setArchiving(sale.id)}>
-                  <Trash2 /> Borrar de la lista
-                </Button>
-              )}
+              <Button type="button" variant="ghost" className="text-bad" disabled={disabled}
+                onClick={() => setDeleting(sale)}>
+                <Trash2 /> Eliminar venta
+              </Button>
             </details>
           ))}
         </section>
       </div>
 
-      <Dialog open={!!archiving} onOpenChange={(open) => { if (!open && !working) setArchiving(undefined); }}>
+      <Dialog open={!!deleting} onOpenChange={(open) => { if (!open && !working) setDeleting(undefined); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>¿Borrar esta venta de la lista?</DialogTitle>
-            <DialogDescription>El registro se conserva en Supabase. No se borra del sistema central.</DialogDescription>
+            <DialogTitle>¿Eliminar esta venta?</DialogTitle>
+            <DialogDescription>
+              Se eliminará de Vigía y de Supabase. No se puede deshacer.
+              {deleting?.state === "posted" && " Si ya se registró en el sistema central, anulala también ahí."}
+            </DialogDescription>
           </DialogHeader>
-          <Button type="button" variant="destructive" disabled={disabled || !archiving}
+          {deleting && <p className="text-sm font-medium">
+            {formatSaleDate(deleting.createdAt)} · {formatSaleMoney(saleTotal(deleting.lines))}
+          </p>}
+          <Button type="button" variant="outline" disabled={working} onClick={() => setDeleting(undefined)}>
+            Cancelar
+          </Button>
+          <Button type="button" variant="destructive" disabled={disabled || !deleting}
             onClick={() => {
-              if (!archiving) return;
-              const id = archiving;
+              if (!deleting) return;
+              const id = deleting.id;
               void run(async () => {
-                await archiveRegisterSale(owner, id);
+                await deleteRegisterSale(id);
                 setEntries((all) => (all ?? []).filter((entry) => entry.id !== id));
-                setArchiving(undefined);
-                toast.success("Venta quitada de la lista.");
+                setDeleting(undefined);
+                toast.success("Venta eliminada de Vigía.");
               });
             }}>
-            Borrar de la lista
+            Eliminar venta
           </Button>
         </DialogContent>
       </Dialog>
