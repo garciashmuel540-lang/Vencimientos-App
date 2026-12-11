@@ -1,5 +1,8 @@
+import {
+  archiveRegisterSale, dropVerifiedLocalSale, importRegisterSales, listRegisterSales,
+  markRegisterSalePosted, saveRegisterSale,
+} from "@/lib/vigia/register-sales";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { liveQuery } from "dexie";
 import { Download, Minus, Plus, ScanBarcode, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
@@ -18,18 +21,15 @@ import { getCatalogSearchIndex } from "@/lib/vigia/catalog-search";
 import { getDb } from "@/lib/vigia/db";
 import {
   calculateSaleCash,
-  editSaleDraft,
   formatCashReceived,
   formatSaleDate,
   formatSaleMoney,
-  markOfflineSalePosted,
   offlineSalesCsv,
-  rememberedSalesOwner,
   parseCashCents,
   readSaleRate,
   saleRateKey,
   saleTotal,
-  saveOfflineSale,
+  validSaleLine,
   updateSaleRate,
   type CashCurrency,
   type OfflineSale,
@@ -53,25 +53,21 @@ function OfflineStatusLight({ state, label }: { state: ReturnType<typeof offline
 
 export function OfflineSalesPage() {
   const { user, loading, isAdmin } = useSupabaseAuth();
-  const [savedOwner, setSavedOwner] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   useEffect(() => {
     const update = () => {
-      setSavedOwner(rememberedSalesOwner());
       setOnline(navigator.onLine);
     };
     update();
-    window.addEventListener("storage", update);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     return () => {
-      window.removeEventListener("storage", update);
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
   }, [user?.id]);
-  if (loading && (!savedOwner || online)) return <p className="p-4">Abriendo el facturador…</p>;
-  const owner = user?.id ?? (online ? null : savedOwner);
+  if (loading) return <p className="p-4">Abriendo el facturador…</p>;
+  const owner = user?.id;
   if (!owner)
     return (
       <main className="grid gap-3 p-4">
@@ -79,7 +75,7 @@ export function OfflineSalesPage() {
           <h1 className="font-display text-2xl">{offlineSalesTitle}</h1>
           <OfflineStatusLight state="problem" label="Iniciá sesión para preparar el facturador." />
         </div>
-        <p>Iniciá sesión con conexión en este dispositivo para preparar el facturador.</p>
+        <p>Iniciá sesión con conexión para acceder a tus ventas en Supabase.</p>
         <Button asChild>
           <a href="/login">Iniciar sesión</a>
         </Button>
@@ -100,6 +96,15 @@ function SalesWorkspace({
   const openMenu = useSidebarStore((store) => store.setOpen);
   const [entries, setEntries] = useState<OfflineSale[] | null>(null);
   const [readError, setReadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [legacyWarning, setLegacyWarning] = useState(false);
+  const [draft, setDraft] = useState<OfflineSale>();
+  const draftRef = useRef<OfflineSale | undefined>(undefined);
+  const legacyDraft = useRef<OfflineSale | undefined>(undefined);
+  const restored = useRef(false);
+  const pendingSave = useRef<OfflineSale | undefined>(undefined);
+  const [archiving, setArchiving] = useState<string>();
+
   const [working, setWorking] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const mutation = useRef(false);
@@ -125,60 +130,36 @@ function SalesWorkspace({
   const [confirming, setConfirming] = useState<OfflineSale>();
   const [reference, setReference] = useState("");
   const [showPosted, setShowPosted] = useState(false);
-  const [offlineReady, setOfflineReady] = useState<boolean>();
-
   useEffect(() => {
-    const subscription = liveQuery(() =>
-      getDb().sales.where("owner").equals(owner).toArray(),
-    ).subscribe({
-      next: (rows) => setEntries(rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))),
-      error: () => setReadError(true),
-    });
-    return () => {
-      request.current++;
-      subscription.unsubscribe();
-    };
-  }, [owner]);
-
-  useEffect(() => {
-    if (!("serviceWorker" in navigator)) {
-      setOfflineReady(false);
+    if (!online) {
+      setEntries(null);
       return;
     }
     let active = true;
-    let clearAttempt = () => {};
-    function prepare() {
-      clearAttempt();
-      const channel = new MessageChannel();
-      let done = false;
-      const timeout = window.setTimeout(() => {
-        if (!done && active) setOfflineReady(false);
-      }, 20_000);
-      const finish = () => {
-        done = true;
-        window.clearTimeout(timeout);
-        channel.port1.close();
-      };
-      clearAttempt = finish;
-      channel.port1.onmessage = (event) => {
-        if (active && !done) setOfflineReady(event.data === true);
-        finish();
-      };
-      void navigator.serviceWorker.ready.then((registration) => {
-        if (active && !done) registration.active?.postMessage({ type: "PREPARE_FACTURADOR" }, [channel.port2]);
-      }).catch(() => {
-        if (active && !done) setOfflineReady(false);
-        finish();
+    setReadError(false);
+    void (async () => {
+      let migrationFailed = false;
+      const recovered = await importRegisterSales(owner).catch(() => {
+        migrationFailed = true;
+        return undefined;
       });
-    }
-    prepare();
-    window.addEventListener("online", prepare);
-    return () => {
-      active = false;
-      clearAttempt();
-      window.removeEventListener("online", prepare);
-    };
-  }, []);
+      const sales = await listRegisterSales(owner);
+      if (!active) return;
+      setLegacyWarning(migrationFailed);
+      if (!migrationFailed && !restored.current) {
+        legacyDraft.current = recovered;
+        if (recovered && !draftRef.current) {
+          draftRef.current = recovered;
+          setDraft(recovered);
+        }
+        restored.current = true;
+      }
+      setEntries(sales);
+    })().catch(() => { if (active) setReadError(true); });
+    return () => { active = false; };
+  }, [owner, online, loadAttempt]);
+
+  useEffect(() => () => { request.current++; }, []);
 
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
@@ -188,9 +169,8 @@ function SalesWorkspace({
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  const status = offlineSalesStatus({ storageReady: entries !== null, offlineReady, storageError: readError, saveError });
+  const status = offlineSalesStatus({ storageReady: entries !== null, offlineReady: online ? entries !== null ? true : undefined : false, storageError: readError, saveError });
 
-  const draft = entries?.find((sale) => sale.state === "draft");
   const lines = draft?.lines ?? [];
   const total = saleTotal(lines);
   const receivedCents = parseCashCents(received);
@@ -201,7 +181,40 @@ function SalesWorkspace({
   const sales = entries?.filter((sale) => sale.state !== "draft") ?? [];
   const pending = sales.filter((sale) => sale.state === "pending");
   const visibleSales = showPosted ? sales : pending;
-  const disabled = working || readError || entries === null;
+  const disabled = !online || working || readError || entries === null;
+
+  async function editDraft(change: (lines: SaleLine[]) => SaleLine[]) {
+    if (pendingSave.current) throw new Error("Primero confirmá la venta pendiente tocando Guardar venta de nuevo.");
+    const next = change(draftRef.current?.lines ?? []);
+    if (next.length > 150 || next.some((line) => !validSaleLine(line)))
+      throw new Error("Revisá las cantidades y precios de la venta.");
+    const value: OfflineSale = { id: "draft", owner, state: "draft", lines: next,
+      createdAt: draftRef.current?.createdAt ?? new Date().toISOString() };
+    draftRef.current = value;
+    setDraft(value);
+  }
+
+  async function saveCurrentSale() {
+    if (!pendingSave.current && (!cash || !lines.length || cash.changeCents < 0)) return;
+    const input: OfflineSale = pendingSave.current ?? {
+      id: crypto.randomUUID(), owner, createdAt: new Date().toISOString(),
+      state: "pending", payment: "Efectivo", cash, lines,
+    };
+    pendingSave.current = input;
+    const saved = await saveRegisterSale(input);
+    const old = legacyDraft.current;
+    pendingSave.current = undefined;
+    draftRef.current = undefined;
+    legacyDraft.current = undefined;
+    setDraft(undefined);
+    setEntries((all) => [saved, ...(all ?? []).filter((entry) => entry.id !== saved.id)]);
+    setReceived("");
+    setCurrency("NIO");
+    toast.success("Venta guardada en Supabase.");
+    if (old) await dropVerifiedLocalSale(old).catch(() => {
+      toast.error("La venta quedó en Supabase. No se pudo retirar el borrador anterior.");
+    });
+  }
 
   async function run(action: () => Promise<void>) {
     if (mutation.current || disabled) return;
@@ -213,7 +226,7 @@ function SalesWorkspace({
     } catch (error) {
       setSaveError(true);
       toast.error(
-        error instanceof Error ? error.message : "No se pudo guardar en este dispositivo.",
+        error instanceof Error ? error.message : "No se pudo guardar en Supabase.",
       );
     } finally {
       mutation.current = false;
@@ -229,7 +242,7 @@ function SalesWorkspace({
     editingId?: string,
   ) {
     const unitCents = Math.round(price * 100);
-    await editSaleDraft(owner, (current) => {
+    await editDraft((current) => {
       if (editingId)
         return current.map((line) =>
           line.id === editingId ? { id: line.id, barcode, name, unitCents, quantity } : line,
@@ -310,10 +323,18 @@ function SalesWorkspace({
     <main>
       <PageHeader title={offlineSalesTitle} titleAdornment={<OfflineStatusLight {...status} />} onMenuClick={() => openMenu(true)} />
       <div className="grid gap-4 px-4 pb-4">
-        {readError && (
-          <p role="alert" className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
-            No se pudo abrir el registro local. Volvé a abrir Vigía para reintentar.
-          </p>
+        {!online && <p role="alert" className="text-sm text-bad">Conectate a internet para guardar o consultar ventas en Supabase.</p>}
+        {readError && online && (
+          <div role="alert" className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
+            No se pudo cargar el registro en Supabase.
+            <Button type="button" variant="ghost" onClick={() => setLoadAttempt((n) => n + 1)}>Reintentar</Button>
+          </div>
+        )}
+        {legacyWarning && online && (
+          <div className="rounded-lg bg-warn-soft p-3 text-sm text-warn">
+            Quedaron ventas anteriores sin verificar. No se borraron del dispositivo.
+            <Button type="button" variant="ghost" onClick={() => setLoadAttempt((n) => n + 1)}>Reintentar copia</Button>
+          </div>
         )}
         <section aria-label="Venta en curso" className="neu-panel grid gap-3 rounded-xl p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -448,7 +469,7 @@ function SalesWorkspace({
                         aria-label={`Restar una unidad de ${line.name}`}
                         onClick={() =>
                           void run(() =>
-                            editSaleDraft(owner, (rows) =>
+                            editDraft((rows) =>
                               rows.map((row) =>
                                 row.id === line.id ? { ...row, quantity: row.quantity - 1 } : row,
                               ),
@@ -466,7 +487,7 @@ function SalesWorkspace({
                         aria-label={`Sumar una unidad de ${line.name}`}
                         onClick={() =>
                           void run(() =>
-                            editSaleDraft(owner, (rows) =>
+                            editDraft((rows) =>
                               rows.map((row) =>
                                 row.id === line.id ? { ...row, quantity: row.quantity + 1 } : row,
                               ),
@@ -486,7 +507,7 @@ function SalesWorkspace({
                         aria-label={`Quitar ${line.name}`}
                         onClick={() =>
                           void run(() =>
-                            editSaleDraft(owner, (rows) => rows.filter((row) => row.id !== line.id)),
+                            editDraft((rows) => rows.filter((row) => row.id !== line.id)),
                           )
                         }
                       >
@@ -511,6 +532,7 @@ function SalesWorkspace({
                 Moneda
                 <select
                   value={currency}
+                  disabled={Boolean(pendingSave.current)}
                   onChange={(event) => {
                     setCurrency(event.target.value as CashCurrency);
                     setReceived("");
@@ -528,6 +550,7 @@ function SalesWorkspace({
                   className="min-w-0 tabular-nums"
                   maxLength={18}
                   value={received}
+                  disabled={Boolean(pendingSave.current)}
                   onChange={(event) => setReceived(event.target.value)}
                   placeholder="0.00"
                 />
@@ -548,18 +571,14 @@ function SalesWorkspace({
               </p>
             )}
           </div>
+          {pendingSave.current && !working && (
+            <p role="status" className="text-sm text-warn">
+              No se confirmó el guardado. Reintentá la misma venta sin volver a ingresarla.
+            </p>
+          )}
           <Button
-            disabled={disabled || !lines.length || !cash || cash.changeCents < 0}
-            onClick={() => {
-              if (!cash) return;
-              void run(async () => {
-                if (await saveOfflineSale(owner, cash, total, rate)) {
-                  setReceived("");
-                  setCurrency("NIO");
-                  toast.success("Venta guardada como pendiente.");
-                }
-              });
-            }}
+            disabled={disabled || (!pendingSave.current && (!lines.length || !cash || cash.changeCents < 0))}
+            onClick={() => void run(saveCurrentSale)}
           >
             Guardar venta
           </Button>
@@ -662,10 +681,38 @@ function SalesWorkspace({
                   </p>
                 )
               )}
+              {sale.state === "posted" && (
+                <Button type="button" variant="ghost" className="text-bad" disabled={disabled}
+                  onClick={() => setArchiving(sale.id)}>
+                  <Trash2 /> Borrar de la lista
+                </Button>
+              )}
             </details>
           ))}
         </section>
       </div>
+
+      <Dialog open={!!archiving} onOpenChange={(open) => { if (!open && !working) setArchiving(undefined); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>¿Borrar esta venta de la lista?</DialogTitle>
+            <DialogDescription>El registro se conserva en Supabase. No se borra del sistema central.</DialogDescription>
+          </DialogHeader>
+          <Button type="button" variant="destructive" disabled={disabled || !archiving}
+            onClick={() => {
+              if (!archiving) return;
+              const id = archiving;
+              void run(async () => {
+                await archiveRegisterSale(owner, id);
+                setEntries((all) => (all ?? []).filter((entry) => entry.id !== id));
+                setArchiving(undefined);
+                toast.success("Venta quitada de la lista.");
+              });
+            }}>
+            Borrar de la lista
+          </Button>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={scanning} onOpenChange={setScanning}>
         <DialogContent className="max-h-[85dvh] overflow-auto">
@@ -854,9 +901,14 @@ function SalesWorkspace({
               onSubmit={(event) => {
                 event.preventDefault();
                 void run(async () => {
-                  const changed = await markOfflineSalePosted(owner, confirming.id, reference);
+                  const changed = await markRegisterSalePosted(owner, confirming.id, reference);
                   setConfirming(undefined);
-                  if (changed) toast.success("Venta marcada como ingresada.");
+                  if (changed) {
+                    setEntries((all) => (all ?? []).map((entry) => entry.id === changed.id ? changed : entry));
+                    toast.success("Venta marcada como ingresada.");
+                  } else {
+                    setEntries(await listRegisterSales(owner));
+                  }
                 });
               }}
             >
