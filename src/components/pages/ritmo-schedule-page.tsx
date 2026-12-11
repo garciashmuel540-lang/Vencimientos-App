@@ -5,6 +5,7 @@ import {
   ClipboardList,
   History,
   ListChecks,
+  Lock,
   Moon,
   RefreshCw,
   Sun,
@@ -73,6 +74,27 @@ const sections = [
   { id: "allowance", title: "Viáticos", icon: Wallet },
 ] as const;
 type Section = (typeof sections)[number]["id"];
+
+export function ScheduleSections({ selected, onSelect, restricted = false }: {
+  selected: Section;
+  onSelect: (id: Section, title: string) => void;
+  restricted?: boolean;
+}) {
+  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"
+    role="group" aria-label="Apartados del horario">
+    {sections.map(({id,title,icon:Icon}) => (
+      <button key={id} type="button" aria-pressed={id === selected}
+        aria-haspopup={restricted && id !== "schedule" ? "dialog" : undefined}
+        className={cn("flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium",
+          id === selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted")}
+        onClick={() => onSelect(id,title)}>
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+        <span className="flex-1">{title}</span>
+        {restricted && id !== "schedule" && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      </button>
+    ))}
+  </div>;
+}
 
 interface ActiveRitmoConnection {
   access: RitmoSession;
@@ -418,29 +440,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
         {schedule && (
           <>
             <EmployeeShiftPublish key={schedule.store} schedule={schedule} owner={owner} />
-            <div
-              className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"
-              role="group"
-              aria-label="Apartados del horario"
-            >
-              {sections.map(({ id, title, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={cn(
-                    "flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium",
-                    id === section
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card hover:bg-muted",
-                  )}
-                  aria-pressed={id === section}
-                  onClick={() => setSection(id)}
-                >
-                  <Icon className="size-4 shrink-0" aria-hidden="true" />
-                  {title}
-                </button>
-              ))}
-            </div>
+            <ScheduleSections selected={section} onSelect={setSection} />
             {usesWeek && (
               <Card className="grid min-w-0 gap-3 p-3">
                 <div className="grid gap-1.5">

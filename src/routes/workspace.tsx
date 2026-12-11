@@ -1,3 +1,4 @@
+import { AdminOnlyNotice } from "@/components/admin-only-notice";
 import { WorkspaceCollaboratorPortal } from "@/components/workspace-collaborator-portal";
 import { collaboratorWorkspaceUrl } from "@/lib/vigia/workspace-collaborator-portal";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
@@ -12,6 +13,7 @@ import {
   ExternalLink,
   FileText,
   LogIn,
+  Lock,
   LayoutDashboard,
   Map as MapIcon,
   MessageCircle,
@@ -45,7 +47,7 @@ const sections = [
       { path: "/dashboard", label: "Pizarra y chat", icon: LayoutDashboard },
       { path: "/checklist", label: "Checklist de actividades", icon: ClipboardCheck },
       { path: "/checklist-agentes", label: "Checklist de agentes AM-PM", icon: ClipboardList },
-      { href: marcajeUrl, label: "Marcaje AMPM", icon: Clock3 },
+      { href: marcajeUrl, label: "Marcaje AMPM · Entrada y salida", icon: Clock3 },
       { path: "/localizacion", label: "Consultar asistencia", icon: ClipboardList },
       { path: "/quejas", label: "Quejas de clientes", icon: MessageCircle },
     ],
@@ -75,6 +77,7 @@ export const Route = createFileRoute("/workspace")({ component: WorkspacePage })
 function WorkspacePage() {
   const { isAdmin, user, loading } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((state) => state.setOpen);
+  const [restricted, setRestricted] = useState<string>();
   const [portal, setPortal] = useState<{path: string; owner: string}>();
   const [mobileAvailable, setMobileAvailable] = useState(false);
   const [mobile, setMobile] = useState(false);
@@ -94,10 +97,6 @@ function WorkspacePage() {
     <Link to="/login" className={shortcutClass}>Iniciá sesión en Vigía</Link>
   </main>;
 
-  const visibleSections = isAdmin ? sections : sections.flatMap((section) => {
-    const links = section.links.filter((link) => collaboratorWorkspaceUrl(link.path));
-    return links.length ? [{...section,links}] : [];
-  });
   return (
     <main>
       <PageHeader
@@ -141,7 +140,7 @@ function WorkspacePage() {
             </Link>
           </section>
         )}
-        {visibleSections.map(({ title, links }) => (
+        {sections.map(({ title, links }) => (
           <section key={title} className="neu-panel rounded-xl p-3">
             <h2 className="px-2 pb-2 text-sm font-semibold text-muted-foreground">{title}</h2>
             <ul className="grid gap-1 sm:grid-cols-2">
@@ -185,11 +184,16 @@ function WorkspacePage() {
                       <span>{label}</span>
                     </Link>
                   ) : !isAdmin ? (
-                    <button type="button" className={shortcutClass + " w-full text-left"}
-                      onClick={() => { if (path && collaboratorWorkspaceUrl(path)) setPortal({path,owner:user.id}); }}>
+                    <button type="button" aria-haspopup="dialog" className={shortcutClass + " w-full text-left"}
+                      onClick={() => {
+                        if (path && collaboratorWorkspaceUrl(path)) setPortal({path,owner:user.id});
+                        else setRestricted(label);
+                      }}>
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
                       <span className="flex-1">{label}</span>
-                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      {collaboratorWorkspaceUrl(path)
+                        ? <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                        : <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
                     </button>
                   ) : (
                     <WorkspacePortalLink path={path} className={shortcutClass}>
@@ -207,6 +211,7 @@ function WorkspacePage() {
           </section>
         ))}
       </div>
+      {!isAdmin && restricted && <AdminOnlyNotice section={restricted} onClose={() => setRestricted(undefined)} />}
       {!isAdmin && portal?.owner === user.id && (
         <WorkspaceCollaboratorPortal key={portal.path} path={portal.path} onClose={() => setPortal(undefined)} />
       )}

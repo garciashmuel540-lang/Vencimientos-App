@@ -1,6 +1,7 @@
+import { AdminOnlyNotice } from "@/components/admin-only-notice";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { DailyShiftList } from "@/components/pages/ritmo-schedule-page";
+import { DailyShiftList, ScheduleSections } from "@/components/pages/ritmo-schedule-page";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,6 +15,7 @@ const dayLabel = (key: string) => dayFormat.format(new Date(key+"T00:00:00Z"));
 export function TeamShiftPage({ weekly = false }: { weekly?: boolean }) {
   const menu = useSidebarStore((state) => state.setOpen);
   const today = ritmoToday();
+  const [restricted,setRestricted] = useState<string>();
   const [data,setData] = useState<TeamSchedule | null>();
   const [error,setError] = useState(false);
   const [revision,setRevision] = useState(0);
@@ -44,6 +46,8 @@ export function TeamShiftPage({ weekly = false }: { weekly?: boolean }) {
       onMenuClick={() => menu(true)} />
     <div className="grid gap-4 px-4 pb-8">
       <Button type="button" variant="outline" className="justify-self-start" onClick={() => setRevision((n)=>n+1)}>Volver a consultar</Button>
+      {weekly && <ScheduleSections selected="schedule" restricted
+        onSelect={(id,title)=>{ if (id !== "schedule") setRestricted(title); }} />}
       <Card className="grid gap-3 p-3 sm:p-4">
         <h2 className="text-xl font-bold">{weekly ? "Turnos por día" : "Horario de hoy"}</h2>
         {data && <p className="text-sm text-muted-foreground">RITMO · {data.store}</p>}
@@ -74,5 +78,6 @@ export function TeamShiftPage({ weekly = false }: { weekly?: boolean }) {
         </Button>
       </Card>
     </div>
+    {restricted && <AdminOnlyNotice section={restricted} onClose={() => setRestricted(undefined)} />}
   </main>;
 }
