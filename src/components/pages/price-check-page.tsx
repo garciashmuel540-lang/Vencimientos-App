@@ -591,7 +591,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
                           </>
                         ) : (
                           <dd className="text-sm text-muted-foreground">
-                            {checkingPromotion ? "Verificando…" : "Sin promo registrada"}
+                            {checkingPromotion ? "Verificando…" : promotionsChecked === undefined ? "Promoción sin verificar" : "Sin promo registrada"}
                           </dd>
                         )}
                       </div>

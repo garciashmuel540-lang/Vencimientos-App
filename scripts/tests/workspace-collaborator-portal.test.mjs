@@ -6,7 +6,8 @@ import {
 
 test("solo abre direcciones previstas del portal oficial", () => {
   assert.equal(collaboratorWorkspaceUrl("/dashboard"),"https://workspace-app-63o.pages.dev/pizarra-agentes");
-  for (const path of ["/localizacion","/comprobantes","//example.org","/dashboard?x=1","https://other.org",undefined])
+  assert.equal(collaboratorWorkspaceUrl("/localizacion"),"https://workspace-app-63o.pages.dev/localizacion");
+  for (const path of ["/comprobantes","//example.org","/dashboard?x=1","https://other.org",undefined])
     assert.equal(collaboratorWorkspaceUrl(path),null);
 });
 test("no navega si el navegador no aísla la sesión", () => {

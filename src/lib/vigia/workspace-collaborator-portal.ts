@@ -4,6 +4,8 @@ const destinations: Readonly<Record<string,string>> = {
   "/": "/login",
   "/dashboard": "/pizarra-agentes",
   "/checklist": "/checklist-agentes",
+  "/checklist-agentes": "/checklist-agentes",
+  "/localizacion": "/localizacion",
   "/food-service": "/food-service",
   "/promos-tienda": "/promos-tienda",
   "/cambios-precio": "/cambios-precio",
