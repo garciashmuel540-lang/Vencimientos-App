@@ -221,7 +221,7 @@ function WorkspacePricesPage() {
             />
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="rememberWorkspace" className="size-4 accent-primary" />
-              Mantener la sesión en este dispositivo de confianza
+              Recordar esta conexión al volver a mi cuenta
             </label>
             <Button type="submit" disabled={busy}>
               {checkingConnection ? "Verificar y conectar" : "Conectar y consultar"}

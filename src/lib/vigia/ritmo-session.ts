@@ -1,8 +1,12 @@
 import type { RitmoConnection } from "./ritmo";
 
+import {
+  connectionLocations as locations, connectionOwner, readConnection, removeConnection, writeConnection,
+  type StorageName as Location,
+} from "./account-connections.ts";
+
 const key = "vigia-ritmo-session-v1";
-const locations = ["sessionStorage", "localStorage"] as const;
-type Location = (typeof locations)[number];
+
 
 export interface SavedRitmoSession extends RitmoConnection {
   owner: string;
@@ -10,65 +14,50 @@ export interface SavedRitmoSession extends RitmoConnection {
   store?: string;
 }
 
-function read(location: Location) {
-  try {
-    const raw = window[location].getItem(key);
-    if (!raw) return null;
-    const saved: unknown = JSON.parse(raw);
-    if (
-      !saved ||
-      typeof saved !== "object" ||
-      !("owner" in saved) ||
-      typeof saved.owner !== "string" ||
-      !("email" in saved) ||
-      typeof saved.email !== "string" ||
-      !("refreshToken" in saved) ||
-      typeof saved.refreshToken !== "string" ||
-      !saved.owner ||
-      !saved.email ||
-      !saved.refreshToken
-    ) {
-      return null;
-    }
-    return {
-      owner: saved.owner, email: saved.email, refreshToken: saved.refreshToken, location,
-      store: "store" in saved && typeof saved.store === "string" ? saved.store : undefined,
-    };
-  } catch {
-    // Browser privacy settings may make storage unavailable.
+function read(location: Location, owner: string) {
+  const saved = readConnection(location, key, owner);
+  if (
+    !saved ||
+    typeof saved !== "object" ||
+    !("owner" in saved) ||
+    typeof saved.owner !== "string" ||
+    !("email" in saved) ||
+    typeof saved.email !== "string" ||
+    !("refreshToken" in saved) ||
+    typeof saved.refreshToken !== "string" ||
+    !saved.owner ||
+    !saved.email ||
+    !saved.refreshToken
+  ) {
     return null;
   }
+  return {
+    owner: saved.owner, email: saved.email, refreshToken: saved.refreshToken, location,
+    store: "store" in saved && typeof saved.store === "string" ? saved.store : undefined,
+  };
 }
 
 function write(owner: string, { email, refreshToken }: RitmoConnection, location: Location, store?: string) {
-  try {
-    window[location].setItem(key, JSON.stringify({ owner, email, refreshToken, store }));
-    return { owner, email, refreshToken, location, store };
-  } catch {
-    return null;
-  }
+  return writeConnection(location, key, { owner, email, refreshToken, store })
+    ? { owner, email, refreshToken, location, store }
+    : null;
 }
 
 export function readRitmoSession(owner: string): SavedRitmoSession | null {
+  const active = connectionOwner();
+  if (active?.id !== owner || !active.isAdmin) return null;
   for (const location of locations) {
-    const saved = read(location);
+    const saved = read(location, owner);
     if (saved?.owner === owner) return saved;
   }
   return null;
 }
 
-export function disconnectRitmoSession(owner?: string, expectedToken?: string) {
+export function disconnectRitmoSession(owner = connectionOwner()?.id, expectedToken?: string) {
+  if (!owner || connectionOwner()?.id !== owner) return;
   for (const location of locations) {
-    if (owner !== undefined) {
-      const saved = read(location);
-      if (saved?.owner !== owner) continue;
-      if (expectedToken !== undefined && saved.refreshToken !== expectedToken) continue;
-    }
-    try {
-      window[location].removeItem(key);
-    } catch {
-      // Clear the other storage area if this one is unavailable.
-    }
+    if (expectedToken === undefined || read(location, owner)?.refreshToken === expectedToken)
+      removeConnection(location, key, owner);
   }
 }
 
@@ -77,15 +66,24 @@ export function saveRitmoSession(
   connection: RitmoConnection,
   rememberOnDevice: boolean,
 ) {
-  disconnectRitmoSession(owner);
-  return (
-    (rememberOnDevice ? write(owner, connection, "localStorage") : null) ??
-    write(owner, connection, "sessionStorage")
-  );
+  const active = connectionOwner();
+  if (active?.id !== owner || !active.isAdmin) return null;
+  if (rememberOnDevice) {
+    const saved = write(owner, connection, "localStorage");
+    if (saved) {
+      removeConnection("sessionStorage", key, owner);
+      return saved;
+    }
+  }
+  const saved = write(owner, connection, "sessionStorage");
+  if (saved) removeConnection("localStorage", key, owner);
+  return saved;
 }
 
 export function replaceRitmoSession(previous: SavedRitmoSession, connection: RitmoConnection) {
-  const current = read(previous.location);
+  const active = connectionOwner();
+  if (active?.id !== previous.owner || !active.isAdmin) return null;
+  const current = read(previous.location, previous.owner);
   if (
     current?.owner !== previous.owner ||
     current.email !== previous.email ||

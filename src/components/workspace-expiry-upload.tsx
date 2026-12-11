@@ -120,7 +120,7 @@ export function WorkspaceExpiryUpload({ products, ownerId }: { products: Product
         setAgentSession(agent);
         await load(agent);
       } else {
-        await connectWorkspacePrices(username, password);
+        await connectWorkspacePrices(username, password, form.has("rememberAgent"));
         await load();
       }
     });
@@ -179,10 +179,10 @@ export function WorkspaceExpiryUpload({ products, ownerId }: { products: Product
                 autoComplete="current-password"
                 required
               />
-              {uploadingAsAgent && ownerId && (
+              {ownerId && (
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" name="rememberAgent" defaultChecked className="size-4 accent-primary" />
-                  Recordar este dispositivo
+                  <input type="checkbox" name="rememberAgent" className="size-4 accent-primary" />
+                  Recordar esta conexión al volver a mi cuenta
                 </label>
               )}
               <Button type="submit">

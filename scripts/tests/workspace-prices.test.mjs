@@ -1,3 +1,4 @@
+import { setConnectionOwner } from "../../src/lib/vigia/account-connections.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
@@ -44,10 +45,13 @@ const { applyWorkspacePriceChanges, checkConsumerPrice, connectWorkspacePrices, 
 
 const adminAccount = { owner: "owner", access: "administrator", username: "ampm74", workspaceRole: "gerente_tienda" };
 const adminUser = { id: "owner", app_metadata: { vigia_role: "admin" } };
-const setTestUser = (user = adminUser) => useTestVigiaAuth({ auth: {
-  getSession: async () => ({ data: { session: { user } } }),
-  getUser: async () => ({ data: { user } }),
-} });
+const setTestUser = (user = adminUser) => {
+  setConnectionOwner(user);
+  useTestVigiaAuth({ auth: {
+    getSession: async () => ({ data: { session: { user } } }),
+    getUser: async () => ({ data: { user } }),
+  } });
+};
 test.beforeEach(() => setTestUser());
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
@@ -206,24 +210,24 @@ test("la sesión de agente se recuerda solo para su usuario y se borra al vencer
   globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
   t.after(() => { delete globalThis.window; });
   await connectWorkspacePrices("example-user", "example-password", true);
-  assert.ok(saveWorkspaceExpiryAgent("vigia-user", agent));
+  assert.ok(saveWorkspaceExpiryAgent("owner", agent));
   window.sessionStorage = fakeStorage();
-  assert.deepEqual(workspaceExpiryAgentSession("vigia-user"), agent);
+  assert.deepEqual(workspaceExpiryAgentSession("owner"), agent);
   assert.equal(workspaceExpiryAgentSession("another-user"), null);
 
   const load = () => requestWorkspaceTable("tiendas", new URLSearchParams(), agent.token, undefined, "agent");
   await assert.rejects(load());
-  assert.deepEqual(workspaceExpiryAgentSession("vigia-user"), agent);
+  assert.deepEqual(workspaceExpiryAgentSession("owner"), agent);
   status = 401;
   await assert.rejects(load(), WorkspaceAgentSessionExpired);
-  assert.equal(workspaceExpiryAgentSession("vigia-user"), null);
+  assert.equal(workspaceExpiryAgentSession("owner"), null);
   assert.equal(workspacePriceSession(), "admin-token");
 
-  saveWorkspaceExpiryAgent("vigia-user", { ...agent, token: "new-token" });
+  saveWorkspaceExpiryAgent("owner", { ...agent, token: "new-token" });
   await assert.rejects(load(), WorkspaceAgentSessionExpired);
-  assert.equal(workspaceExpiryAgentSession("vigia-user")?.token, "new-token");
+  assert.equal(workspaceExpiryAgentSession("owner")?.token, "new-token");
   disconnectWorkspaceExpiryAgent();
-  assert.equal(workspaceExpiryAgentSession("vigia-user"), null);
+  assert.equal(workspaceExpiryAgentSession("owner"), null);
 });
 
 test("la cuenta de escritura se liga al token activo y al dueño de Vigía", (t) => {
@@ -416,4 +420,37 @@ test("promos de colaboradores: solo la consulta de promociones y sin ofertas de 
   denied=true;
   await assert.rejects(readWorkspacePromotionsPage("promo-test"));
   assert.equal(workspacePriceSession(),"promo-test");
+});
+
+test("Workspace recuerda precios, promos y agente por dueño, rol y tienda activos", (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => { setConnectionOwner(null); delete globalThis.window; });
+  const employee = { id: "employee", app_metadata: { rmh_store: "A74" } };
+  const employeeAccount = { owner: employee.id, access: "employee", username: "PM74", workspaceRole: "turno_pm" };
+  const agent = { token: "agent-admin", storeCode: "AMPM74" };
+  window.localStorage.setItem("vigia-workspace-price-session", JSON.stringify({ ...adminAccount, token: "legacy" }));
+  assert.equal(workspacePriceSession(), "legacy");
+  assert.ok(saveWorkspaceExpiryAgent(adminUser.id, agent));
+  setConnectionOwner(null);
+  assert.equal(workspacePriceSession(), null);
+  assert.equal(workspaceExpiryAgentSession(adminUser.id), null);
+  setConnectionOwner(employee);
+  assert.equal(workspaceStoreAccount(adminUser.id), null);
+  assert.equal(saveWorkspacePriceSession("admin-token", true, adminAccount), false);
+  assert.ok(saveWorkspacePriceSession("employee-token", true, employeeAccount));
+  assert.equal(workspacePriceSession(), "employee-token");
+  assert.equal(workspaceNoticeAccount(employee.id), null);
+  setConnectionOwner({ ...employee, app_metadata: { rmh_store: "A75" } });
+  assert.equal(workspacePriceSession(), null);
+  setConnectionOwner(adminUser);
+  assert.equal(workspacePriceSession(), "legacy");
+  assert.deepEqual(workspaceExpiryAgentSession(adminUser.id), agent);
+  disconnectWorkspacePrices();
+  disconnectWorkspaceExpiryAgent();
+  assert.ok(saveWorkspacePriceSession("temporary", false, adminAccount));
+  setConnectionOwner(null);
+  setConnectionOwner(adminUser);
+  assert.equal(workspacePriceSession(), null);
+  setConnectionOwner(employee);
+  assert.equal(workspacePriceSession(), "employee-token");
 });

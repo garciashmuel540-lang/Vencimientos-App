@@ -1,3 +1,4 @@
+import { setConnectionOwner } from "../../src/lib/vigia/account-connections.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -19,7 +20,8 @@ function testBrowser(t) {
   };
   const browser = { localStorage: storage(), sessionStorage: storage() };
   globalThis.window = browser;
-  t.after(() => delete globalThis.window);
+  setConnectionOwner({ id: "vigia-owner", app_metadata: { vigia_role: "admin" } });
+  t.after(() => { setConnectionOwner(null); delete globalThis.window; });
   return { browser, storage };
 }
 
@@ -68,5 +70,36 @@ test("funciona en la pestaña cuando el navegador bloquea el recuerdo persistent
   assert.equal(saveRitmoSession("vigia-owner", connection, true)?.location, "sessionStorage");
   assert.equal(readRitmoSession("vigia-owner")?.refreshToken, "first-token");
   disconnectRitmoSession();
+  assert.equal(readRitmoSession("vigia-owner"), null);
+});
+
+test("vuelve a Horarios con la tienda recordada sin entregar la sesión a otro perfil", (t) => {
+  const { browser, storage } = testBrowser(t);
+  const admin = (id) => ({ id, app_metadata: { vigia_role: "admin" } });
+  // Recognize the format already present on phones without requiring a new login.
+  browser.localStorage.setItem("vigia-ritmo-session-v1",
+    JSON.stringify({ ...connection, owner: "vigia-owner", store: "AMPM74" }));
+  setConnectionOwner(null);
+  assert.equal(readRitmoSession("vigia-owner"), null);
+  setConnectionOwner(admin("otra-cuenta"));
+  assert.equal(readRitmoSession("vigia-owner"), null);
+  saveRitmoSession("otra-cuenta", { ...connection, refreshToken: "other" }, true);
+  setConnectionOwner({ id: "vigia-owner" });
+  assert.equal(readRitmoSession("vigia-owner"), null);
+  setConnectionOwner(admin("vigia-owner"));
+  assert.equal(readRitmoSession("vigia-owner")?.store, "AMPM74");
+  const previous = readRitmoSession("vigia-owner");
+  assert.ok(replaceRitmoSession(previous, { ...connection, refreshToken: "renewed" }));
+  assert.equal(browser.localStorage.getItem("vigia-ritmo-session-v1"), null);
+  setConnectionOwner(null);
+  browser.sessionStorage = storage();
+  setConnectionOwner(admin("otra-cuenta"));
+  assert.equal(readRitmoSession("otra-cuenta")?.refreshToken, "other");
+  disconnectRitmoSession();
+  setConnectionOwner(admin("vigia-owner"));
+  assert.equal(readRitmoSession("vigia-owner")?.refreshToken, "renewed");
+  saveRitmoSession("vigia-owner", connection, false);
+  setConnectionOwner(null);
+  setConnectionOwner(admin("vigia-owner"));
   assert.equal(readRitmoSession("vigia-owner"), null);
 });
