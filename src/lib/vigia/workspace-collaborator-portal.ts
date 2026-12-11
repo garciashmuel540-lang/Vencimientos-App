@@ -1,12 +1,17 @@
 export const collaboratorWorkspaceOrigin = "https://workspace-app-63o.pages.dev";
 
-const paths = new Set([
-  "/", "/dashboard", "/checklist", "/inventory", "/food-service",
-  "/promos-tienda", "/cambios-precio", "/planimetria-tienda",
-]);
+const destinations: Readonly<Record<string,string>> = {
+  "/": "/login",
+  "/dashboard": "/pizarra-agentes",
+  "/checklist": "/checklist-agentes",
+  "/food-service": "/food-service",
+  "/promos-tienda": "/promos-tienda",
+  "/cambios-precio": "/cambios-precio",
+  "/planimetria-tienda": "/planimetria-tienda",
+};
 
 export function collaboratorWorkspaceUrl(path: string | undefined) {
-  return path && paths.has(path) ? collaboratorWorkspaceOrigin + path : null;
+  return path && Object.hasOwn(destinations,path) ? collaboratorWorkspaceOrigin + destinations[path] : null;
 }
 
 export function createIsolatedWorkspaceFrame(document: Document, path: string) {

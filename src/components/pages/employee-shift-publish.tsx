@@ -1,3 +1,4 @@
+import { publishTeamSchedule } from "@/lib/vigia/team-shifts";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,7 +16,7 @@ export function EmployeeShiftPublish({ schedule, owner }: { schedule: RitmoSched
   useEffect(() => {
     let active = true;
     if (schedule.weeks.length)
-      void refreshPersonalShifts(schedule,owner).catch(() => { if (active) setStatus("No se pudieron actualizar los turnos compartidos."); });
+      void Promise.all([refreshPersonalShifts(schedule,owner),publishTeamSchedule(schedule)]).catch(() => { if (active) setStatus("No se pudieron actualizar los turnos compartidos."); });
     return () => { active = false; };
   }, [schedule,owner]);
 
@@ -24,7 +25,7 @@ export function EmployeeShiftPublish({ schedule, owner }: { schedule: RitmoSched
   );
   return <Card className="grid gap-3 p-4">
     <h2 className="font-semibold">Compartir turnos con colaboradores</h2>
-    <p className="text-xs text-muted-foreground">Vinculá la persona de RITMO con su cuenta de Vigía. Solo se comparten fecha, entrada y salida; no se comparte la sesión de RITMO.</p>
+    <p className="text-xs text-muted-foreground">Vinculá la persona de RITMO con su cuenta de Vigía. Se publica el horario de la tienda: nombres y turnos programados, sin planilla, horas extra ni marcajes.</p>
     {!people ? <Button type="button" variant="outline" disabled={busy || !schedule.weeks.length} onClick={async () => {
       setBusy(true); setStatus("");
       try { setPeople((await listAdminUsers()).filter((user) => user.role === "employee" && user.email)); }
@@ -48,6 +49,7 @@ export function EmployeeShiftPublish({ schedule, owner }: { schedule: RitmoSched
           setBusy(true); setStatus("");
           try {
             await publishPersonalShifts(schedule,person,employee,true);
+            await publishTeamSchedule(schedule);
             setStatus("Turnos publicados. Se actualizan cuando volvés a consultar este horario.");
             setPerson(""); setEmployee("");
           } catch { setStatus("No se pudieron publicar los turnos."); }
