@@ -52,13 +52,13 @@ export function TeamShiftPage({ weekly = false }: { weekly?: boolean }) {
           <p role="status">El administrador todavía no publicó el horario de tu tienda.</p> : <>
             {weekly && weeks.length>0 && <div className="grid gap-2 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">Semana
-                <select className="min-h-11 rounded-md border bg-card px-2" value={activeWeek}
+                <select aria-label="Semana" className="min-h-11 rounded-md border bg-card px-2" value={activeWeek}
                   onChange={(event)=>{setWeek(event.target.value);setSelected("");}}>
                   {weeks.map((value)=><option key={value} value={value}>Desde {dayLabel(value)}</option>)}
                 </select>
               </label>
               <label className="grid gap-1 text-sm">Día
-                <select className="min-h-11 rounded-md border bg-card px-2" value={date} onChange={(event)=>setSelected(event.target.value)}>
+                <select aria-label="Día" className="min-h-11 rounded-md border bg-card px-2" value={date} onChange={(event)=>setSelected(event.target.value)}>
                   {days.map((value)=><option key={value} value={value}>{dayLabel(value)}</option>)}
                 </select>
               </label>

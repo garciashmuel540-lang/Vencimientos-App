@@ -45,7 +45,7 @@ export async function readTeamSchedule(signal: AbortSignal): Promise<TeamSchedul
   if (!data) return null;
   const entries:TeamEntry[]=Array.isArray(data.entries)?(data.entries as TeamEntry[]).flatMap((e)=>
     e && typeof e.name==="string" && e.name.trim() && datePattern.test(e.date) &&
-    ((e.start===null && e.end===null) || (clock.test(e.start) && clock.test(e.end)))
+    ((e.start===null && e.end===null) || (typeof e.start==="string" && typeof e.end==="string" && clock.test(e.start) && clock.test(e.end)))
       ? [{date:e.date,name:e.name,area:typeof e.area==="string"?e.area:null,start:e.start,end:e.end}]
       : []):[];
   return {store:String(data.store),updatedAt:String(data.updatedAt),entries};
