@@ -1,3 +1,5 @@
+import { WorkspaceCollaboratorPortal } from "@/components/workspace-collaborator-portal";
+import { collaboratorWorkspaceUrl } from "@/lib/vigia/workspace-collaborator-portal";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -73,6 +75,7 @@ export const Route = createFileRoute("/workspace")({ component: WorkspacePage })
 function WorkspacePage() {
   const { isAdmin, user, loading } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((state) => state.setOpen);
+  const [portal, setPortal] = useState<{path: string; owner: string}>();
   const [mobileAvailable, setMobileAvailable] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [privateMarcaje, setPrivateMarcaje] = useState(false);
@@ -86,31 +89,25 @@ function WorkspacePage() {
   }, []);
 
   if (loading) return <p role="status" className="p-4">Verificando acceso a Workspace…</p>;
-  if (!isAdmin) return (
-    <main>
-      <PageHeader title="Workspace de colaboradores" onMenuClick={() => setSidebarOpen(true)} />
-      <div className="grid gap-3 px-4 pb-6">
-        {!user ? <Link to="/login" className={shortcutClass}>Iniciá sesión en Vigía</Link> : <>
-          <Link to="/workspace-precios" className={shortcutClass}>
-            <Tag className="size-5 text-primary" aria-hidden="true" /> Cambios de precio
-          </Link>
-          <Link to="/mi-turno" className={shortcutClass}>
-            <Clock3 className="size-5 text-primary" aria-hidden="true" /> Mi turno
-          </Link>
-        </>}
-      </div>
-    </main>
-  );
+  if (!user) return <main>
+    <PageHeader title="Workspace" onMenuClick={() => setSidebarOpen(true)} />
+    <Link to="/login" className={shortcutClass}>Iniciá sesión en Vigía</Link>
+  </main>;
+
+  const visibleSections = isAdmin ? sections : sections.flatMap((section) => {
+    const links = section.links.filter((link) => collaboratorWorkspaceUrl(link.path));
+    return links.length ? [{...section,links}] : [];
+  });
   return (
     <main>
       <PageHeader
-        title="Workspace"
+        title={isAdmin ? "Workspace" : "Workspace de colaboradores"}
         description="Consultá los cambios de precio en Vigía y accedé a las funciones del portal de la tienda."
         onMenuClick={() => setSidebarOpen(true)}
       />
 
       <div className="grid gap-5 px-4 pb-6">
-        {mobileAvailable && (
+        {isAdmin && mobileAvailable && (
           <div className="neu-panel flex items-center justify-between gap-3 rounded-xl p-3">
             <div className="grid gap-1">
               <Label htmlFor="workspace-mobile-view">Vista móvil en Vigía</Label>
@@ -131,7 +128,20 @@ function WorkspacePage() {
             />
           </div>
         )}
-        {sections.map(({ title, links }) => (
+        {!isAdmin && (
+          <section className="neu-panel rounded-xl p-3" aria-label="Acceso de colaboradores">
+            <button type="button" className={shortcutClass + " w-full text-left"}
+              onClick={() => setPortal({path:"/",owner:user.id})}>
+              <LogIn aria-hidden="true" className="size-5 shrink-0 text-primary" />
+              <span className="flex-1">Abrir portal de colaboradores</span>
+              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+            </button>
+            <Link to="/mi-turno" className={shortcutClass}>
+              <Clock3 aria-hidden="true" className="size-5 shrink-0 text-primary" /> Mi turno
+            </Link>
+          </section>
+        )}
+        {visibleSections.map(({ title, links }) => (
           <section key={title} className="neu-panel rounded-xl p-3">
             <h2 className="px-2 pb-2 text-sm font-semibold text-muted-foreground">{title}</h2>
             <ul className="grid gap-1 sm:grid-cols-2">
@@ -174,6 +184,13 @@ function WorkspacePage() {
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
                       <span>{label}</span>
                     </Link>
+                  ) : !isAdmin ? (
+                    <button type="button" className={shortcutClass + " w-full text-left"}
+                      onClick={() => { if (path && collaboratorWorkspaceUrl(path)) setPortal({path,owner:user.id}); }}>
+                      <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                      <span className="flex-1">{label}</span>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
                   ) : (
                     <WorkspacePortalLink path={path} className={shortcutClass}>
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
@@ -190,6 +207,9 @@ function WorkspacePage() {
           </section>
         ))}
       </div>
+      {!isAdmin && portal?.owner === user.id && (
+        <WorkspaceCollaboratorPortal key={portal.path} path={portal.path} onClose={() => setPortal(undefined)} />
+      )}
     </main>
   );
 }
