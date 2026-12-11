@@ -1,7 +1,7 @@
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Pencil, Plus, RefreshCw, ScanBarcode, Tag } from "lucide-react";
+import { Info, Pencil, Plus, RefreshCw, ScanBarcode } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
@@ -10,7 +10,7 @@ import { makePriceLabel, type PriceLabelItem } from "@/lib/vigia/shelf-price";
 import { Scanner } from "@/components/scanner";
 import { ProductForm, emptyDraft } from "@/components/product-form";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -85,6 +85,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
   const [continuousVerification, setContinuousVerification] = useState(true);
   const [labels, setLabels] = useState<(PriceLabelItem & { order: number })[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [pending, setPending] = useState(0);
   const pendingReads = useRef(0);
   const priceSync = useRef<Promise<void> | null>(null);
@@ -119,7 +120,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
   }
 
   async function handleCode(c: string) {
-    if (reviewing || adding || editingPrice) return;
+    if (reviewing || adding || editingPrice || infoOpen) return;
     const version = ++lookupVersion.current;
     const previousPriceUpdate = lastPriceUpdate.current;
     setPending(++pendingReads.current);
@@ -385,38 +386,45 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
 
   return (
     <main>
-      <PageHeader
-        mood="thinking"
-        onMenuClick={() => setSidebarOpen(true)}
-        eyebrow="Cámara"
-        title="Verificar o imprimir precios"
-        description={printing ? "Escaneá una vez por cada etiqueta que necesitás." : "Escaneá un código para consultar el precio del producto."}
-      />
+      <PageHeader compact mood="thinking" onMenuClick={() => setSidebarOpen(true)} title="Verificar o imprimir precios" />
 
-      <div className="px-4">
-        <section className="neu-panel mb-4 grid gap-2 rounded-lg p-3" aria-label="Precios de Workspace">
+      <div className="grid gap-2 px-4">
+        <section className="flex items-center gap-2" aria-label="Precios de Workspace">
           <Button
+            className="min-w-0 flex-1 whitespace-normal px-2"
             variant="outline"
-            size="lg"
             disabled={updatingWorkspace || checkingPrices || pending > 0 || reviewing || editingPrice}
             onClick={() => void updateFromWorkspace()}
           >
             <RefreshCw className="size-4" />
             {updatingWorkspace ? "Consultando Workspace…" : "Actualizar precios y promos"}
           </Button>
-          <p className="text-sm text-muted-foreground" role="status">
-            {checkingPrices ? "Consultando los precios de Workspace…" : workspaceSummary ||
-              "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
-          </p>
-          {pricesChecked !== undefined && (
-            <p className="text-xs text-muted-foreground">Última consulta de precios · {workspaceClock.format(pricesChecked)}</p>
-          )}
-          {promotionsChecked !== undefined && (
-            <p className="text-xs text-muted-foreground">Última consulta de promos · {workspaceClock.format(promotionsChecked)}</p>
-          )}
-          {promotionWarning && <p className="text-sm text-warn" role="status">{promotionWarning}</p>}
+          <span className="sr-only" role="status">{workspaceSummary}</span>
+          <Dialog onOpenChange={setInfoOpen}>
+            <DialogTrigger asChild>
+              <Button type="button" variant="ghost" aria-label="Estado de Workspace" className="px-2">
+                {promotionWarning ? "Avisos" : "Estado"}
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Estado de Workspace</DialogTitle>
+                <DialogDescription>
+                  {checkingPrices ? "Consultando los precios de Workspace…" : workspaceSummary ||
+                    "Conectá Workspace para consultar los precios y promociones al abrir esta pantalla."}
+                </DialogDescription>
+              </DialogHeader>
+              {pricesChecked !== undefined && (
+                <p className="text-sm text-muted-foreground">Última consulta de precios · {workspaceClock.format(pricesChecked)}</p>
+              )}
+              {promotionsChecked !== undefined && (
+                <p className="text-sm text-muted-foreground">Última consulta de promos · {workspaceClock.format(promotionsChecked)}</p>
+              )}
+              {promotionWarning && <p className="text-sm text-warn" role="status">{promotionWarning}</p>}
+            </DialogContent>
+          </Dialog>
         </section>
-        <div className="mb-4 grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <Button
             variant={printing ? "outline" : "default"}
             className="h-auto min-h-11 whitespace-normal px-2"
@@ -447,7 +455,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
         </div>
         {printing && (
           <section
-            className="neu-panel mb-4 grid gap-3 rounded-lg p-3"
+            className="neu-panel grid gap-2 rounded-lg px-3 py-2"
             aria-label="Lista de impresión"
           >
             <div className="flex items-center justify-between gap-2">
@@ -469,9 +477,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
                 </Button>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">
-              Para otra etiqueta del mismo producto, apartá el código un instante y volvé a apuntar.
-            </p>
+            <p className="text-xs text-muted-foreground">Para repetir una etiqueta, apartá el código un instante y volvé a apuntar.</p>
             <PrintPriceLabels
               items={labels}
               pending={pending > 0 || checkingPrices}
@@ -492,7 +498,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
           capturePaused={paused}
           showSamples={false}
           onDetect={(c) => void handleCode(c)}
-          paused={reviewing || adding || editingPrice || connectingWorkspace}
+          paused={reviewing || adding || editingPrice || connectingWorkspace || infoOpen}
           continuous={printing || continuousVerification}
           showBatchToggle={!printing}
           onContinuousChange={(enabled) => {
@@ -501,33 +507,90 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
           }}
           repeatAfterAbsenceMs={printing ? 700 : undefined}
           manualSearchScope={printing ? "etiquetas" : "precio"}
-          readout={!printing && (looking || result?.found) && (
-            <div role="status" aria-label="Última lectura" className="grid gap-1">
-              {looking && <p className="text-sm text-muted-foreground">Consultando {code}…</p>}
-              {!looking && result?.found && (
-                <div className="grid gap-1 rounded-lg bg-primary/10 px-3 py-2">
-                  <p className="font-semibold">{result.name || result.barcode}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {consumerCheck ? "Precio al consumidor" : "Precio guardado"} <strong className="text-base text-primary">{fmtPrice(result.priceC)}</strong>
+          readout={!printing && (looking || result) && (
+            <section aria-label="Ficha del producto" className="rounded-lg border border-border bg-card px-3 py-2">
+              {looking ? (
+                <p role="status" aria-label="Última lectura" className="text-sm text-muted-foreground">Consultando {code}…</p>
+              ) : result?.found ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="min-w-0 break-words text-base font-semibold leading-tight">{result.name || result.barcode}</h2>
+                    <div className="flex shrink-0 items-center">
+                      <Dialog onOpenChange={setInfoOpen}>
+                        <DialogTrigger asChild>
+                          <Button type="button" variant="ghost" size="icon" aria-label="Detalles del producto">
+                            <Info />
+                          </Button>
+                        </DialogTrigger>
+                        <DialogContent>
+                          <DialogHeader>
+                            <DialogTitle>{result.name || result.barcode}</DialogTitle>
+                            <DialogDescription>{[result.barcode, result.brand, result.presentation].filter(Boolean).join(" · ")}</DialogDescription>
+                          </DialogHeader>
+                          {result.image && <img src={result.image} alt="" className="size-16 rounded-lg object-cover" />}
+                          {promotion && promotion.priceBefore > 0 && promotion.priceBefore !== promotion.priceNow && (
+                            <p className="text-sm">Antes de la promoción {fmtPrice(promotion.priceBefore)}</p>
+                          )}
+                          {promotion && (promotion.startDate || promotion.endDate) && (
+                            <p className="text-sm">Vigencia · {promotion.startDate ? formatDate(promotion.startDate) : "hoy"} → {promotion.endDate ? formatDate(promotion.endDate) : "hasta agotar"}</p>
+                          )}
+                          {promotion?.subcategory && <p className="text-sm">{promotion.subcategory}</p>}
+                        </DialogContent>
+                      </Dialog>
+                      <Button type="button" variant="ghost" size="icon" aria-label="Editar precio manualmente"
+                        className="shrink-0" onClick={() => {
+                          setPriceForm(editPrices(result));
+                          setEditingPrice(true);
+                        }}>
+                        <Pencil className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div role="status" aria-label="Última lectura" className="grid gap-1">
+                    <span className="sr-only">{result.name || result.barcode}</span>
+                    <dl className="grid grid-cols-2">
+                      <div className="min-w-0 pr-2">
+                        <dt className="text-xs text-muted-foreground">{consumerCheck ? "Precio al consumidor" : "Precio guardado"}</dt>
+                        <dd className="break-words text-xl font-semibold tabular-nums text-primary">{fmtPrice(result.priceC)}</dd>
+                      </div>
+                      <div className="min-w-0 border-l border-border pl-3">
+                        <dt className="text-xs text-muted-foreground">Promoción</dt>
+                        <dd className={promotion ? "break-words text-xl font-semibold tabular-nums text-warn" : "text-sm text-muted-foreground"}>
+                          {promotion ? fmtPrice(promotion.priceNow) : checkingPromotion ? "Verificando…" : "Sin promo registrada"}
+                        </dd>
+                      </div>
+                    </dl>
+                    {promotion?.dynamic && <p className="text-sm leading-tight text-warn">{promotion.dynamic}</p>}
+                    {expiredPromoNotice && <p className="text-xs font-medium text-bad">{expiredPromoNotice}</p>}
+                  </div>
+                  <p className="mt-1 text-xs leading-tight text-muted-foreground">
+                    {consumerCheck ? `${consumerCheck.source === "catalog" ? "Catálogo RMH" : "Workspace"} · ${workspaceClock.format(consumerCheck.at)}`
+                      : consumerCheck === undefined ? "Verificando el precio…" : "Precio vigente sin verificar"}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {consumerCheck ? `${consumerCheck.source === "catalog" ? "Catálogo RMH" : "Último cambio de Workspace"} · ${workspaceClock.format(consumerCheck.at)}`
-                      : consumerCheck === undefined ? "Verificando el precio…" : "Sin verificación del precio vigente"}
-                  </p>
-                  {promotion && (
-                    <p className="text-sm text-warn">
-                      Promo <strong>{fmtPrice(promotion.priceNow)}</strong>
-                      {promotion.dynamic && ` · ${promotion.dynamic}`}
-                    </p>
-                  )}
-                  {checkingPromotion && <p className="text-xs text-muted-foreground">Verificando si tiene promo…</p>}
+                </>
+              ) : result && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-semibold">No está en el catálogo</h2>
+                    <p className="text-xs text-muted-foreground">{result.barcode}</p>
+                  </div>
+                  <Button type="button" variant="secondary" onClick={startAdd}>
+                    <Plus className="size-4" />
+                    Registrar producto
+                  </Button>
                 </div>
               )}
-            </div>
+              {!looking && result && !continuousVerification && (
+                <Button type="button" variant="outline" className="mt-2 w-full" onClick={reset}>
+                  <RefreshCw className="size-4" />
+                  Escanear otro
+                </Button>
+              )}
+            </section>
           )}
         />
         {!printing && recent.length > 0 && (
-          <details className="mt-4 rounded-lg border border-border px-3 py-2">
+          <details className="rounded-lg border border-border px-3 py-1">
             <summary className="min-h-8 cursor-pointer text-sm font-medium">Escaneos recientes</summary>
             <ul className="grid gap-1">
               {recent.map((item) => (
@@ -542,126 +605,6 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
           </details>
         )}
       </div>
-
-      {!looking && result ? (
-        <section className="mt-6 px-4 pb-6">
-          <Card className="p-5">
-            {expiredPromoNotice && (
-              <p className="mb-2 text-xs font-medium text-bad">{expiredPromoNotice}</p>
-            )}
-            {result.found ? (
-              <>
-                <div className="flex items-start gap-3">
-                  {result.image ? (
-                    <img
-                      src={result.image}
-                      alt=""
-                      className="size-16 rounded-lg object-cover"
-                    />
-                  ) : (
-                    <div className="flex size-16 items-center justify-center rounded-lg bg-muted">
-                      <Tag className="size-6 text-muted-foreground" />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="font-display text-lg font-medium leading-tight">
-                      {result.name}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {[result.brand, result.presentation].filter(Boolean).join(" · ") ||
-                        "Sin marca"}
-                    </p>
-                  </div>
-                </div>
-
-                {promotion ? (
-                  <div className="mt-5 rounded-lg neu-well bg-warn-soft p-4">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                      🎉 Promoción activa
-                    </p>
-                    <p className="mt-1 font-display text-4xl font-semibold text-amber-900 dark:text-amber-200">
-                      {fmtPrice(promotion.priceNow)}
-                    </p>
-                    {promotion.priceBefore > 0 &&
-                    promotion.priceBefore !== promotion.priceNow ? (
-                      <p className="text-sm text-amber-700 dark:text-amber-400">
-                        Antes:{" "}
-                        <span className="line-through">
-                          {fmtPrice(promotion.priceBefore)}
-                        </span>
-                      </p>
-                    ) : null}
-                    {promotion.dynamic ? (
-                      <p className="mt-2 inline-block rounded-full bg-amber-200/70 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-700/40 dark:text-amber-100">
-                        {promotion.dynamic}
-                      </p>
-                    ) : null}
-                    {promotion.startDate || promotion.endDate ? (
-                      <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-                        📅 Vigente:{" "}
-                        {promotion.startDate
-                          ? formatDate(promotion.startDate)
-                          : "hoy"}{" "}
-                        →{" "}
-                        {promotion.endDate
-                          ? formatDate(promotion.endDate)
-                          : "hasta agotar"}
-                      </p>
-                    ) : null}
-                    {promotion.subcategory ? (
-                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                        {promotion.subcategory}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div className="mt-5 flex flex-col gap-2">
-                  <Button
-                    size="lg"
-                    variant="secondary"
-                    onClick={() => {
-                      setPriceForm(editPrices(result));
-                      setEditingPrice(true);
-                    }}
-                  >
-                    <Pencil className="size-4" />
-                    Editar precio manualmente
-                  </Button>
-                  {!continuousVerification && (
-                    <Button variant="outline" size="lg" onClick={reset}>
-                      <RefreshCw className="size-4" />
-                      Escanear otro
-                    </Button>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="font-display text-lg font-medium">
-                  No está en el catálogo
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Código: <strong>{result.barcode}</strong>. Puedes registrarlo
-                  manualmente.
-                </p>
-                <div className="mt-5 flex flex-col gap-2">
-                  <Button size="lg" onClick={startAdd}>
-                    <Plus className="size-4" />
-                    Registrar producto
-                  </Button>
-                  {!continuousVerification && (
-                    <Button variant="outline" size="lg" onClick={reset}>
-                      <RefreshCw className="size-4" />
-                      Escanear otro
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-          </Card>
-        </section>
-      ) : null}
 
       <Sheet open={connectingWorkspace} onOpenChange={setConnectingWorkspace}>
         <SheetContent className="overflow-y-auto">
