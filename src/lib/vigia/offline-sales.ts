@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { supabase } from "@/lib/supabase";
 
 export type SaleLine = {
   id: string;
@@ -8,8 +9,71 @@ export type SaleLine = {
   unitCents: number;
 };
 
-export const salePayments = ["Efectivo", "Tarjeta", "Transferencia", "Otro"] as const;
-export type SalePayment = (typeof salePayments)[number];
+export type SalePayment = "Efectivo" | "Tarjeta" | "Transferencia" | "Otro";
+export type CashCurrency = "NIO" | "USD";
+
+type CashTender = { currency: CashCurrency; receivedCents: number };
+export type SaleCash = CashTender & { equivalentCents: number; changeCents: number; rate?: number };
+
+export const saleRateKey = "vigia-facturador-tasa-usd";
+const defaultRate = 3662;
+
+export function parseCashCents(value: string) {
+  const text = value.trim().replace(",", ".");
+  if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) return undefined;
+  const [whole, fraction = ""] = text.split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : undefined;
+}
+
+export function readSaleRate() {
+  try {
+    const rate = Number(localStorage.getItem(saleRateKey));
+    if (Number.isSafeInteger(rate) && rate > 0) return rate;
+  } catch {
+    /* Use the standard rate when storage is unavailable. */
+  }
+  return defaultRate;
+}
+
+export async function updateSaleRate(owner: string, rate: number) {
+  safeOwner(owner);
+  if (!Number.isSafeInteger(rate) || rate <= 0)
+    throw new Error("Ingresá una tasa mayor que cero con hasta dos decimales.");
+  if (!supabase || !navigator.onLine)
+    throw new Error("Conectate a internet para verificar tu permiso de administrador.");
+  const { data, error } = await supabase.auth.getUser();
+  if (error || data.user?.id !== owner || data.user.app_metadata?.vigia_role !== "admin")
+    throw new Error("Solo un administrador puede cambiar la tasa.");
+  safeOwner(owner);
+  localStorage.setItem(saleRateKey, String(rate));
+}
+
+export function calculateSaleCash(
+  tender: CashTender,
+  totalCents: number,
+  rate: number,
+): SaleCash | undefined {
+  const { currency, receivedCents } = tender;
+  if (
+    (currency !== "NIO" && currency !== "USD") ||
+    !Number.isSafeInteger(receivedCents) ||
+    receivedCents < 0
+  )
+    return undefined;
+  const equivalentCents =
+    currency === "USD"
+      ? Number((BigInt(receivedCents) * BigInt(rate) + 50n) / 100n)
+      : receivedCents;
+  if (!Number.isSafeInteger(equivalentCents)) return undefined;
+  return {
+    currency,
+    receivedCents,
+    equivalentCents,
+    changeCents: equivalentCents - totalCents,
+    ...(currency === "USD" && { rate }),
+  };
+}
 
 export type OfflineSale = {
   id: string;
@@ -18,6 +82,7 @@ export type OfflineSale = {
   state: "draft" | "pending" | "posted";
   lines: SaleLine[];
   payment?: SalePayment;
+  cash?: SaleCash;
   postedAt?: string;
   reference?: string;
 };
@@ -90,9 +155,13 @@ export async function editSaleDraft(owner: string, change: (lines: SaleLine[]) =
   });
 }
 
-export async function saveOfflineSale(owner: string, payment: SalePayment) {
+export async function saveOfflineSale(
+  owner: string,
+  tender: CashTender,
+  expectedTotal: number,
+  expectedRate: number,
+) {
   safeOwner(owner);
-  if (!salePayments.includes(payment)) throw new Error("Elegí la forma de pago.");
   const db = getDb();
   return db.transaction("rw", db.sales, async () => {
     safeOwner(owner);
@@ -100,11 +169,18 @@ export async function saveOfflineSale(owner: string, payment: SalePayment) {
     if (!draft?.lines.length) return null;
     if (draft.lines.some((line) => !validSaleLine(line)))
       throw new Error("Revisá los productos antes de guardar.");
+    const total = saleTotal(draft.lines);
+    const rate = readSaleRate();
+    if (total !== expectedTotal || (tender.currency === "USD" && rate !== expectedRate))
+      throw new Error("Cambió la venta o la tasa. Revisá el vuelto antes de guardar.");
+    const cash = calculateSaleCash(tender, total, rate);
+    if (!cash || cash.changeCents < 0) throw new Error("Revisá el efectivo recibido.");
     const sale: OfflineSale = {
       ...draft,
       id: crypto.randomUUID(),
       state: "pending",
-      payment,
+      payment: "Efectivo",
+      cash,
       createdAt: new Date().toISOString(),
     };
     await db.sales.add(sale);
@@ -144,6 +220,9 @@ export const formatSaleDate = (time: string) => saleTime.format(new Date(time));
 export const formatSaleMoney = (cents: number) =>
   `C$ ${(cents / 100).toLocaleString("es-NI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+export const formatCashReceived = (currency: CashCurrency, cents: number) =>
+  currency === "NIO" ? formatSaleMoney(cents) : `US$ ${(cents / 100).toFixed(2)}`;
+
 export function offlineSalesCsv(sales: readonly OfflineSale[]) {
   const rows: (string | number)[][] = [
     [
@@ -157,6 +236,10 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
       "Pago",
       "Estado",
       "Referencia del sistema central",
+      "Moneda del efectivo",
+      "Efectivo recibido",
+      "Tasa USD (C$)",
+      "Vuelto (C$)",
     ],
   ];
   for (const sale of sales) {
@@ -173,6 +256,10 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
         sale.payment ?? "",
         sale.state === "posted" ? "Ingresada" : "Pendiente",
         sale.reference ?? "",
+        sale.cash?.currency ?? "",
+        sale.cash ? (sale.cash.receivedCents / 100).toFixed(2) : "",
+        sale.cash?.rate ? (sale.cash.rate / 100).toFixed(2) : "",
+        sale.cash ? (sale.cash.changeCents / 100).toFixed(2) : "",
       ]);
     }
   }
