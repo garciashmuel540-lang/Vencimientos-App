@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { clearSomTranscript } from "@/lib/vigia/ai/som-transcript";
+import { rememberSalesOwner } from "@/lib/vigia/offline-sales";
 import { disconnectRitmoSession } from "@/lib/vigia/ritmo-session";
 import { disconnectWorkspaceExpiryAgent, disconnectWorkspacePrices } from "@/lib/vigia/workspace-session";
 import { supabase } from "@/lib/supabase";
@@ -64,6 +65,7 @@ export async function signInWithEmail(email: string, password: string) {
 }
 
 export async function signOutSupabase() {
+  rememberSalesOwner(null);
   clearSomTranscript();
   disconnectRitmoSession();
   disconnectWorkspacePrices();

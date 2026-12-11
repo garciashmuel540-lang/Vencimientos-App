@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AjustesRouteImport } from './routes/ajustes'
 import { Route as EscanearRouteImport } from './routes/escanear'
+import { Route as FacturadorRouteImport } from './routes/facturador'
 import { Route as FoodServiceRouteImport } from './routes/food-service'
 import { Route as HorariosRouteImport } from './routes/horarios'
 import { Route as InventarioRouteImport } from './routes/inventario'
@@ -39,6 +40,11 @@ const AjustesRoute = AjustesRouteImport.update({
 const EscanearRoute = EscanearRouteImport.update({
   id: '/escanear',
   path: '/escanear',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FacturadorRoute = FacturadorRouteImport.update({
+  id: '/facturador',
+  path: '/facturador',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FoodServiceRoute = FoodServiceRouteImport.update({
@@ -111,6 +117,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/ajustes': typeof AjustesRoute
   '/escanear': typeof EscanearRoute
+  '/facturador': typeof FacturadorRoute
   '/food-service': typeof FoodServiceRoute
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
@@ -129,6 +136,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/ajustes': typeof AjustesRoute
   '/escanear': typeof EscanearRoute
+  '/facturador': typeof FacturadorRoute
   '/food-service': typeof FoodServiceRoute
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/ajustes': typeof AjustesRoute
   '/escanear': typeof EscanearRoute
+  '/facturador': typeof FacturadorRoute
   '/food-service': typeof FoodServiceRoute
   '/horarios': typeof HorariosRoute
   '/inventario': typeof InventarioRoute
@@ -168,6 +177,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ajustes'
     | '/escanear'
+    | '/facturador'
     | '/food-service'
     | '/horarios'
     | '/inventario'
@@ -186,6 +196,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ajustes'
     | '/escanear'
+    | '/facturador'
     | '/food-service'
     | '/horarios'
     | '/inventario'
@@ -204,6 +215,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ajustes'
     | '/escanear'
+    | '/facturador'
     | '/food-service'
     | '/horarios'
     | '/inventario'
@@ -223,6 +235,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AjustesRoute: typeof AjustesRoute
   EscanearRoute: typeof EscanearRoute
+  FacturadorRoute: typeof FacturadorRoute
   FoodServiceRoute: typeof FoodServiceRoute
   HorariosRoute: typeof HorariosRoute
   InventarioRoute: typeof InventarioRoute
@@ -259,6 +272,13 @@ declare module '@tanstack/react-router' {
       path: '/escanear'
       fullPath: '/escanear'
       preLoaderRoute: typeof EscanearRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/facturador': {
+      id: '/facturador'
+      path: '/facturador'
+      fullPath: '/facturador'
+      preLoaderRoute: typeof FacturadorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/food-service': {
@@ -359,6 +379,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AjustesRoute: AjustesRoute,
   EscanearRoute: EscanearRoute,
+  FacturadorRoute: FacturadorRoute,
   FoodServiceRoute: FoodServiceRoute,
   HorariosRoute: HorariosRoute,
   InventarioRoute: InventarioRoute,
