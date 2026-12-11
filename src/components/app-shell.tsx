@@ -95,7 +95,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <TooltipProvider delayDuration={250}>
       <div className="som-scene min-h-dvh bg-background text-foreground">
-        <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col pb-24">
+        <div className={`mx-auto flex min-h-dvh w-full max-w-3xl flex-col ${pathname === "/precio" ? "pb-3" : "pb-24"}`}>
           {children}
         </div>
 

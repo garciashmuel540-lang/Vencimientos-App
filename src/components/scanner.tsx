@@ -385,6 +385,12 @@ export function Scanner({
     }
   }
 
+  const cameraStatus = running && (
+    <span className="rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
+      {capturePaused || manualPaused ? "Lectura en pausa" : "Cámara lista"}
+    </span>
+  );
+
   return (
     <div className={cn("flex flex-col", compact ? "gap-2" : "gap-4")}>
       <div
@@ -416,31 +422,30 @@ export function Scanner({
       {readout}
 
       {cameraError ? (
-        <p className="rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">{cameraError}</p>
-      ) : (
+        <p className={cn("rounded-md bg-warn-soft px-3 py-2 text-warn", compact ? "text-xs" : "text-sm")}>{cameraError}</p>
+      ) : !compact && (
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="text-sm text-muted-foreground">
             {batch
               ? "Apuntá a cada código de barras, uno tras otro."
               : "Apuntá al código de barras. La lectura se pausa al reconocerlo."}
           </p>
-          {running && (
-            <span className="rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
-              {capturePaused || manualPaused ? "Lectura en pausa" : "Cámara lista"}
-            </span>
-          )}
+          {cameraStatus}
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 rounded-lg bg-card px-3 py-2 shadow-[var(--shadow-border)]">
+      <div className={cn("flex flex-wrap items-center justify-between rounded-lg bg-card shadow-[var(--shadow-border)]",
+        compact ? "gap-x-2 px-2" : "gap-3 px-3 py-2")}>
+        {compact && !cameraError && cameraStatus}
         {!recount && showBatchToggle && (
           <div className="flex items-center gap-2">
             <Switch
               id="batch"
+              aria-label={compact ? "Escanear varios seguidos" : undefined}
               checked={batch}
               onCheckedChange={onContinuousChange ?? setLocalBatch}
             />
-            <Label htmlFor="batch">Escanear varios seguidos</Label>
+            <Label htmlFor="batch">{compact ? "Continuo" : "Escanear varios seguidos"}</Label>
           </div>
         )}
         <div className="ml-auto flex gap-1">
@@ -476,7 +481,7 @@ export function Scanner({
           <Input
             className="pl-10"
             inputMode="search"
-            placeholder="Nombre o código"
+            placeholder={compact ? "Nombre, código o últimos 4" : "Nombre o código"}
             value={manual}
             onChange={(e) => {
               resetManualSearch();
@@ -490,7 +495,7 @@ export function Scanner({
         </Button>
       </form>
 
-      <p className="text-xs text-muted-foreground">Usá el nombre, el código completo o los últimos 4 dígitos.</p>
+      {!compact && <p className="text-xs text-muted-foreground">Usá el nombre, el código completo o los últimos 4 dígitos.</p>}
       {(searching || manualStatus) && <p role="status" className="text-sm text-muted-foreground">
         {searching ? "Buscando productos…" : manualStatus}
       </p>}

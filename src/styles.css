@@ -327,6 +327,9 @@ a,
 .som-header-tools { display:flex; align-items:center; flex-direction:column; gap:.5rem; }
 .som-header-trigger { display:grid; justify-items:center; border-radius:1.2rem; min-width:44px; }
 .som-header-trigger svg { width:clamp(3.65rem,16vw,5rem); height:auto; }
+.som-page-header-compact { align-items:center; padding:.45rem 1rem; }
+.som-page-header-compact > div:first-child { align-items:center; }
+.som-page-header-compact .som-header-trigger svg { width:2.75rem; }
 .som-hero .som-header-trigger svg { width:clamp(4.7rem,21vw,7rem); }
 .som-header-trigger > span { border-radius:1rem; padding:.08rem .65rem; background:var(--color-foreground); color:var(--color-background); font:700 .71rem/1.4 var(--font-sans); }
 .som-header-trigger:active { transform:scale(.96); }

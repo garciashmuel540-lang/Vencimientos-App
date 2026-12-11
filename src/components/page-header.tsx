@@ -11,6 +11,7 @@ export function PageHeader({
   onMenuClick,
   mood = "happy",
   thought,
+  compact = false,
 }: {
   eyebrow?: string;
   title: string;
@@ -19,6 +20,7 @@ export function PageHeader({
   onMenuClick?: () => void;
   mood?: MascotMood;
   thought?: string;
+  compact?: boolean;
 }) {
   const open = useChatFocus((s) => s.autoOpen);
   const openChat = useChatFocus((s) => s.openChat);
@@ -29,7 +31,7 @@ export function PageHeader({
     return () => clearTimeout(hello);
   }, [title]);
   return (
-    <header className="som-page-header">
+    <header className={compact ? "som-page-header som-page-header-compact" : "som-page-header"}>
       <div className="flex min-w-0 items-start gap-3">
         {onMenuClick ? (
           <button
@@ -49,7 +51,9 @@ export function PageHeader({
               {eyebrow}
             </p>
           ) : null}
-          <h1 className="font-display text-3xl font-medium tracking-tight text-foreground">
+          <h1 className={compact
+            ? "font-display text-xl font-medium leading-tight tracking-tight text-foreground"
+            : "font-display text-3xl font-medium tracking-tight text-foreground"}>
             {title}
           </h1>
           {description ? (
@@ -74,7 +78,7 @@ export function PageHeader({
             showBubble
             thought={thought}
           />
-          <span>Chat</span>
+          {!compact && <span>Chat</span>}
         </button>
         {action}
       </div>
