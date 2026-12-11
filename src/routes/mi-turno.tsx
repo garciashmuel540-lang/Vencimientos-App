@@ -1,3 +1,4 @@
+import { readPersonalShifts } from "@/lib/vigia/employee-shifts";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { DailyShiftList } from "@/components/pages/ritmo-schedule-page";
@@ -19,8 +20,44 @@ const localTime = new Intl.DateTimeFormat("es-NI", {
 });
 
 function MyShiftRoute() {
-  const { user } = useSupabaseAuth();
+  const { user, loading } = useSupabaseAuth();
+  if (loading) return <p className="p-4" role="status">Verificando permisos…</p>;
+  if (user && !user.isAdmin) return <EmployeeShift key={user.id} owner={user.id} />;
   return <MyShift key={user?.id} owner={user?.id} />;
+}
+
+function EmployeeShift({ owner }: { owner: string }) {
+  const menu = useSidebarStore((state) => state.setOpen);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof readPersonalShifts>>>();
+  const [fail, setFail] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const today = ritmoToday();
+  useEffect(() => {
+    const controller = new AbortController();
+    setFail(false);
+    void readPersonalShifts(owner,controller.signal).then((value) => {
+      if (!controller.signal.aborted) setResult(value);
+    }).catch(() => { if (!controller.signal.aborted) setFail(true); });
+    return () => controller.abort();
+  },[owner,revision]);
+  const shifts = result?.shifts.filter((row) => row.date >= today) ?? [];
+  return <main>
+    <PageHeader title="Mi turno" onMenuClick={() => menu(true)} />
+    <div className="grid gap-3 px-4 pb-8">
+      <Button type="button" variant="outline" className="justify-self-start" onClick={() => setRevision((n) => n + 1)}>Volver a consultar</Button>
+      <Card className="grid gap-2 p-4">
+        <h2 className="text-xl font-bold">Mis turnos</h2>
+        {fail ? <p role="status">No se pudo consultar el horario.</p> :
+          !result ? <p role="status">{result === null ? "Tu cuenta aún no tiene turnos publicados por el administrador." : "Consultando tu horario…"}</p>
+          : shifts.length ? <ul className="divide-y">{shifts.map((row,index) =>
+            <li key={index} className="flex justify-between gap-2 py-2">
+              <span>{row.date === today ? "Hoy" : new Intl.DateTimeFormat("es-NI",{ dateStyle:"medium",timeZone:"UTC" }).format(new Date(row.date + "T00:00:00Z"))}</span>
+              <b className="tabular-nums">{row.start}–{row.end}{row.end < row.start ? " (+1 día)" : ""}</b>
+            </li>
+          )}</ul> : <p>No tenés próximos turnos publicados.</p>}
+      </Card>
+    </div>
+  </main>;
 }
 
 function MyShift({ owner }: { owner?: string }) {

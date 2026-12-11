@@ -32,6 +32,7 @@ const code = stripTypeScriptTypes(
         let supabase = null;
         export function useTestVigiaAuth(next) { supabase = next; }
     `)
+    .replace('"./workspace-access"', JSON.stringify(new URL("../../src/lib/vigia/workspace-access.ts", import.meta.url).href))
     .replace('"./workspace-notices"', JSON.stringify(new URL("../../src/lib/vigia/workspace-notices.ts", import.meta.url).href))
     .replace(
       '"./workspace-session"',
@@ -40,6 +41,14 @@ const code = stripTypeScriptTypes(
 );
 const { applyWorkspacePriceChanges, checkConsumerPrice, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+
+const adminAccount = { owner: "owner", access: "administrator", username: "ampm74", workspaceRole: "gerente_tienda" };
+const adminUser = { id: "owner", app_metadata: { vigia_role: "admin" } };
+const setTestUser = (user = adminUser) => useTestVigiaAuth({ auth: {
+  getSession: async () => ({ data: { session: { user } } }),
+  getUser: async () => ({ data: { user } }),
+} });
+test.beforeEach(() => setTestUser());
 
 const row = (id, barcode, priceC) => ({ id, barcode, name: id, priceC });
 const change = (before, after) => ({ precio_antes: before, precio_despues: after });
@@ -136,7 +145,7 @@ test("reabrir Vigía reutiliza el token solo cuando se recuerda el dispositivo",
   t.mock.method(globalThis, "fetch", async (url, request) => {
     if (url.endsWith("/rpc/app_login")) {
       assert.equal(JSON.parse(request.body).p_password, "example-password");
-      return Response.json({ ok: true, token: "example-session" });
+      return Response.json({ ok: true, token: "example-session", user: { username: "ampm74", rol: "gerente_tienda" } });
     }
     assert.equal(request.headers["x-sesion"], "example-session");
     return Response.json([]);
@@ -147,7 +156,7 @@ test("reabrir Vigía reutiliza el token solo cuando se recuerda el dispositivo",
   });
 
   await connectWorkspacePrices("example-user", "example-password", true);
-  assert.deepEqual(localStorage.values(), ["example-session"]);
+  assert.equal(JSON.parse(localStorage.values()[0]).token, "example-session");
   assert.deepEqual(window.sessionStorage.values(), []);
   window.sessionStorage = fakeStorage();
   assert.deepEqual(await readWorkspacePriceHistory(), []);
@@ -156,7 +165,7 @@ test("reabrir Vigía reutiliza el token solo cuando se recuerda el dispositivo",
   assert.equal(workspacePriceSession(), null);
   await connectWorkspacePrices("example-user", "example-password");
   assert.deepEqual(localStorage.values(), []);
-  assert.deepEqual(window.sessionStorage.values(), ["example-session"]);
+  assert.equal(JSON.parse(window.sessionStorage.values()[0]).token, "example-session");
   window.sessionStorage = fakeStorage();
   assert.equal(workspacePriceSession(), null);
 });
@@ -165,7 +174,7 @@ test("un error temporal conserva la sesión, pero un rechazo la elimina", async 
   let status = 503;
   t.mock.method(globalThis, "fetch", async (url) =>
     url.endsWith("/rpc/app_login")
-      ? Response.json({ ok: true, token: "example-session" })
+      ? Response.json({ ok: true, token: "example-session", user: { username: "ampm74", rol: "gerente_tienda" } })
       : new Response(null, { status }),
   );
   globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
@@ -190,7 +199,7 @@ test("la sesión de agente se recuerda solo para su usuario y se borra al vencer
   const agent = { token: "example-agent-token", storeCode: "AMPM74" };
   let status = 503;
   t.mock.method(globalThis, "fetch", async (url, request) => {
-    if (url.endsWith("/rpc/app_login")) return Response.json({ ok: true, token: "admin-token" });
+    if (url.endsWith("/rpc/app_login")) return Response.json({ ok: true, token: "admin-token", user: { username: "ampm74", rol: "gerente_tienda" } });
     assert.equal(request.headers["x-sesion"], agent.token);
     return new Response(null, { status });
   });
@@ -224,10 +233,10 @@ test("la cuenta de escritura se liga al token activo y al dueño de Vigía", (t)
   };
   globalThis.window = { sessionStorage: memory(), localStorage: memory() };
   t.after(() => delete globalThis.window);
-  saveWorkspacePriceSession("session-old", false);
-  assert.equal(workspacePriceSession(), "session-old");
+  assert.equal(saveWorkspacePriceSession("session-old", false), false);
+  assert.equal(workspacePriceSession(), null);
   assert.equal(workspaceNoticeAccount("owner"), null);
-  saveWorkspacePriceSession("session-new", true, { owner: "owner", workspaceUserId: "42" });
+  saveWorkspacePriceSession("session-new", true, { ...adminAccount, workspaceUserId: "42" });
   assert.deepEqual(workspaceNoticeAccount("owner"), { owner: "owner", token: "session-new", workspaceUserId: "42" });
   assert.equal(workspaceNoticeAccount("other"), null);
   disconnectWorkspacePrices("session-old");
@@ -242,13 +251,13 @@ test("verificar la conexión conserva el perfil de tienda aunque no haya ID de a
     return { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
   };
   globalThis.window = { sessionStorage: memory(), localStorage: memory() };
-  const user = { id: "owner" };
+  const user = adminUser;
   useTestVigiaAuth({ auth: {
     getSession: async () => ({ data: { session: { user } } }),
     getUser: async () => ({ data: { user } }),
   } });
   t.after(() => { delete globalThis.window; useTestVigiaAuth(null); });
-  saveWorkspacePriceSession("old-token", false);
+  saveWorkspacePriceSession("old-token", false, adminAccount);
   let success = false;
   t.mock.method(globalThis, "fetch", async (input) => {
     assert.match(String(input), /app_login$/);
@@ -261,7 +270,7 @@ test("verificar la conexión conserva el perfil de tienda aunque no haya ID de a
   success = true;
   await connectWorkspacePrices("ampm74", "test-only");
   assert.deepEqual(workspaceStoreAccount("owner"), {
-    owner: "owner", token: "new-token", username: "ampm74", workspaceRole: "gerente_tienda",
+    owner: "owner", token: "new-token", access: "administrator", username: "ampm74", workspaceRole: "gerente_tienda",
   });
   assert.equal(workspaceNoticeAccount("owner"), null);
   assert.equal(workspaceStoreAccount("other-owner"), null);
@@ -270,7 +279,7 @@ test("verificar la conexión conserva el perfil de tienda aunque no haya ID de a
 test("la consulta fresca toma el cambio de hoy y conserva los otros precios", async (t) => {
   globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
   t.after(() => delete globalThis.window);
-  saveWorkspacePriceSession("example-session", false);
+  saveWorkspacePriceSession("example-session", false, adminAccount);
   const catalog = [row("botella", "123", 55), row("lata", "222", 46), row("otro", "333", 20)];
   const { writes } = setup(catalog, []);
   const today = workspacePriceDate();
@@ -331,9 +340,9 @@ test("el refresco arranca sin tocar un botón y se suspende si la pantalla se oc
 test("descarta una respuesta de precios cuando cambia la sesión", async (t) => {
   globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
   t.after(() => delete globalThis.window);
-  saveWorkspacePriceSession("old-session", false);
+  saveWorkspacePriceSession("old-session", false, adminAccount);
   t.mock.method(globalThis, "fetch", async () => {
-    saveWorkspacePriceSession("new-session", false);
+    saveWorkspacePriceSession("new-session", false, adminAccount);
     return Response.json([{ cod: "123", precio_antes: 55, precio_despues: 59 }]);
   });
   await assert.rejects(readWorkspacePriceHistory(), /Volvé a conectar/);
@@ -343,7 +352,7 @@ test("descarta una respuesta de precios cuando cambia la sesión", async (t) => 
 test("consulta el último precio por código aunque el cambio sea de hace ocho días", async (t) => {
   globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
   t.after(() => { delete globalThis.window; });
-  saveWorkspacePriceSession("mock-session", false);
+  saveWorkspacePriceSession("mock-session", false, adminAccount);
   const today = Date.parse("2026-12-08T18:00:00Z");
   t.mock.method(Date, "now", () => today);
   const old = { cod: "0123", fecha: "2026-11-30", precio_despues: 280, descripcion: "Producto" };
@@ -360,4 +369,28 @@ test("consulta el último precio por código aunque el cambio sea de hace ocho d
   assert.equal(await checkConsumerPrice("123"), null);
   rows = [];
   assert.equal(await checkConsumerPrice("123"), null);
+});
+
+test("un empleado conecta PM, conserva los precios y no envía consultas administrativas", async (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => delete globalThis.window);
+  setTestUser({ id: "owner", app_metadata: { vigia_role: "employee", rmh_store: "A74" } });
+  let role = "gerente_tienda";
+  const calls = t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).endsWith("/rpc/app_login"))
+      return Response.json({ ok: true, token: "user-token", user: { username: "PM74", rol: role } });
+    assert.match(String(url), /precio_cambios/);
+    return Response.json([]);
+  });
+  await assert.rejects(connectWorkspacePrices("AMPM74","test-secret"), /colaboradores/);
+  assert.equal(calls.mock.callCount(),0);
+  await assert.rejects(connectWorkspacePrices("PM74","test-secret"), /rol/);
+  role = "turno_pm";
+  await connectWorkspacePrices("PM74","test-secret");
+  assert.equal(workspaceNoticeAccount("owner"),null);
+  assert.deepEqual(await readWorkspacePriceHistory(),[]);
+  const before = calls.mock.callCount();
+  await assert.rejects(requestWorkspaceTable("localizacion_registros",new URLSearchParams({select:"hora_real"}),"user-token"),/habilitada/);
+  await assert.rejects(requestWorkspaceTable("precio_cambios",new URLSearchParams({select:"*"}),"user-token"),/habilitada/);
+  assert.equal(calls.mock.callCount(),before);
 });

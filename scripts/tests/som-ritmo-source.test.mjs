@@ -5,6 +5,8 @@ import { saveRitmoSession, selectRitmoSessionStore } from "../../src/lib/vigia/r
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith("/ritmo-chat-source.ts") && specifier === "@/lib/supabase")
+      return next("data:text/javascript,export const supabase={auth:{getUser:async()=>({data:{user:{id:'owner',app_metadata:{vigia_role:'admin'}}}})}};", context);
     if (context.parentURL?.includes("/src/lib/vigia/") &&
         /^(?:\.\.\/ritmo(?:-schedule|-session)?|\.\/ritmo-(?:chat|schedule))$/.test(specifier))
       return next(specifier + ".ts", context);

@@ -86,6 +86,7 @@ export interface RitmoShift {
   start: string | null;
   end: string | null;
   overnight: boolean;
+  extra?: true;
 }
 
 interface RitmoPersonDay {
@@ -192,6 +193,7 @@ export function readRitmoData(content: string): { weeks: RitmoWeek[]; staff: Rit
           start: begin,
           end,
           overnight: begin !== null && end !== null && end <= begin,
+          ...(/\b(?:ext|extras?|extraordinari[oa]s?)\b/i.test(row.plantilla + " " + row.caja) && { extra: true as const }),
         };
         const name = areaLabel(row.caja);
         const slots = areas.get(name) ?? [];

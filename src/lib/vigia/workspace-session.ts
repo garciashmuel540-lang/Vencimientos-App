@@ -1,9 +1,10 @@
+import { workspaceAccessFor, type WorkspaceAccess } from "./workspace-access.ts";
 import { workspaceRecordId, type WorkspaceNoticeAccount } from "./workspace-notices.ts";
 
 const sessionKey = "vigia-workspace-price-session";
 const agentSessionKey = "vigia-workspace-expiry-agent";
 
-type WorkspaceStoreAccess = { workspaceRole?: string; username?: string; zoneId?: string };
+type WorkspaceStoreAccess = { access?: WorkspaceAccess; workspaceRole?: string; username?: string; zoneId?: string };
 type BoundWorkspaceAccount = Omit<WorkspaceNoticeAccount, "workspaceUserId"> & WorkspaceStoreAccess & { workspaceUserId?: string };
 type StorageName = "sessionStorage" | "localStorage";
 export type WorkspaceExpiryAgentSession = { token: string; storeCode: string };
@@ -21,15 +22,19 @@ function sessionEntry(name: StorageName): { token: string; account?: BoundWorksp
   try {
     const value = storage(name)?.getItem(sessionKey);
     if (!value) return null;
-    if (!value.startsWith("{")) return { token: value };
+    if (!value.startsWith("{")) return null;
     const saved = JSON.parse(value);
-    if (typeof saved.token !== "string" || !saved.token) return null;
+    if (typeof saved.token !== "string" || !saved.token || !saved.owner ||
+        (saved.access !== "administrator" && saved.access !== "employee") ||
+        typeof saved.workspaceRole !== "string" || typeof saved.username !== "string" ||
+        workspaceAccessFor(saved.access === "administrator", saved.workspaceRole, saved.username) !== saved.access)
+      return null;
     const workspaceUserId = workspaceRecordId(saved.workspaceUserId);
     return {
       token: saved.token,
       ...(typeof saved.owner === "string" && saved.owner && {
         account: {
-          token: saved.token, owner: saved.owner, ...(workspaceUserId && { workspaceUserId }),
+          token: saved.token, owner: saved.owner, access: saved.access, ...(workspaceUserId && { workspaceUserId }),
           ...(typeof saved.workspaceRole === "string" && { workspaceRole: saved.workspaceRole }),
           ...(typeof saved.username === "string" && { username: saved.username }),
           ...(typeof saved.zoneId === "string" && { zoneId: saved.zoneId }),
@@ -52,7 +57,7 @@ export function workspaceStoreAccount(owner: string) {
 
 export function workspaceNoticeAccount(owner: string): WorkspaceNoticeAccount | null {
   const account = workspaceStoreAccount(owner);
-  return account?.workspaceUserId ? {
+  return account?.access === "administrator" && account.workspaceUserId ? {
     owner: account.owner, token: account.token, workspaceUserId: account.workspaceUserId,
   } : null;
 }
@@ -92,7 +97,8 @@ export function saveWorkspacePriceSession(
   account?: Omit<BoundWorkspaceAccount, "token">,
 ) {
   // Keep the previous connection if writing the new one fails. Never save credentials.
-  const value = account ? JSON.stringify({ token, ...account }) : token;
+  if (!account?.access) return false;
+  const value = JSON.stringify({ token, ...account });
   if (rememberOnDevice && write("localStorage", value)) {
     remove("sessionStorage");
     return workspacePriceSession() === token;

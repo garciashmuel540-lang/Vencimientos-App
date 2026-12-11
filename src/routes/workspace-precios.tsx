@@ -29,7 +29,7 @@ const amount = (price: number) => (Number.isFinite(price) ? `C$ ${price.toFixed(
 
 function WorkspacePricesPage() {
   const openMenu = useSidebarStore((state) => state.setOpen);
-  const { user } = useSupabaseAuth();
+  const { user, isAdmin } = useSupabaseAuth();
   const { verificar } = Route.useSearch();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
@@ -159,9 +159,9 @@ function WorkspacePricesPage() {
           <Button asChild variant="outline">
             <Link to="/precio">Ir a Actualizar precio</Link>
           </Button>
-          <Button asChild variant="outline">
+          {isAdmin && <Button asChild variant="outline">
             <WorkspacePortalLink path="/cambios-precio">Ver en Workspace</WorkspacePortalLink>
-          </Button>
+          </Button>}
           {connected && (
             <>
               <Button variant="outline" disabled={busy} onClick={() => void load()}>
@@ -208,6 +208,7 @@ function WorkspacePricesPage() {
             {checkingConnection && <p className="text-sm text-muted-foreground">
               Usá el mismo usuario de Workspace. La conexión anterior se conserva si la verificación falla.
             </p>}
+            {!isAdmin && <p className="text-sm text-muted-foreground">Ingresá con el usuario del Workspace de colaboradores de tu tienda.</p>}
             <Label htmlFor="history-username">Usuario</Label>
             <Input id="history-username" name="username" autoComplete="username" defaultValue={account?.username ?? ""} required />
             <Label htmlFor="history-password">Contraseña</Label>

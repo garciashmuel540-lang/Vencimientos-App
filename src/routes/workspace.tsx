@@ -1,3 +1,4 @@
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -70,6 +71,7 @@ const sections = [
 export const Route = createFileRoute("/workspace")({ component: WorkspacePage });
 
 function WorkspacePage() {
+  const { isAdmin, user, loading } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((state) => state.setOpen);
   const [mobileAvailable, setMobileAvailable] = useState(false);
   const [mobile, setMobile] = useState(false);
@@ -83,6 +85,22 @@ function WorkspacePage() {
     setMarcajeBlocked(marcajeLocationBlocked());
   }, []);
 
+  if (loading) return <p role="status" className="p-4">Verificando acceso a Workspace…</p>;
+  if (!isAdmin) return (
+    <main>
+      <PageHeader title="Workspace de colaboradores" onMenuClick={() => setSidebarOpen(true)} />
+      <div className="grid gap-3 px-4 pb-6">
+        {!user ? <Link to="/login" className={shortcutClass}>Iniciá sesión en Vigía</Link> : <>
+          <Link to="/workspace-precios" className={shortcutClass}>
+            <Tag className="size-5 text-primary" aria-hidden="true" /> Cambios de precio
+          </Link>
+          <Link to="/mi-turno" className={shortcutClass}>
+            <Clock3 className="size-5 text-primary" aria-hidden="true" /> Mi turno
+          </Link>
+        </>}
+      </div>
+    </main>
+  );
   return (
     <main>
       <PageHeader

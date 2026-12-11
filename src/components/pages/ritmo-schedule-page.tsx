@@ -1,3 +1,4 @@
+import { EmployeeShiftPublish } from "@/components/pages/employee-shift-publish";
 import { registerRitmoChat } from "@/lib/vigia/ai/ritmo-chat";
 import {
   CalendarDays,
@@ -416,6 +417,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
         )}
         {schedule && (
           <>
+            <EmployeeShiftPublish key={schedule.store} schedule={schedule} owner={owner} />
             <div
               className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"
               role="group"
