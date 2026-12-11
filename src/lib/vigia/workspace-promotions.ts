@@ -237,7 +237,9 @@ export async function getWorkspacePromotion(
   });
   for (const offer of ordered) {
     const minimum = offer.lleva ?? 1;
-    const net = offer.oferta ?? offer.precio_unid_promo;
+    const net = minimum > 1
+      ? offer.precio_unid_promo ?? offer.oferta
+      : offer.oferta ?? offer.precio_unid_promo;
     if (
       !Number.isInteger(minimum) ||
       minimum < 1 ||
@@ -248,6 +250,12 @@ export async function getWorkspacePromotion(
       net >= offer.precio
     )
       continue;
+    const total = Math.round(net * minimum * factor * 100) / 100;
+    const rounded = Math.round(total);
+    // Workspace displays the checkout total, snapping amounts within five cents of a whole córdoba.
+    const quantityOffer = minimum > 1
+      ? { minimum, total: Math.abs(total - rounded) < 0.05 ? rounded : total }
+      : undefined;
     return {
       id: `workspace:${code}:${offer.desde}:${minimum}`,
       barcode,
@@ -255,9 +263,13 @@ export async function getWorkspacePromotion(
       dynamic: minimum > 1 ? `Por unidad al llevar ${minimum}` : "Oferta de Workspace",
       priceBefore: Math.round(offer.precio * factor * 100) / 100,
       priceNow: Math.round(net * factor * 100) / 100,
+      quantityOffer,
       subcategory: offer.cat,
       startDate: managua.format(parseTimestamp(offer.desde)).slice(0, 10),
-      endDate: managua.format(parseTimestamp(offer.hasta)).slice(0, 10),
+      // Workspace uses dates from 2030 onward as an open-ended promotion.
+      endDate: offer.hasta.trim().slice(0, 4) < "2030"
+        ? managua.format(parseTimestamp(offer.hasta)).slice(0, 10)
+        : undefined,
       sourceFile: "Workspace",
       importedAt: new Date(current.fetchedAt).toISOString(),
     };

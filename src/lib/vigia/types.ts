@@ -164,6 +164,7 @@ export interface Promotion {
   dynamic: string;
   priceBefore: number;
   priceNow: number;
+  quantityOffer?: { minimum: number; total: number };
   priceBeforePYA?: number;
   priceNowPYA?: number;
   category?: string;
