@@ -22,23 +22,40 @@ export interface SupabaseUser {
 export function useSupabaseAuth() {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(false);
 
   useEffect(() => {
     if (!supabase) {
       setLoading(false);
       return;
     }
-    void supabase.auth.getSession().then(({ data }) => {
-      setUser(toUser(data.session?.user));
+    let active = true;
+    const update = (value: User | null | undefined) => {
+      if (!active) return;
+      setUser(toUser(value));
+      setSessionError(false);
       setLoading(false);
+    };
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (error) throw error;
+      update(data.session?.user);
+    }).catch(() => {
+      if (active) {
+        setSessionError(true);
+        setLoading(false);
+      }
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(toUser(session?.user));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      // A null INITIAL_SESSION also fires when restoration itself fails.
+      if (event !== "INITIAL_SESSION" || session) update(session?.user);
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
-  return { user, loading, isAdmin: user?.isAdmin ?? false };
+  return { user, loading, sessionError, isAdmin: user?.isAdmin ?? false };
 }
 
 function toUser(u: User | undefined | null): SupabaseUser | null {

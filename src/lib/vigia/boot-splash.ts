@@ -16,3 +16,13 @@ export function dismissBootSplash() {
     el.remove();
   }, { once: true });
 }
+
+
+export function showBootRecovery(message: string) {
+  const el = document.getElementById("vigia-boot");
+  if (!el || el.classList.contains("done")) return;
+  const label = document.getElementById("vigia-boot-message");
+  if (label) label.textContent = message;
+  el.classList.add("recover");
+  el.setAttribute("aria-label", "No se ha completado el inicio de Vigía");
+}

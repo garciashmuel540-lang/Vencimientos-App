@@ -6,7 +6,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Onboarding } from "@/components/onboarding";
 import { AppSidebar } from "@/components/app-sidebar";
-import { dismissBootSplash } from "@/lib/vigia/boot-splash";
+import { dismissBootSplash, showBootRecovery } from "@/lib/vigia/boot-splash";
 import { ChatIA } from "@/components/chat-ia";
 import { useVigiaStore } from "@/lib/vigia/store";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
@@ -38,7 +38,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [tour, setTour] = useState(false);
 
   useEffect(() => {
-    void hydrate();
+    void hydrate().catch(() => {
+      showBootRecovery("Vigía no pudo abrir los datos de este dispositivo. Podés reintentar sin borrarlos.");
+    });
   }, [hydrate]);
 
   useEffect(() => {
