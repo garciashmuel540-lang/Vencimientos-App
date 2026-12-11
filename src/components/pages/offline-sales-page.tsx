@@ -35,9 +35,21 @@ import {
   type OfflineSale,
   type SaleLine,
 } from "@/lib/vigia/offline-sales";
+import { offlineSalesStatus, offlineSalesTitle } from "@/lib/vigia/offline-sales-status";
 import { readPrices } from "@/lib/vigia/price-input";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import type { CatalogEntry } from "@/lib/vigia/types";
+
+function OfflineStatusLight({ state, label }: { state: ReturnType<typeof offlineSalesStatus>["state"]; label: string }) {
+  const paint = state === "ready" ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]" :
+    state === "problem" ? "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.65)]" : "bg-muted-foreground";
+  return (
+    <span className="inline-flex shrink-0 items-center" role="status" title={label}>
+      <span aria-hidden="true" className={`size-2.5 rounded-full ${paint}`} data-offline-status={state} />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
 
 export function OfflineSalesPage() {
   const { user, loading, isAdmin } = useSupabaseAuth();
@@ -63,7 +75,10 @@ export function OfflineSalesPage() {
   if (!owner)
     return (
       <main className="grid gap-3 p-4">
-        <h1 className="font-display text-2xl">Facturador sin luz</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="font-display text-2xl">{offlineSalesTitle}</h1>
+          <OfflineStatusLight state="problem" label="Iniciá sesión para preparar el facturador." />
+        </div>
         <p>Iniciá sesión con conexión en este dispositivo para preparar el facturador.</p>
         <Button asChild>
           <a href="/login">Iniciar sesión</a>
@@ -86,6 +101,7 @@ function SalesWorkspace({
   const [entries, setEntries] = useState<OfflineSale[] | null>(null);
   const [readError, setReadError] = useState(false);
   const [working, setWorking] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const mutation = useRef(false);
   const request = useRef(0);
   const [query, setQuery] = useState("");
@@ -125,16 +141,42 @@ function SalesWorkspace({
   }, [owner]);
 
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
-    const channel = new MessageChannel();
-    channel.port1.onmessage = (event) => setOfflineReady(event.data === true);
+    if (!("serviceWorker" in navigator)) {
+      setOfflineReady(false);
+      return;
+    }
     let active = true;
-    void navigator.serviceWorker.ready.then((registration) => {
-      if (active) registration.active?.postMessage({ type: "PREPARE_FACTURADOR" }, [channel.port2]);
-    });
+    let clearAttempt = () => {};
+    function prepare() {
+      clearAttempt();
+      const channel = new MessageChannel();
+      let done = false;
+      const timeout = window.setTimeout(() => {
+        if (!done && active) setOfflineReady(false);
+      }, 20_000);
+      const finish = () => {
+        done = true;
+        window.clearTimeout(timeout);
+        channel.port1.close();
+      };
+      clearAttempt = finish;
+      channel.port1.onmessage = (event) => {
+        if (active && !done) setOfflineReady(event.data === true);
+        finish();
+      };
+      void navigator.serviceWorker.ready.then((registration) => {
+        if (active && !done) registration.active?.postMessage({ type: "PREPARE_FACTURADOR" }, [channel.port2]);
+      }).catch(() => {
+        if (active && !done) setOfflineReady(false);
+        finish();
+      });
+    }
+    prepare();
+    window.addEventListener("online", prepare);
     return () => {
       active = false;
-      channel.port1.close();
+      clearAttempt();
+      window.removeEventListener("online", prepare);
     };
   }, []);
 
@@ -146,7 +188,10 @@ function SalesWorkspace({
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  const lines = entries?.find((sale) => sale.state === "draft")?.lines ?? [];
+  const status = offlineSalesStatus({ storageReady: entries !== null, offlineReady, storageError: readError, saveError });
+
+  const draft = entries?.find((sale) => sale.state === "draft");
+  const lines = draft?.lines ?? [];
   const total = saleTotal(lines);
   const receivedCents = parseCashCents(received);
   const cash =
@@ -164,7 +209,9 @@ function SalesWorkspace({
     setWorking(true);
     try {
       await action();
+      setSaveError(false);
     } catch (error) {
+      setSaveError(true);
       toast.error(
         error instanceof Error ? error.message : "No se pudo guardar en este dispositivo.",
       );
@@ -261,14 +308,8 @@ function SalesWorkspace({
 
   return (
     <main>
-      <PageHeader title="Facturador sin luz" onMenuClick={() => openMenu(true)} />
+      <PageHeader title={offlineSalesTitle} titleAdornment={<OfflineStatusLight {...status} />} onMenuClick={() => openMenu(true)} />
       <div className="grid gap-4 px-4 pb-4">
-        <p className="text-sm text-muted-foreground">
-          Guardá cada venta en este dispositivo y copiala al sistema central cuando vuelva.
-          {offlineReady === true && (
-            <span className="ml-1 font-medium text-ok">Listo sin internet.</span>
-          )}
-        </p>
         {readError && (
           <p role="alert" className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
             No se pudo abrir el registro local. Volvé a abrir Vigía para reintentar.
@@ -363,92 +404,100 @@ function SalesWorkspace({
           >
             <Plus /> Agregar a mano
           </Button>
-          {lines.length > 0 && (
-            <ul className="divide-y">
-              {lines.map((line) => (
-                <li
-                  key={line.id}
-                  className="grid gap-1 py-2 sm:grid-cols-[1fr_auto] sm:items-center"
-                >
-                  <div className="min-w-0">
-                    <p className="break-words font-medium">{line.name}</p>
-                    <Button
-                      type="button"
-                      variant="link"
-                      className="h-10 px-0 text-xs"
-                      disabled={disabled}
-                      aria-label={`Editar precio y cantidad de ${line.name}`}
-                      onClick={() =>
-                        setManual({
-                          id: line.id,
-                          barcode: line.barcode,
-                          name: line.name,
-                          quantity: line.quantity,
-                          price: (line.unitCents / 100).toFixed(2),
-                        })
-                      }
-                    >
-                      {line.barcode && `${line.barcode} · `}
-                      {formatSaleMoney(line.unitCents)} por unidad
-                    </Button>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      disabled={disabled || line.quantity === 1}
-                      aria-label={`Restar una unidad de ${line.name}`}
-                      onClick={() =>
-                        void run(() =>
-                          editSaleDraft(owner, (rows) =>
-                            rows.map((row) =>
-                              row.id === line.id ? { ...row, quantity: row.quantity - 1 } : row,
+          <details key={draft?.createdAt ?? "sin-venta"} className="rounded-lg border bg-card px-3">
+            <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
+              Productos ({lines.length})
+            </summary>
+            {lines.length === 0 && (
+              <p className="pb-3 text-sm text-muted-foreground">Todavía no agregaste productos.</p>
+            )}
+            {lines.length > 0 && (
+              <ul className="divide-y border-t">
+                {lines.map((line) => (
+                  <li
+                    key={line.id}
+                    className="grid gap-1 py-2 sm:grid-cols-[1fr_auto] sm:items-center"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{line.name}</p>
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-10 px-0 text-xs"
+                        disabled={disabled}
+                        aria-label={`Editar precio y cantidad de ${line.name}`}
+                        onClick={() =>
+                          setManual({
+                            id: line.id,
+                            barcode: line.barcode,
+                            name: line.name,
+                            quantity: line.quantity,
+                            price: (line.unitCents / 100).toFixed(2),
+                          })
+                        }
+                      >
+                        {line.barcode && `${line.barcode} · `}
+                        {formatSaleMoney(line.unitCents)} por unidad
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        disabled={disabled || line.quantity === 1}
+                        aria-label={`Restar una unidad de ${line.name}`}
+                        onClick={() =>
+                          void run(() =>
+                            editSaleDraft(owner, (rows) =>
+                              rows.map((row) =>
+                                row.id === line.id ? { ...row, quantity: row.quantity - 1 } : row,
+                              ),
                             ),
-                          ),
-                        )
-                      }
-                    >
-                      <Minus />
-                    </Button>
-                    <span className="min-w-6 text-center tabular-nums">{line.quantity}</span>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      disabled={disabled || line.quantity >= 9999}
-                      aria-label={`Sumar una unidad de ${line.name}`}
-                      onClick={() =>
-                        void run(() =>
-                          editSaleDraft(owner, (rows) =>
-                            rows.map((row) =>
-                              row.id === line.id ? { ...row, quantity: row.quantity + 1 } : row,
+                          )
+                        }
+                      >
+                        <Minus />
+                      </Button>
+                      <span className="min-w-6 text-center tabular-nums">{line.quantity}</span>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        disabled={disabled || line.quantity >= 9999}
+                        aria-label={`Sumar una unidad de ${line.name}`}
+                        onClick={() =>
+                          void run(() =>
+                            editSaleDraft(owner, (rows) =>
+                              rows.map((row) =>
+                                row.id === line.id ? { ...row, quantity: row.quantity + 1 } : row,
+                              ),
                             ),
-                          ),
-                        )
-                      }
-                    >
-                      <Plus />
-                    </Button>
-                    <span className="ml-auto font-semibold tabular-nums">
-                      {formatSaleMoney(line.unitCents * line.quantity)}
-                    </span>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      disabled={disabled}
-                      aria-label={`Quitar ${line.name}`}
-                      onClick={() =>
-                        void run(() =>
-                          editSaleDraft(owner, (rows) => rows.filter((row) => row.id !== line.id)),
-                        )
-                      }
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                          )
+                        }
+                      >
+                        <Plus />
+                      </Button>
+                      <span className="ml-auto font-semibold tabular-nums">
+                        {formatSaleMoney(line.unitCents * line.quantity)}
+                      </span>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        disabled={disabled}
+                        aria-label={`Quitar ${line.name}`}
+                        onClick={() =>
+                          void run(() =>
+                            editSaleDraft(owner, (rows) => rows.filter((row) => row.id !== line.id)),
+                          )
+                        }
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
           <div className="grid gap-3 border-t pt-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="font-medium">Efectivo</h3>
@@ -567,7 +616,7 @@ function SalesWorkspace({
                 {formatSaleDate(sale.createdAt)} · {formatSaleMoney(saleTotal(sale.lines))}
                 <span className="mt-1 block text-xs font-normal text-muted-foreground">
                   {sale.state === "posted" ? "Ingresada" : "Pendiente"} · {sale.payment} ·{" "}
-                  {sale.id.slice(0, 8)}
+                  {sale.id.slice(0, 8)} · Productos ({sale.lines.length})
                 </span>
               </summary>
               <ul className="my-2 divide-y">

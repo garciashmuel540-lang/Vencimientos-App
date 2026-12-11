@@ -1,3 +1,4 @@
+import { offlineSalesTitle } from "@/lib/vigia/offline-sales-status";
 /**
  * Menú lateral (sidebar) con navegación principal.
  * Se abre desde el botón hamburguesa o desde el borde izquierdo.
@@ -33,7 +34,7 @@ import { cn } from "@/lib/utils";
 
 const NAV = [
   { to: "/", label: "Inicio", icon: LayoutGrid },
-  { to: "/facturador", label: "Facturador sin luz", icon: ReceiptText },
+  { to: "/facturador", label: offlineSalesTitle, icon: ReceiptText },
   { to: "/mi-turno", label: "Mi turno", icon: ClipboardList },
   { to: "/inventario", label: "Vencimientos", icon: Package },
   { to: "/food-service", label: "Food Service", icon: UtensilsCrossed },
