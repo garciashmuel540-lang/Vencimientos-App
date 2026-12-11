@@ -1,3 +1,4 @@
+import { offlineSalesTitle } from "@/lib/vigia/offline-sales-status";
 import { WorkspacePortalLink } from "@/components/workspace-portal-link";
 import { editPrices, readPrices } from "@/lib/vigia/price-input";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -441,7 +442,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
             </DialogContent>
           </Dialog>
           <Button asChild variant="ghost" size="icon" className="shrink-0">
-            <a href="/facturador" aria-label="Facturador sin luz" title="Facturador sin luz">
+            <a href="/facturador" aria-label={offlineSalesTitle} title={offlineSalesTitle}>
               <ReceiptText />
             </a>
           </Button>

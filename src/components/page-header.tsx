@@ -6,6 +6,7 @@ import { useChatFocus } from "@/lib/vigia/chat-focus";
 export function PageHeader({
   eyebrow,
   title,
+  titleAdornment,
   description,
   action,
   onMenuClick,
@@ -15,6 +16,7 @@ export function PageHeader({
 }: {
   eyebrow?: string;
   title: string;
+  titleAdornment?: ReactNode;
   description?: string;
   action?: ReactNode;
   onMenuClick?: () => void;
@@ -51,11 +53,14 @@ export function PageHeader({
               {eyebrow}
             </p>
           ) : null}
-          <h1 className={compact
-            ? "font-display text-xl font-medium leading-tight tracking-tight text-foreground"
-            : "font-display text-3xl font-medium tracking-tight text-foreground"}>
-            {title}
-          </h1>
+          <div className={titleAdornment ? "flex min-w-0 items-center gap-2" : undefined}>
+            <h1 className={compact
+              ? "font-display text-xl font-medium leading-tight tracking-tight text-foreground"
+              : "font-display text-3xl font-medium tracking-tight text-foreground"}>
+              {title}
+            </h1>
+            {titleAdornment}
+          </div>
           {description ? (
             <p className="mt-1 max-w-prose text-sm text-muted-foreground">{description}</p>
           ) : null}
