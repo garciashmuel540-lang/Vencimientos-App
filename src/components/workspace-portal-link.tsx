@@ -1,3 +1,4 @@
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import type { ComponentProps } from "react";
 import { ANDROID_INSTALLED_KEY, parseAndroidVersion } from "@/lib/vigia/android-release";
 
@@ -23,6 +24,10 @@ export function setWorkspaceMobileEnabled(enabled: boolean) {
 type Props = Omit<ComponentProps<"a">, "href" | "onClick"> & { path: string };
 
 export function WorkspacePortalLink({ path, ...props }: Props) {
+  const { isAdmin } = useSupabaseAuth();
+  // The external portal and embedded view can restore a prior manager session.
+  // Collaborators use scoped Vigía views instead of opening that browser session.
+  if (!isAdmin) return null;
   const url = `https://${workspaceHost}${path}`;
   return (
     <a

@@ -1,3 +1,4 @@
+import { workspaceAccessFor, workspaceReadAllowed } from "./workspace-access";
 import { supabase } from "@/lib/supabase";
 import { workspaceRecordId } from "./workspace-notices";
 import { addHistory, getDb } from "./db";
@@ -6,6 +7,7 @@ import {
   disconnectWorkspacePrices,
   saveWorkspacePriceSession,
   workspacePriceSession,
+  workspaceStoreAccount,
   WorkspaceAgentSessionExpired,
 } from "./workspace-session";
 
@@ -42,19 +44,38 @@ export async function connectWorkspacePrices(
   password: string,
   rememberOnDevice = false,
 ) {
-  const before = (await supabase?.auth.getSession().catch(() => null))?.data.session?.user.id;
+  const before = (await supabase?.auth.getUser().catch(() => null))?.data.user;
+  if (!before) throw new Error("Iniciá sesión en Vigía antes de conectar Workspace.");
+  if (before.app_metadata?.vigia_role !== "admin" && !/^PM[0-9]{1,4}$/i.test(username.trim()))
+    throw new Error("Usá el usuario del Workspace de colaboradores, no el de administración.");
   const session = await authenticateWorkspace(username, password);
-  const owner = (await supabase?.auth.getUser().catch(() => null))?.data.user?.id;
-  if (owner !== before) {
-    throw new Error("No pude confirmar la sesión de Vigía. Volvé a conectar Workspace.");
-  }
-  const account = owner ? {
-    owner, workspaceUserId: session.workspaceUserId ?? undefined, username: session.username,
-    workspaceRole: session.role, zoneId: session.zoneId ?? undefined,
-  } : undefined;
+  const current = (await supabase?.auth.getUser().catch(() => null))?.data.user;
+  if (current?.id !== before.id || current.app_metadata?.vigia_role !== before.app_metadata?.vigia_role)
+    throw new Error("La sesión de Vigía cambió. Volvé a conectar Workspace.");
+  const access = workspaceAccessFor(current.app_metadata?.vigia_role === "admin", session.role, session.username);
+  if (!access) throw new Error("El perfil de Workspace no corresponde a tu rol en Vigía.");
+  const assigned = current.app_metadata?.rmh_store;
+  const storeNumber = typeof assigned === "string" ? /^(?:AMPM|PM|A)?([0-9]{1,4})$/i.exec(assigned.trim())?.[1] : undefined;
+  if (access === "employee" && storeNumber && session.username.trim().toUpperCase() !== "PM" + storeNumber)
+    throw new Error("El usuario de colaboradores no es de tu tienda asignada.");
+  const account = { owner: current.id, access, workspaceUserId: session.workspaceUserId ?? undefined,
+    username: session.username, workspaceRole: session.role, zoneId: session.zoneId ?? undefined };
   if (!saveWorkspacePriceSession(session.token, rememberOnDevice, account)) {
     throw new Error("El navegador no permite guardar la sesión de Workspace.");
   }
+}
+
+export async function authorizeWorkspaceRead(
+  token: string, table: string, select: string | null = null, writes = false,
+) {
+  const { data } = (await supabase?.auth.getSession()) ?? {};
+  const user = data?.session?.user;
+  const account = user ? workspaceStoreAccount(user.id) : null;
+  const permission = user?.app_metadata?.vigia_role === "admin" ? "administrator" : "employee";
+  if (!account || account.token !== token || account.access !== permission ||
+      !workspaceReadAllowed(permission, table, select, writes))
+    throw new Error("Esta consulta no está habilitada para tu cuenta de Vigía.");
+  return account;
 }
 
 type Change = {
@@ -117,7 +138,7 @@ export async function checkConsumerPrice(barcode: string): Promise<ConsumerPrice
     order: "fecha.desc",
     limit: "100",
   });
-  const rows = await requestWorkspaceTable<WorkspacePriceRecord[]>("precio_cambios", query, token);
+  const rows = await requestWorkspaceTable<WorkspacePriceRecord[]>("precio_cambios", query, token).catch(() => null);
   if (workspacePriceSession() !== token || !Array.isArray(rows) || !rows.length) return null;
   const matching = rows.filter((row) => typeof row?.cod === "string" && workspacePriceBarcode(row.cod) === key);
   const newest = matching[0];
@@ -165,6 +186,7 @@ export async function readWorkspacePriceHistory() {
     order: "fecha.desc,cod.asc,precio_despues.asc,precio_antes.asc,proveedor.asc,descripcion.asc",
   });
 
+  await authorizeWorkspaceRead(token, "precio_cambios", query.get("select"));
   const records: WorkspacePriceRecord[] = [];
   for (let offset = 0; ; offset += 500) {
     query.set("offset", String(offset));
@@ -276,7 +298,7 @@ async function readWorkspaceRpc(
   action: "pagina_datos_ver" | "quejas_listar",
   data: Record<string, string | number>,
 ): Promise<unknown> {
-  if (workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  await authorizeWorkspaceRead(token, action);
   const response = await fetch(`${api}/rpc/${action}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json", "x-sesion": token },
@@ -300,6 +322,7 @@ export async function readWorkspaceChecklistDay(
   signal?: AbortSignal,
 ): Promise<unknown> {
   if (!token || workspacePriceSession() !== token) throw new Error("Volvé a conectar Workspace.");
+  await authorizeWorkspaceRead(token, "checklist");
   const timeout = AbortSignal.timeout(12_000);
   const response = await fetch(`${origin}/functions/v1/arranque-api`, {
     method: "POST",
@@ -329,8 +352,7 @@ export async function requestWorkspaceTable<T>(
   rows?: unknown[],
   mode: "administrator" | "agent" = "administrator",
 ): Promise<T> {
-  if (mode === "administrator" && workspacePriceSession() !== token)
-    throw new Error("Volvé a conectar Workspace.");
+  if (mode === "administrator") await authorizeWorkspaceRead(token, table, query.get("select"), Boolean(rows));
   const response = await fetch(`${api}/${table}?${query}`, {
     method: rows ? "POST" : "GET",
     headers: {

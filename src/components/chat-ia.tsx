@@ -1,3 +1,5 @@
+import { readPersonalShifts } from "@/lib/vigia/employee-shifts";
+import { isRestrictedWorkspaceQuestion } from "@/lib/vigia/workspace-access";
 import type { WorkspaceEvidence } from "@/lib/vigia/ai/workspace-evidence";
 import { WorkspaceEvidenceCards } from "@/components/workspace-evidence-card";
 import type { WorkspaceBoardDetail } from "@/lib/vigia/workspace-board";
@@ -819,8 +821,11 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     const previous = messages.at(-1);
     const noticeIntent = noticeSeenIntent(q);
     const attendance = noticeIntent ? null : attendanceHelp(q);
+    const personalScope = user && !user.isAdmin && !noticeIntent
+      ? ritmoChatScope(q, Boolean(previous?.localSchedule), previous?.scheduleScope)
+      : null;
     const workspaceScope: WorkspaceScope | null = noticeIntent ? ["pizarra"]
-      : attendance ? null : workspaceChatScope(q, previous?.workspaceScope);
+      : attendance || personalScope ? null : workspaceChatScope(q, previous?.workspaceScope);
     const blackDay = Array.isArray(workspaceScope) && workspaceScope.includes("semaforo-negro")
       ? workspaceBlackDay(q, previous?.privateOwner === user?.id ? previous?.workspaceBlackDate : undefined)
       : undefined;
@@ -850,6 +855,10 @@ function SomConversation({ user }: { user: SupabaseUser }) {
     setMessages([...nextMessages, placeholder]);
 
     try {
+      if (!user?.isAdmin && (noticeIntent || isRestrictedWorkspaceQuestion(q))) {
+        appendToLastModel("Esa información de Workspace es solo para administración.", placeholder);
+        return;
+      }
       if (noticeIntent) {
         if (voiceTurn) {
           appendToLastModel(liveReadOnly, placeholder);
@@ -986,6 +995,24 @@ function SomConversation({ user }: { user: SupabaseUser }) {
         return;
       }
       if (scheduleScope) {
+        if (user && !user.isAdmin) {
+          const personal = await readPersonalShifts(user.id,turn.signal);
+          if (turn.signal.aborted) return;
+          if (!personal) {
+            appendToLastModel("Tu administrador aún no publicó tus turnos en Vigía.", placeholder);
+            return;
+          }
+          const day = new Date(new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Managua",dateStyle:"short"}).format(new Date())+"T00:00:00Z");
+          if (scheduleScope === "tomorrow") day.setUTCDate(day.getUTCDate() + 1);
+          if (scheduleScope === "yesterday") day.setUTCDate(day.getUTCDate() - 1);
+          const iso = day.toISOString().slice(0,10);
+          const dayScope = ["today","tomorrow","yesterday"].includes(scheduleScope);
+          const rows = personal.shifts.filter((row) => dayScope ? row.date === iso : row.date >= iso).slice(0,7);
+          appendToLastModel(rows.length ? rows.map((row) =>
+            `• ${row.date}: ${row.start}–${row.end}${row.end < row.start ? " (+1 día)" : ""}`).join("\n") :
+            "No encontré turnos publicados para esa fecha. Revisá Mi turno.", placeholder);
+          return;
+        }
         if (!user) {
           appendToLastModel("Iniciá sesión en Vigía para consultar tu horario.");
           return;

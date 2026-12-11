@@ -456,6 +456,24 @@ export async function* streamWorkspaceChat(
   onEvidence?: (item: WorkspaceEvidence) => void,
   attendanceDay = workspaceAttendanceDay(question),
 ) {
+  const boundAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
+  if (boundAccount?.access === "employee") {
+    if (!Array.isArray(scope) || !scope.includes("precios")) {
+      yield "El perfil de colaboradores puede consultar cambios de precio y sus turnos; no accede a las secciones administrativas.";
+      return;
+    }
+    try {
+      const rows = await readWorkspacePriceHistory();
+      if (signal?.aborted) return;
+      const picked = chooseRows(rows, question, (row) => [row.descripcion ?? "", row.cod]).slice(0, 8);
+      yield picked.length ? bulletList(picked.map((row) =>
+        `**${literal(excerpt(row.descripcion) || row.cod)}** · C$ ${row.precio_antes} → C$ ${row.precio_despues} · ${literal(row.fecha)}`
+      )) : "No encontré cambios de precio para esa consulta.";
+    } catch {
+      yield "No pude consultar los precios del Workspace de colaboradores.";
+    }
+    return;
+  }
   if (scope === "clarify") {
     yield "¿Qué querés revisar en Workspace? Podés pedirme el inventario, el semáforo, la pizarra o un resumen general.";
     return;

@@ -1,9 +1,13 @@
+import { supabase } from "@/lib/supabase";
 import { loadRitmoSchedule, renewRitmo, RitmoAccessError } from "../ritmo";
 import { disconnectRitmoSession, readRitmoSession, replaceRitmoSession } from "../ritmo-session";
 import { readRitmoChat, type RitmoChatContext } from "./ritmo-chat";
 
 export async function queryRitmoChat(owner: string, signal: AbortSignal): Promise<RitmoChatContext> {
   signal.throwIfAborted();
+  const verified = (await supabase?.auth.getUser().catch(() => null))?.data.user;
+  if (verified?.id !== owner || verified.app_metadata?.vigia_role !== "admin")
+    return { status: "connect", schedule: null };
   // Reuse the schedule if the authenticated screen just loaded it.
   const onScreen = readRitmoChat(owner);
   if (onScreen?.status === "loading") return onScreen;

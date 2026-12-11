@@ -6,7 +6,7 @@ const vigia = new URL("../../src/lib/vigia/", import.meta.url).href;
 const hook = registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL === vigia + "workspace-prices.ts" && specifier === "@/lib/supabase") {
-      return next("data:text/javascript,export const supabase = null;", context);
+      return next("data:text/javascript,export const supabase={auth:{getSession:async()=>({data:{session:{user:{id:JSON.parse(window.sessionStorage.getItem()).owner,app_metadata:{vigia_role:'admin'}}}}})}};", context);
     }
     if (context.parentURL === vigia + "workspace-prices.ts" && specifier === "./db") {
       return next(
@@ -72,7 +72,9 @@ const fixtures = {
 function mockWorkspace(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T15:00:00Z") });
   const calls = { tables: [], days: [], queries: [] };
-  const storage = { getItem: () => overrides.session ?? "session-test" };
+  const account = {owner:"fixture-owner",access:"administrator",username:"ampm74",
+    workspaceRole:"gerente_tienda",token:"session-test"};
+  const storage = { getItem: () => JSON.stringify({...account,...(overrides.session ? JSON.parse(overrides.session) : {})}) };
   globalThis.window = { sessionStorage: storage };
   t.after(() => delete globalThis.window);
   t.mock.method(globalThis, "fetch", async (input, init) => {
@@ -442,7 +444,7 @@ test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Servi
   const calls = mockWorkspace(t, {
     paginas_datos: [{ data: {...dates, tiendas: [{c: "AMPM74", h: daily}]} }],
   });
-  const identity = { owner: "vigia-test", token: "session-test", workspaceRole: "gerente_tienda", username: "ampm74" };
+  const identity = { owner: "vigia-test", access: "administrator", token: "session-test", workspaceRole: "gerente_tienda", username: "ampm74" };
   window.sessionStorage.getItem = () => JSON.stringify(identity);
 
   const reply = (await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner))).join("");
