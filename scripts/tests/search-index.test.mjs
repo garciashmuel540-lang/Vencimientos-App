@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSearchIndex, normalizeSearch } from "../../src/lib/vigia/search-index.ts";
+import { createSearchIndex, matchesProductSearch, normalizeSearch, productSearchTerms } from "../../src/lib/vigia/search-index.ts";
 import { createAsyncCache } from "../../src/lib/vigia/async-cache.ts";
 
 const rows = [
@@ -40,6 +40,25 @@ test("index returns the same matches and stable ranking as a full scan", () => {
       .slice(0, 15).map((r) => r.entry);
     assert.deepEqual(index.search(terms), expected);
   }
+});
+test("product search supports names, full codes, and exactly the last four digits", () => {
+  const catalog = [
+    { barcode: "0987004132", name: "Café   molido", brand: "Presto" },
+    { barcode: "0072004132", name: "Café tostado", brand: "Sol" },
+    { barcode: "0041321270", name: "Leche", brand: "" },
+    { barcode: "4132", name: "Código interno", brand: "" },
+    { barcode: "AMP0017", name: "Servilletas", brand: "" },
+    { barcode: "0000104132", name: "Jugo", brand: "" },
+  ];
+  const index = createSearchIndex(catalog);
+  assert.deepEqual(index.findProducts("CAFE  MOLIDO"), [catalog[0]]);
+  assert.deepEqual(index.findProducts("amp0017"), [catalog[4]]);
+  assert.deepEqual(index.findProducts("0987 004132"), [catalog[0]]);
+  assert.deepEqual(index.findProducts("4132"), [catalog[0], catalog[1], catalog[3], catalog[5]]);
+  assert.deepEqual(index.findProducts("4132", Infinity, true), [catalog[0], catalog[1], catalog[3], catalog[5]]);
+  assert.deepEqual(index.findProducts("0413"), []);
+  assert.equal(matchesProductSearch(productSearchTerms("4132"), "0041321270", "Leche"), false);
+  assert.equal(matchesProductSearch(productSearchTerms("cafe MOLIDO"), "0987004132", "Café  molido"), true);
 });
 test("cache shares reads and refreshes after a catalog edit", async () => {
   let reads = 0;

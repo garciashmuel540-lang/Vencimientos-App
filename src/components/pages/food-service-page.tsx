@@ -1,3 +1,4 @@
+import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-index";
 /**
  * Pantalla principal de Food Service.
  * - Modo "Míos": edita tus propios conteos.
@@ -182,13 +183,11 @@ export function FoodServicePage() {
 
   // Filtrar productos por búsqueda
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return FS_PRODUCTS;
-    return FS_PRODUCTS.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        p.itemCode?.toLowerCase().includes(q),
+    const terms = productSearchTerms(search);
+    if (!terms.term) return FS_PRODUCTS;
+    return FS_PRODUCTS.filter((p) =>
+      matchesProductSearch(terms, p.code, p.name, "", true) ||
+      (p.itemCode && matchesProductSearch(terms, p.itemCode, "", "", true)),
     );
   }, [search]);
 
@@ -457,7 +456,7 @@ export function FoodServicePage() {
           <div className="mt-3 relative">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Buscar producto..."
+              placeholder="Nombre, código o últimos 4"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9"

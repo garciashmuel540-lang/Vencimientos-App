@@ -83,7 +83,7 @@ export function InventoryPage() {
 
   const searchIndex = useMemo(() => createSearchIndex(products), [products]);
   const filtered = useMemo(() => {
-    const matches = searchQuery.trim() ? new Set(searchIndex.find(searchQuery, Infinity, true)) : null;
+    const matches = searchQuery.trim() ? new Set(searchIndex.findProducts(searchQuery, Infinity, true)) : null;
     return products.filter((p) => {
       // Filtro de dueño (solo admin)
       if (isAdmin && ownerFilter !== "all") {
@@ -125,7 +125,7 @@ export function InventoryPage() {
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-10"
-            placeholder="Buscar por nombre, marca o código"
+            placeholder="Nombre, marca, código o últimos 4"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Buscar productos"
