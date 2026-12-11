@@ -57,3 +57,28 @@ test("reconsulta la promoción 240 → 255 incluso dentro del intervalo normal d
   assert.equal(pricing.workspacePromotionsCheckedAt(), undefined);
   assert.equal(await pricing.getWorkspacePromotion("123"), undefined);
 });
+
+test("usa el total de la oferta por cantidad antes de redondear el precio unitario", async (t) => {
+  const pricing = await import(`data:text/javascript;base64,${Buffer.from(code + "\n// quantity").toString("base64")}`);
+  t.mock.method(Date, "now", () => Date.parse("2026-12-07T23:00:00Z"));
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ items: [
+      { barcode: "123", price: 100, priceC: 115 },
+      { barcode: "124", price: 20, priceC: 23 },
+    ] }),
+  );
+  const dates = { desde: "2026-12-07T16:00:00-06:00", hasta: "2026-12-08T23:00:00Z" };
+  pricing.setFixture({ ofertas: [], qd: [
+    { ...dates, cod: "123", precio: 100, lleva: 2, precio_unid_promo: 80.43, oferta: 99 },
+    { ...dates, cod: "124", precio: 20, lleva: 3, precio_unid_promo: 10.03, hasta: "2050-12-08T23:00:00Z" },
+  ] }, "session-example");
+  const first = await pricing.getWorkspacePromotion("123");
+  assert.equal(first.priceNow, 92.49);
+  assert.deepEqual(first.quantityOffer, { minimum: 2, total: 185 });
+  assert.equal(first.startDate, "2026-12-07");
+  assert.equal(first.endDate, "2026-12-08");
+  const second = await pricing.getWorkspacePromotion("124");
+  assert.equal(second.priceNow, 11.53);
+  assert.deepEqual(second.quantityOffer, { minimum: 3, total: 34.6 });
+  assert.equal(second.endDate, undefined);
+});

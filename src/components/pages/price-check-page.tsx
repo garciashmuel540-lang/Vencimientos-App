@@ -54,6 +54,21 @@ function fmtPrice(n?: number): string {
   return `C$ ${n.toFixed(2)}`;
 }
 
+function promotionValidity({ startDate, endDate }: Promotion) {
+  if (startDate && endDate)
+    return `Vigencia · ${formatDate(startDate)} – ${formatDate(endDate)}`;
+  if (endDate) return `Vigente hasta el ${formatDate(endDate)}`;
+  if (startDate) return `Desde el ${formatDate(startDate)} · Sin fecha de fin`;
+  return null;
+}
+
+function formatOfferTotal(total: number) {
+  return `C$ ${total.toLocaleString("es-NI", {
+    minimumFractionDigits: Number.isInteger(total) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: string; importLabels?: boolean }) {
   const { user } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
@@ -79,6 +94,8 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceForm, setPriceForm] = useState(() => editPrices({}));
   const [promotion, setPromotion] = useState<Promotion | null>(null);
+  const quantityOffer = promotion?.quantityOffer;
+  const validity = promotion ? promotionValidity(promotion) : null;
   const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
 
   const [printing, setPrinting] = useState(false);
@@ -531,9 +548,6 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
                           {promotion && promotion.priceBefore > 0 && promotion.priceBefore !== promotion.priceNow && (
                             <p className="text-sm">Antes de la promoción {fmtPrice(promotion.priceBefore)}</p>
                           )}
-                          {promotion && (promotion.startDate || promotion.endDate) && (
-                            <p className="text-sm">Vigencia · {promotion.startDate ? formatDate(promotion.startDate) : "hoy"} → {promotion.endDate ? formatDate(promotion.endDate) : "hasta agotar"}</p>
-                          )}
                           {promotion?.subcategory && <p className="text-sm">{promotion.subcategory}</p>}
                         </DialogContent>
                       </Dialog>
@@ -552,21 +566,36 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
                       <div className="min-w-0 pr-2">
                         <dt className="text-xs text-muted-foreground">{consumerCheck ? "Precio al consumidor" : "Precio guardado"}</dt>
                         <dd className="break-words text-xl font-semibold tabular-nums text-primary">{fmtPrice(result.priceC)}</dd>
+                        <dd className="text-xs leading-tight text-muted-foreground">
+                          {consumerCheck ? `${consumerCheck.source === "catalog" ? "Catálogo RMH" : "Workspace"} · ${workspaceClock.format(consumerCheck.at)}`
+                            : consumerCheck === undefined ? "Verificando el precio…" : "Precio vigente sin verificar"}
+                        </dd>
                       </div>
                       <div className="min-w-0 border-l border-border pl-3">
                         <dt className="text-xs text-muted-foreground">Promoción</dt>
-                        <dd className={promotion ? "break-words text-xl font-semibold tabular-nums text-warn" : "text-sm text-muted-foreground"}>
-                          {promotion ? fmtPrice(promotion.priceNow) : checkingPromotion ? "Verificando…" : "Sin promo registrada"}
-                        </dd>
+                        {promotion ? (
+                          <>
+                            <dd className="break-words text-lg font-bold leading-tight tabular-nums text-warn">
+                              <span aria-hidden="true">🏷️</span>{" "}
+                              {quantityOffer
+                                ? `${quantityOffer.minimum} x ${formatOfferTotal(quantityOffer.total)}`
+                                : fmtPrice(promotion.priceNow)}
+                            </dd>
+                            {quantityOffer && <dd className="text-xs leading-tight text-warn">{fmtPrice(promotion.priceNow)} por unidad</dd>}
+                          </>
+                        ) : (
+                          <dd className="text-sm text-muted-foreground">
+                            {checkingPromotion ? "Verificando…" : "Sin promo registrada"}
+                          </dd>
+                        )}
                       </div>
                     </dl>
-                    {promotion?.dynamic && <p className="text-sm leading-tight text-warn">{promotion.dynamic}</p>}
+                    {promotion?.dynamic && !quantityOffer && promotion.sourceFile !== "Workspace" && (
+                      <p className="text-sm leading-tight text-warn">{promotion.dynamic}</p>
+                    )}
+                    {validity && <p className="text-xs leading-tight text-warn">{validity}</p>}
                     {expiredPromoNotice && <p className="text-xs font-medium text-bad">{expiredPromoNotice}</p>}
                   </div>
-                  <p className="mt-1 text-xs leading-tight text-muted-foreground">
-                    {consumerCheck ? `${consumerCheck.source === "catalog" ? "Catálogo RMH" : "Workspace"} · ${workspaceClock.format(consumerCheck.at)}`
-                      : consumerCheck === undefined ? "Verificando el precio…" : "Precio vigente sin verificar"}
-                  </p>
                 </>
               ) : result && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
