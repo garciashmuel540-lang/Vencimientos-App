@@ -43,7 +43,7 @@ export async function readTeamSchedule(signal: AbortSignal): Promise<TeamSchedul
   const {data,error}=await supabase.rpc("vigia_read_team_shifts").abortSignal(signal);
   if (error) throw new Error("No se pudo leer el horario de tu tienda.");
   if (!data) return null;
-  const entries:TeamEntry[]=Array.isArray(data.entries)?data.entries.flatMap((e)=>
+  const entries:TeamEntry[]=Array.isArray(data.entries)?(data.entries as TeamEntry[]).flatMap((e)=>
     e && typeof e.name==="string" && e.name.trim() && datePattern.test(e.date) &&
     ((e.start===null && e.end===null) || (clock.test(e.start) && clock.test(e.end)))
       ? [{date:e.date,name:e.name,area:typeof e.area==="string"?e.area:null,start:e.start,end:e.end}]
