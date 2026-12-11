@@ -1,3 +1,7 @@
+import {
+  connectionLocations, connectionOwner, readConnection, removeConnection, writeConnection,
+  type StorageName,
+} from "./account-connections.ts";
 import { workspaceAccessFor, type WorkspaceAccess } from "./workspace-access.ts";
 import { workspaceRecordId, type WorkspaceNoticeAccount } from "./workspace-notices.ts";
 
@@ -6,53 +10,39 @@ const agentSessionKey = "vigia-workspace-expiry-agent";
 
 type WorkspaceStoreAccess = { access?: WorkspaceAccess; workspaceRole?: string; username?: string; zoneId?: string };
 type BoundWorkspaceAccount = Omit<WorkspaceNoticeAccount, "workspaceUserId"> & WorkspaceStoreAccess & { workspaceUserId?: string };
-type StorageName = "sessionStorage" | "localStorage";
 export type WorkspaceExpiryAgentSession = { token: string; storeCode: string };
 
-function storage(name: StorageName): Storage | undefined {
-  try {
-    return typeof window === "undefined" ? undefined : window[name];
-  } catch {
-    // Some browser modes block storage entirely.
-    return undefined;
-  }
-}
-
-function sessionEntry(name: StorageName): { token: string; account?: BoundWorkspaceAccount } | null {
-  try {
-    const value = storage(name)?.getItem(sessionKey);
-    if (!value) return null;
-    if (!value.startsWith("{")) return null;
-    const saved = JSON.parse(value);
-    if (typeof saved.token !== "string" || !saved.token || !saved.owner ||
-        (saved.access !== "administrator" && saved.access !== "employee") ||
-        typeof saved.workspaceRole !== "string" || typeof saved.username !== "string" ||
-        workspaceAccessFor(saved.access === "administrator", saved.workspaceRole, saved.username) !== saved.access)
-      return null;
-    const workspaceUserId = workspaceRecordId(saved.workspaceUserId);
-    return {
-      token: saved.token,
-      ...(typeof saved.owner === "string" && saved.owner && {
-        account: {
-          token: saved.token, owner: saved.owner, access: saved.access, ...(workspaceUserId && { workspaceUserId }),
-          ...(typeof saved.workspaceRole === "string" && { workspaceRole: saved.workspaceRole }),
-          ...(typeof saved.username === "string" && { username: saved.username }),
-          ...(typeof saved.zoneId === "string" && { zoneId: saved.zoneId }),
-        },
-      }),
-    };
-  } catch {
+function sessionEntry(name: StorageName, owner: string): BoundWorkspaceAccount | null {
+  const saved = readConnection(name, sessionKey, owner);
+  if (!saved || typeof saved.token !== "string" || !saved.token ||
+      (saved.access !== "administrator" && saved.access !== "employee") ||
+      typeof saved.workspaceRole !== "string" || typeof saved.username !== "string" ||
+      workspaceAccessFor(saved.access === "administrator", saved.workspaceRole, saved.username) !== saved.access)
     return null;
-  }
+  const workspaceUserId = workspaceRecordId(saved.workspaceUserId);
+  return {
+    token: saved.token, owner, access: saved.access,
+    workspaceRole: saved.workspaceRole, username: saved.username,
+    ...(workspaceUserId && { workspaceUserId }),
+    ...(typeof saved.zoneId === "string" && { zoneId: saved.zoneId }),
+  };
 }
 
-function read(name: StorageName) {
-  return sessionEntry(name)?.token ?? null;
+function matchesActiveAccount(account: BoundWorkspaceAccount) {
+  const active = connectionOwner();
+  if (!active || account.owner !== active.id ||
+      account.access !== (active.isAdmin ? "administrator" : "employee")) return false;
+  return active.isAdmin || !active.storeNumber ||
+    account.username?.trim().toUpperCase() === "PM" + active.storeNumber;
 }
 
 export function workspaceStoreAccount(owner: string) {
-  const entry = sessionEntry("sessionStorage") ?? sessionEntry("localStorage");
-  return entry?.account?.owner === owner ? entry.account : null;
+  if (connectionOwner()?.id !== owner) return null;
+  for (const name of connectionLocations) {
+    const account = sessionEntry(name, owner);
+    if (account && matchesActiveAccount(account)) return account;
+  }
+  return null;
 }
 
 export function workspaceNoticeAccount(owner: string): WorkspaceNoticeAccount | null {
@@ -62,32 +52,17 @@ export function workspaceNoticeAccount(owner: string): WorkspaceNoticeAccount | 
   } : null;
 }
 
-function remove(name: StorageName) {
-  try {
-    storage(name)?.removeItem(sessionKey);
-  } catch {
-    // Still clear the other storage area if this one is unavailable.
-  }
-}
-
-function write(name: StorageName, token: string): boolean {
-  try {
-    const target = storage(name);
-    if (!target) return false;
-    target.setItem(sessionKey, token);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function workspacePriceSession() {
-  return read("sessionStorage") ?? read("localStorage");
+  const owner = connectionOwner()?.id;
+  return owner ? workspaceStoreAccount(owner)?.token ?? null : null;
 }
 
 export function disconnectWorkspacePrices(expectedToken?: string) {
-  for (const name of ["sessionStorage", "localStorage"] as const) {
-    if (expectedToken === undefined || read(name) === expectedToken) remove(name);
+  const owner = connectionOwner()?.id;
+  if (!owner) return;
+  for (const name of connectionLocations) {
+    if (expectedToken === undefined || sessionEntry(name, owner)?.token === expectedToken)
+      removeConnection(name, sessionKey, owner);
   }
 }
 
@@ -98,58 +73,35 @@ export function saveWorkspacePriceSession(
 ) {
   // Keep the previous connection if writing the new one fails. Never save credentials.
   if (!account?.access) return false;
-  const value = JSON.stringify({ token, ...account });
-  if (rememberOnDevice && write("localStorage", value)) {
-    remove("sessionStorage");
+  const value = { ...account, token };
+  if (!matchesActiveAccount(value)) return false;
+  if (rememberOnDevice && writeConnection("localStorage", sessionKey, value)) {
+    removeConnection("sessionStorage", sessionKey, account.owner);
     return workspacePriceSession() === token;
   }
-  if (!write("sessionStorage", value)) return false;
-  remove("localStorage");
+  if (!writeConnection("sessionStorage", sessionKey, value)) return false;
+  removeConnection("localStorage", sessionKey, account.owner);
   return true;
 }
 
-function readAgentSession() {
-  try {
-    const raw = storage("localStorage")?.getItem(agentSessionKey);
-    if (!raw) return null;
-    const saved: unknown = JSON.parse(raw);
-    if (
-      saved && typeof saved === "object" &&
-      "owner" in saved && typeof saved.owner === "string" && saved.owner &&
-      "token" in saved && typeof saved.token === "string" && saved.token &&
-      "storeCode" in saved && typeof saved.storeCode === "string" && /^AMPM\d+$/.test(saved.storeCode)
-    ) {
-      return { owner: saved.owner, token: saved.token, storeCode: saved.storeCode };
-    }
-  } catch {
-    // Invalid or unavailable storage is equivalent to being disconnected.
-  }
-  return null;
-}
-
 export function workspaceExpiryAgentSession(owner: string): WorkspaceExpiryAgentSession | null {
-  const saved = readAgentSession();
-  return saved?.owner === owner ? { token: saved.token, storeCode: saved.storeCode } : null;
+  if (connectionOwner()?.id !== owner) return null;
+  const saved = readConnection("localStorage", agentSessionKey, owner);
+  return saved && typeof saved.token === "string" && saved.token &&
+    typeof saved.storeCode === "string" && /^AMPM\d+$/.test(saved.storeCode)
+    ? { token: saved.token, storeCode: saved.storeCode }
+    : null;
 }
 
 export function saveWorkspaceExpiryAgent(owner: string, { token, storeCode }: WorkspaceExpiryAgentSession) {
-  try {
-    const local = storage("localStorage");
-    if (!local) return false;
-    local.setItem(agentSessionKey, JSON.stringify({ owner, token, storeCode }));
-    return true;
-  } catch {
-    return false;
-  }
+  return connectionOwner()?.id === owner &&
+    writeConnection("localStorage", agentSessionKey, { owner, token, storeCode });
 }
 
 export function disconnectWorkspaceExpiryAgent(expectedToken?: string) {
-  if (expectedToken !== undefined && readAgentSession()?.token !== expectedToken) return;
-  try {
-    storage("localStorage")?.removeItem(agentSessionKey);
-  } catch {
-    // Local storage may be unavailable.
-  }
+  const owner = connectionOwner()?.id;
+  if (!owner || (expectedToken !== undefined && workspaceExpiryAgentSession(owner)?.token !== expectedToken)) return;
+  removeConnection("localStorage", agentSessionKey, owner);
 }
 
 export class WorkspaceAgentSessionExpired extends Error {

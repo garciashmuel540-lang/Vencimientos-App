@@ -1,3 +1,4 @@
+import { setConnectionOwner } from "../../src/lib/vigia/account-connections.ts";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
@@ -26,7 +27,8 @@ test("consulta desde el chat sin abrir Horario; renueva y respeta cuenta y tiend
     };
   };
   globalThis.window = { sessionStorage: storage(), localStorage: storage() };
-  t.after(() => delete globalThis.window);
+  setConnectionOwner({ id: "owner", app_metadata: { vigia_role: "admin" } });
+  t.after(() => { setConnectionOwner(null); delete globalThis.window; });
   const testAccount = { email: "user@example.test", refreshToken: "demo-refresh" };
   saveRitmoSession("owner", testAccount, false);
   const signal = new AbortController().signal;

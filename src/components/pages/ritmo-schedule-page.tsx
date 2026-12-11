@@ -359,7 +359,7 @@ export function RitmoSchedulePage({ owner }: { owner: string }) {
                   className="size-4 shrink-0 accent-primary"
                   disabled={busy}
                 />
-                Recordar sesión en este dispositivo
+                Recordar esta conexión al volver a mi cuenta
               </label>
               <Button type="submit" disabled={busy}>
                 {busy ? "Conectando…" : "Cargar horario semanal"}

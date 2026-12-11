@@ -1,3 +1,4 @@
+import { setConnectionOwner } from "../../src/lib/vigia/account-connections.ts";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
@@ -74,9 +75,11 @@ function mockWorkspace(t, overrides = {}) {
   const calls = { tables: [], days: [], queries: [] };
   const account = {owner:"fixture-owner",access:"administrator",username:"ampm74",
     workspaceRole:"gerente_tienda",token:"session-test"};
-  const storage = { getItem: () => JSON.stringify({...account,...(overrides.session ? JSON.parse(overrides.session) : {})}) };
+  const saved = {...account,...(overrides.session ? JSON.parse(overrides.session) : {})};
+  const storage = { getItem: () => JSON.stringify(saved) };
   globalThis.window = { sessionStorage: storage };
-  t.after(() => delete globalThis.window);
+  setConnectionOwner({ id: saved.owner, app_metadata: { vigia_role: "admin" } });
+  t.after(() => { setConnectionOwner(null); delete globalThis.window; });
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const table = new URL(input).pathname.split("/").at(-1);
     calls.tables.push(table);
@@ -446,6 +449,7 @@ test("la pregunta exacta de meta de Hot Dog no consulta inventario de Food Servi
   });
   const identity = { owner: "vigia-test", access: "administrator", token: "session-test", workspaceRole: "gerente_tienda", username: "ampm74" };
   window.sessionStorage.getItem = () => JSON.stringify(identity);
+  setConnectionOwner({ id: identity.owner, app_metadata: { vigia_role: "admin" } });
 
   const reply = (await Array.fromAsync(streamWorkspaceChat(["hot-dog"], q, undefined, undefined, undefined, identity.owner))).join("");
   assert.match(reply, /Plan Hot Dog/);

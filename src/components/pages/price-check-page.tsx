@@ -672,7 +672,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
             <Input id="workspace-password" name="password" type="password" autoComplete="current-password" required />
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="rememberWorkspace" className="size-4 accent-primary" />
-              Mantener la sesión en este dispositivo de confianza
+              Recordar esta conexión al volver a mi cuenta
             </label>
             <Button type="submit" size="lg" disabled={updatingWorkspace}>
               {updatingWorkspace ? "Conectando…" : "Conectar y actualizar"}
