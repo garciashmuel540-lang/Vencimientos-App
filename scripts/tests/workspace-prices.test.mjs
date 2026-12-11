@@ -39,7 +39,7 @@ const code = stripTypeScriptTypes(
       JSON.stringify(new URL("../../src/lib/vigia/workspace-session.ts", import.meta.url).href),
     ),
 );
-const { applyWorkspacePriceChanges, checkConsumerPrice, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
+const { applyWorkspacePriceChanges, checkConsumerPrice, connectWorkspacePrices, readWorkspacePriceChanges, readWorkspacePriceHistory, readWorkspacePromotionsPage, readWorkspaceComplaintCounts, requestWorkspaceTable, watchWorkspacePrices, workspacePriceDate, useTestDb, useTestVigiaAuth } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 
 const adminAccount = { owner: "owner", access: "administrator", username: "ampm74", workspaceRole: "gerente_tienda" };
@@ -393,4 +393,27 @@ test("un empleado conecta PM, conserva los precios y no envía consultas adminis
   await assert.rejects(requestWorkspaceTable("localizacion_registros",new URLSearchParams({select:"hora_real"}),"user-token"),/habilitada/);
   await assert.rejects(requestWorkspaceTable("precio_cambios",new URLSearchParams({select:"*"}),"user-token"),/habilitada/);
   assert.equal(calls.mock.callCount(),before);
+});
+
+test("promos de colaboradores: solo la consulta de promociones y sin ofertas de otra tienda", async (t) => {
+  globalThis.window = { localStorage: fakeStorage(), sessionStorage: fakeStorage() };
+  t.after(() => delete globalThis.window);
+  setTestUser({id:"owner",app_metadata:{vigia_role:"employee",rmh_store:"A74"}});
+  assert.ok(saveWorkspacePriceSession("promo-test",false,{owner:"owner",access:"employee",workspaceRole:"turno_pm",username:"PM74"}));
+  const offer={cod:"10",desc:"Café",desde:"2026-12-10",hasta:"2026-12-12",precio:40,oferta:30};
+  let denied=false;
+  const fetcher=t.mock.method(globalThis,"fetch",async (url,req)=>{
+    assert.match(String(url),/rpc\/pagina_datos_ver$/);
+    assert.deepEqual(JSON.parse(req.body),{p_pagina:"promociones"});
+    if(denied) return new Response(null,{status:403});
+    return Response.json({ofertas:[{...offer,tienda:"AMPM74",admin_notes:"no"},
+      {...offer,cod:"11",tienda:"AMPM75"},{...offer,cod:"12"}],qd:[],
+      planilla:{salary:1050}});
+  });
+  assert.deepEqual(await readWorkspacePromotionsPage("promo-test"),{ofertas:[offer,{...offer,cod:"12"}],qd:[],vencidas:[]});
+  await assert.rejects(readWorkspaceComplaintCounts("promo-test","AMPM74"),/habilitada/);
+  assert.equal(fetcher.mock.callCount(),1);
+  denied=true;
+  await assert.rejects(readWorkspacePromotionsPage("promo-test"));
+  assert.equal(workspacePriceSession(),"promo-test");
 });

@@ -65,15 +65,21 @@ export async function connectWorkspacePrices(
   }
 }
 
-export async function authorizeWorkspaceRead(
-  token: string, table: string, select: string | null = null, writes = false,
-) {
+async function currentWorkspaceAccount(token: string) {
   const { data } = (await supabase?.auth.getSession()) ?? {};
   const user = data?.session?.user;
   const account = user ? workspaceStoreAccount(user.id) : null;
   const permission = user?.app_metadata?.vigia_role === "admin" ? "administrator" : "employee";
-  if (!account || account.token !== token || account.access !== permission ||
-      !workspaceReadAllowed(permission, table, select, writes))
+  if (!account || account.token !== token || account.access !== permission)
+    throw new Error("Esta consulta no está habilitada para tu cuenta de Vigía.");
+  return { account, permission };
+}
+
+export async function authorizeWorkspaceRead(
+  token: string, table: string, select: string | null = null, writes = false,
+) {
+  const {account,permission} = await currentWorkspaceAccount(token);
+  if (!workspaceReadAllowed(permission, table, select, writes))
     throw new Error("Esta consulta no está habilitada para tu cuenta de Vigía.");
   return account;
 }
@@ -293,12 +299,47 @@ export async function applyConsumerPrices(
   });
 }
 
+function promotionPayload(data: unknown, username: string) {
+  const storeNumber = /^PM(\d{1,4})$/i.exec(username.trim())?.[1];
+  const storeCode = (value: unknown) => typeof value === "string" ?
+    /^(?:(?:AMPM|PM|A)[\s-]*)?(\d{1,4})$/i.exec(value.trim())?.[1] : undefined;
+  if (!storeNumber || !data || typeof data !== "object") return null;
+  const payload = data as Record<string,unknown>;
+  if (!Array.isArray(payload.ofertas) || !Array.isArray(payload.qd)) return null;
+  const permitted = (row: Record<string,unknown>) => {
+    const restriction = row.tiendas ?? row.tienda ?? row.codigo_tienda ?? row.store_code;
+    if (restriction == null || restriction === "") return true; // Catalogue-wide offer.
+    const list = Array.isArray(restriction) ? restriction : [restriction];
+    return list.some((entry) => storeCode(entry) === storeNumber);
+  };
+  const project = (rows: unknown[], expired = false) => rows.flatMap((row) => {
+    if (!row || typeof row !== "object") return [];
+    const r = row as Record<string,unknown>;
+    if (!permitted(r) || typeof r.cod !== "string" || typeof r.hasta !== "string") return [];
+    if (expired) return [{cod:r.cod,hasta:r.hasta}];
+    if (typeof r.desde !== "string" || typeof r.precio !== "number") return [];
+    return [{
+      cod:r.cod, hasta:r.hasta, desde:r.desde, precio:r.precio,
+      desc:typeof r.desc === "string" ? r.desc.slice(0,240) : "",
+      ...(typeof r.cat === "string" && {cat:r.cat.slice(0,100)}),
+      ...(typeof r.oferta === "number" && {oferta:r.oferta}),
+      ...(typeof r.precio_unid_promo === "number" && {precio_unid_promo:r.precio_unid_promo}),
+      ...(typeof r.lleva === "number" && {lleva:r.lleva}),
+    }];
+  });
+  return {ofertas:project(payload.ofertas),qd:project(payload.qd),
+    vencidas:project(Array.isArray(payload.vencidas) ? payload.vencidas : [],true)};
+}
+
 async function readWorkspaceRpc(
   token: string,
   action: "pagina_datos_ver" | "quejas_listar",
   data: Record<string, string | number>,
 ): Promise<unknown> {
-  await authorizeWorkspaceRead(token, action);
+  const { account, permission } = await currentWorkspaceAccount(token);
+  if (permission === "employee" &&
+      (action !== "pagina_datos_ver" || data.p_pagina !== "promociones" || Object.keys(data).length !== 1))
+    throw new Error("Esta consulta no está habilitada para tu cuenta de Vigía.");
   const response = await fetch(`${api}/rpc/${action}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json", "x-sesion": token },
@@ -306,9 +347,11 @@ async function readWorkspaceRpc(
     cache: "no-store",
     signal: AbortSignal.timeout(5000),
   });
-  if ([401, 403].includes(response.status)) disconnectWorkspacePrices(token);
-  if (!response.ok) throw new Error("No se pudo completar la consulta a Workspace.");
-  return response.json();
+  if (response.status === 401 || (response.status === 403 && permission !== "employee")) disconnectWorkspacePrices(token);
+  if (!response.ok || workspacePriceSession() !== token) throw new Error("No se pudo completar la consulta a Workspace.");
+  const result: unknown = await response.json();
+  if (workspacePriceSession() !== token) throw new Error("La sesión de Workspace cambió.");
+  return permission === "employee" ? promotionPayload(result,account.username ?? "") : result;
 }
 
 export function readWorkspacePromotionsPage(token: string) {

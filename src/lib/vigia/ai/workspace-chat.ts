@@ -458,8 +458,31 @@ export async function* streamWorkspaceChat(
 ) {
   const boundAccount = vigiaOwner ? workspaceStoreAccount(vigiaOwner) : null;
   if (boundAccount?.access === "employee") {
+    if (Array.isArray(scope) && scope.includes("promos")) {
+      try {
+        const store = hotDogStoreCode(boundAccount.username);
+        const requestedStore = question.match(/\b(?:ampm|pm|a)[\s-]*\d{1,4}\b/i)?.[0]
+          ?? question.match(/\btienda\s+(\d{1,4})\b/i)?.[1];
+        if (requestedStore && hotDogStoreCode(/^\d+$/.test(requestedStore) ? "A"+requestedStore : requestedStore) !== store) {
+          yield "Solo puedo consultar las promociones del Workspace de tu tienda.";
+          return;
+        }
+        const info = (await readWorkspacePromotionsPage(boundAccount.token)) as {ofertas?:Offer[];qd?:Offer[]} | null;
+        if (signal?.aborted) return;
+        if (!Array.isArray(info?.ofertas) || !Array.isArray(info.qd)) throw new Error();
+        const now = Date.now();
+        const active = [...info.ofertas,...info.qd].filter((row)=>promoInstant(row.desde)<=now && now<promoInstant(row.hasta));
+        const picked = chooseRows(active,question,(row)=>[excerpt(row.desc),excerpt(row.cod)]).slice(0,8);
+        yield picked.length ? bulletList(picked.map((row) =>
+          `**${literal(excerpt(row.desc) || excerpt(row.cod))}**${row.lleva && row.lleva>1 ? ` · al llevar ${row.lleva}` : ""} · hasta ${literal(excerpt(row.hasta))}`
+        )) : "No encontré promociones vigentes para esa consulta.";
+      } catch {
+        yield "No pude verificar las promociones de tu tienda en Workspace.";
+      }
+      if (!scope.includes("precios")) return;
+    }
     if (!Array.isArray(scope) || !scope.includes("precios")) {
-      yield "El perfil de colaboradores puede consultar cambios de precio y sus turnos; no accede a las secciones administrativas.";
+      yield "El perfil de colaboradores puede consultar cambios de precio, promociones y turnos; no accede a las secciones administrativas.";
       return;
     }
     try {
