@@ -17,25 +17,30 @@ import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { getCatalogSearchIndex } from "@/lib/vigia/catalog-search";
 import { getDb } from "@/lib/vigia/db";
 import {
+  calculateSaleCash,
   editSaleDraft,
+  formatCashReceived,
   formatSaleDate,
   formatSaleMoney,
   markOfflineSalePosted,
   offlineSalesCsv,
   rememberedSalesOwner,
-  salePayments,
+  parseCashCents,
+  readSaleRate,
+  saleRateKey,
   saleTotal,
   saveOfflineSale,
+  updateSaleRate,
+  type CashCurrency,
   type OfflineSale,
   type SaleLine,
-  type SalePayment,
 } from "@/lib/vigia/offline-sales";
 import { readPrices } from "@/lib/vigia/price-input";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import type { CatalogEntry } from "@/lib/vigia/types";
 
 export function OfflineSalesPage() {
-  const { user, loading } = useSupabaseAuth();
+  const { user, loading, isAdmin } = useSupabaseAuth();
   const [savedOwner, setSavedOwner] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   useEffect(() => {
@@ -65,10 +70,18 @@ export function OfflineSalesPage() {
         </Button>
       </main>
     );
-  return <SalesWorkspace key={owner} owner={owner} />;
+  return <SalesWorkspace key={owner} owner={owner} canEditRate={isAdmin} online={online} />;
 }
 
-function SalesWorkspace({ owner }: { owner: string }) {
+function SalesWorkspace({
+  owner,
+  canEditRate,
+  online,
+}: {
+  owner: string;
+  canEditRate: boolean;
+  online: boolean;
+}) {
   const openMenu = useSidebarStore((store) => store.setOpen);
   const [entries, setEntries] = useState<OfflineSale[] | null>(null);
   const [readError, setReadError] = useState(false);
@@ -79,6 +92,8 @@ function SalesWorkspace({ owner }: { owner: string }) {
   const [matches, setMatches] = useState<CatalogEntry[]>();
   const [searching, setSearching] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [continuous, setContinuous] = useState(false);
+  const [scanStatus, setScanStatus] = useState({ count: 0, name: "" });
   const [manual, setManual] = useState<{
     id?: string;
     barcode: string;
@@ -86,7 +101,11 @@ function SalesWorkspace({ owner }: { owner: string }) {
     price: string;
     quantity?: number;
   }>();
-  const [payment, setPayment] = useState<SalePayment>("Efectivo");
+  const [currency, setCurrency] = useState<CashCurrency>("NIO");
+  const [received, setReceived] = useState("");
+  const [rate, setRate] = useState(readSaleRate);
+  const [rateInput, setRateInput] = useState<string>();
+
   const [confirming, setConfirming] = useState<OfflineSale>();
   const [reference, setReference] = useState("");
   const [showPosted, setShowPosted] = useState(false);
@@ -119,7 +138,21 @@ function SalesWorkspace({ owner }: { owner: string }) {
     };
   }, []);
 
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === saleRateKey || event.key === null) setRate(readSaleRate());
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
+
   const lines = entries?.find((sale) => sale.state === "draft")?.lines ?? [];
+  const total = saleTotal(lines);
+  const receivedCents = parseCashCents(received);
+  const cash =
+    receivedCents === undefined
+      ? undefined
+      : calculateSaleCash({ currency, receivedCents }, total, rate);
   const sales = entries?.filter((sale) => sale.state !== "draft") ?? [];
   const pending = sales.filter((sale) => sale.state === "pending");
   const visibleSales = showPosted ? sales : pending;
@@ -141,40 +174,48 @@ function SalesWorkspace({ owner }: { owner: string }) {
     }
   }
 
-  function addLine(barcode: string, name: string, price: number, quantity = 1, editingId?: string) {
-    return run(async () => {
-      const unitCents = Math.round(price * 100);
-      await editSaleDraft(owner, (current) => {
-        if (editingId)
-          return current.map((line) =>
-            line.id === editingId ? { id: line.id, barcode, name, unitCents, quantity } : line,
-          );
-        const matching = current.find(
-          (line) => line.barcode === barcode && line.name === name && line.unitCents === unitCents,
+  async function writeLine(
+    barcode: string,
+    name: string,
+    price: number,
+    quantity = 1,
+    editingId?: string,
+  ) {
+    const unitCents = Math.round(price * 100);
+    await editSaleDraft(owner, (current) => {
+      if (editingId)
+        return current.map((line) =>
+          line.id === editingId ? { id: line.id, barcode, name, unitCents, quantity } : line,
         );
-        return matching
-          ? current.map((line) =>
-              line.id === matching.id ? { ...line, quantity: line.quantity + quantity } : line,
-            )
-          : [...current, { id: crypto.randomUUID(), barcode, name, quantity, unitCents }];
-      });
-      setManual(undefined);
-      setMatches(undefined);
-      setQuery("");
+      const matching = current.find(
+        (line) => line.barcode === barcode && line.name === name && line.unitCents === unitCents,
+      );
+      return matching
+        ? current.map((line) =>
+            line.id === matching.id ? { ...line, quantity: line.quantity + quantity } : line,
+          )
+        : [...current, { id: crypto.randomUUID(), barcode, name, quantity, unitCents }];
     });
+    setManual(undefined);
+    setMatches(undefined);
+    setQuery("");
+  }
+
+  function catalogSalePrice(product: CatalogEntry | undefined) {
+    const price = product?.priceC;
+    return product?.name?.trim() &&
+      typeof price === "number" &&
+      Number.isFinite(price) &&
+      price >= 0
+      ? price
+      : undefined;
   }
 
   function choose(product: CatalogEntry) {
-    if (
-      !product.name.trim() ||
-      typeof product.priceC !== "number" ||
-      !Number.isFinite(product.priceC) ||
-      product.priceC < 0
-    ) {
-      setManual({ barcode: product.barcode, name: product.name, price: "", quantity: 1 });
-      return;
-    }
-    void addLine(product.barcode, product.name, product.priceC);
+    const price = catalogSalePrice(product);
+    if (price === undefined)
+      setManual({ barcode: product.barcode, name: product.name ?? "", price: "", quantity: 1 });
+    else void run(() => writeLine(product.barcode, product.name, price));
   }
 
   async function search(event: FormEvent) {
@@ -192,15 +233,19 @@ function SalesWorkspace({ owner }: { owner: string }) {
     }
   }
 
-  async function scan(barcode: string) {
-    setScanning(false);
-    try {
+  function scan(barcode: string) {
+    void run(async () => {
+      if (!continuous) setScanning(false);
       const item = await getDb().catalog.get(barcode);
-      if (item) choose(item);
-      else setManual({ barcode, name: "", price: "", quantity: 1 });
-    } catch {
-      toast.error("No se pudo consultar el producto guardado.");
-    }
+      const price = catalogSalePrice(item);
+      if (!item || price === undefined) {
+        setScanning(false);
+        setManual({ barcode, name: item?.name ?? "", price: "", quantity: 1 });
+        return;
+      }
+      await writeLine(barcode, item.name, price);
+      setScanStatus((current) => ({ count: current.count + 1, name: item.name }));
+    });
   }
 
   function exportSales() {
@@ -236,7 +281,10 @@ function SalesWorkspace({ owner }: { owner: string }) {
               type="button"
               variant="outline"
               disabled={disabled}
-              onClick={() => setScanning(true)}
+              onClick={() => {
+                setScanStatus({ count: 0, name: "" });
+                setScanning(true);
+              }}
             >
               <ScanBarcode /> Escanear
             </Button>
@@ -401,37 +449,81 @@ function SalesWorkspace({ owner }: { owner: string }) {
               ))}
             </ul>
           )}
-          <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-3">
-            <label className="grid gap-1 text-sm">
-              Forma de pago
-              <select
-                value={payment}
-                onChange={(event) => setPayment(event.target.value as SalePayment)}
-                className="h-11 rounded-md border border-input bg-background px-3"
-              >
-                {salePayments.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </label>
-            <p className="text-right text-sm">
-              Total{" "}
-              <strong className="block text-xl tabular-nums">
-                {formatSaleMoney(saleTotal(lines))}
+          <div className="grid gap-3 border-t pt-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-medium">Efectivo</h3>
+              <p className="text-sm">
+                Total{" "}
+                <strong className="ml-1 text-xl tabular-nums">{formatSaleMoney(total)}</strong>
+              </p>
+            </div>
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
+              <label className="grid gap-1 text-sm">
+                Moneda
+                <select
+                  value={currency}
+                  onChange={(event) => {
+                    setCurrency(event.target.value as CashCurrency);
+                    setReceived("");
+                  }}
+                  className="h-11 rounded-md border border-input bg-background px-2"
+                >
+                  <option value="NIO">Córdobas (C$)</option>
+                  <option value="USD">Dólares (US$)</option>
+                </select>
+              </label>
+              <label className="grid min-w-0 gap-1 text-sm">
+                Efectivo recibido
+                <Input
+                  inputMode="decimal"
+                  className="min-w-0 tabular-nums"
+                  maxLength={18}
+                  value={received}
+                  onChange={(event) => setReceived(event.target.value)}
+                  placeholder="0.00"
+                />
+              </label>
+            </div>
+            <div
+              className="flex flex-wrap items-baseline justify-between gap-2 rounded-md bg-card px-3 py-2"
+              aria-live="polite"
+            >
+              <span className="text-sm">{cash && cash.changeCents < 0 ? "Falta" : "Vuelto"}</span>
+              <strong className="tabular-nums">
+                {cash ? formatSaleMoney(Math.abs(cash.changeCents)) : "—"}
               </strong>
-            </p>
+            </div>
+            {received.trim() && !cash && (
+              <p role="status" className="text-xs text-warn">
+                Ingresá un importe con hasta dos decimales.
+              </p>
+            )}
           </div>
           <Button
-            disabled={disabled || !lines.length}
-            onClick={() =>
+            disabled={disabled || !lines.length || !cash || cash.changeCents < 0}
+            onClick={() => {
+              if (!cash) return;
               void run(async () => {
-                if (await saveOfflineSale(owner, payment))
+                if (await saveOfflineSale(owner, cash, total, rate)) {
+                  setReceived("");
+                  setCurrency("NIO");
                   toast.success("Venta guardada como pendiente.");
-              })
-            }
+                }
+              });
+            }}
           >
             Guardar venta
           </Button>
+          {canEditRate && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="justify-self-end text-xs text-muted-foreground"
+              onClick={() => setRateInput((rate / 100).toFixed(2))}
+            >
+              Tasa USD
+            </Button>
+          )}
         </section>
 
         <section aria-label="Ventas guardadas" className="grid gap-3">
@@ -496,6 +588,12 @@ function SalesWorkspace({ owner }: { owner: string }) {
                   </li>
                 ))}
               </ul>
+              {sale.cash && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Recibido {formatCashReceived(sale.cash.currency, sale.cash.receivedCents)}
+                  {" · "}Vuelto {formatSaleMoney(sale.cash.changeCents)}
+                </p>
+              )}
               {sale.state === "pending" ? (
                 <Button
                   type="button"
@@ -532,10 +630,75 @@ function SalesWorkspace({ owner }: { owner: string }) {
             <Scanner
               compact
               showSamples={false}
-              showBatchToggle={false}
-              onDetect={(code) => void scan(code)}
+              continuous={continuous}
+              onContinuousChange={setContinuous}
+              repeatAfterAbsenceMs={350}
+              capturePaused={working}
+              onDetect={scan}
             />
           )}
+          {continuous && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span aria-live="polite" className="text-sm text-muted-foreground">
+                {scanStatus.count > 0 && `${scanStatus.count} · ${scanStatus.name}`}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={working}
+                onClick={() => setScanning(false)}
+              >
+                Terminar de escanear
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={canEditRate && rateInput !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setRateInput(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Tasa USD</DialogTitle>
+            <DialogDescription>Córdobas por dólar en este dispositivo.</DialogDescription>
+          </DialogHeader>
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const newRate = parseCashCents(rateInput ?? "");
+              if (!newRate) {
+                toast.error("Ingresá una tasa mayor que cero con hasta dos decimales.");
+                return;
+              }
+              void run(async () => {
+                await updateSaleRate(owner, newRate);
+                setRate(newRate);
+                setRateInput(undefined);
+                toast.success("Tasa guardada.");
+              });
+            }}
+          >
+            <label className="grid gap-1 text-sm">
+              Córdobas por US$ 1
+              <Input
+                value={rateInput ?? ""}
+                inputMode="decimal"
+                maxLength={12}
+                onChange={(event) => setRateInput(event.target.value)}
+                required
+              />
+            </label>
+            {!online && (
+              <p className="text-xs text-muted-foreground">Conectate para cambiar la tasa.</p>
+            )}
+            <Button type="submit" disabled={disabled || !online}>
+              Guardar tasa
+            </Button>
+          </form>
         </DialogContent>
       </Dialog>
       <Dialog
@@ -558,12 +721,14 @@ function SalesWorkspace({ owner }: { owner: string }) {
                   const { priceC } = readPrices({ priceC: manual.price, price: "", cost: "" });
                   if (priceC === undefined || !manual.name.trim())
                     throw new Error("Ingresá el nombre y el precio.");
-                  void addLine(
-                    manual.barcode.trim(),
-                    manual.name.trim(),
-                    priceC,
-                    manual.quantity,
-                    manual.id,
+                  void run(() =>
+                    writeLine(
+                      manual.barcode.trim(),
+                      manual.name.trim(),
+                      priceC,
+                      manual.quantity,
+                      manual.id,
+                    ),
                   );
                 } catch (error) {
                   toast.error(error instanceof Error ? error.message : "Revisá el precio.");
