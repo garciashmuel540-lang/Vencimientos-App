@@ -364,9 +364,9 @@ export function SettingsPage() {
                 if (value) void playInterfaceSound("scan", true);
               }}
             />
-            {(settings.interfaceSounds || settings.scanSound) && (
+            {(settings.interfaceSounds || settings.scanSound || settings.sound) && (
               <label className="flex items-center justify-between gap-2 text-sm">
-                Volumen de los efectos
+                Volumen de los sonidos de Vigía
                 <select
                   className="neu-well rounded-lg bg-card px-3 py-2 text-foreground"
                   value={settings.effectVolume}
@@ -378,7 +378,7 @@ export function SettingsPage() {
                 </select>
               </label>
             )}
-            <p className="text-xs text-muted-foreground">El volumen multimedia del celular limita los efectos. La vibración también confirma las lecturas en silencio.</p>
+            <p className="text-xs text-muted-foreground">Ajusta los toques, el escáner y los avisos dentro de Vigía. No sube el volumen de otras apps. Si multimedia está en cero, usá la vibración.</p>
             <Row
               icon={<Smartphone className="size-4" />}
               label="Vibración al tocar"
@@ -409,7 +409,7 @@ export function SettingsPage() {
                 else if (!settings.interfaceSounds && !navigator.vibrate) toast.message("Este navegador no ofrece vibración.");
               }}
             >
-              Probar respuesta táctil
+              Probar sonido y vibración
             </Button>
           </div>
         </Card>

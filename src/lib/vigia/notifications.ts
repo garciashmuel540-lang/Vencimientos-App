@@ -123,18 +123,24 @@ export async function requestNotifyPermission(): Promise<NotificationPermission>
   return Notification.requestPermission();
 }
 
-function beep() {
+function beep(effectVolume: number) {
+  const level = Math.max(0, Math.min(100, Number.isFinite(effectVolume) ? effectVolume : 70)) / 100;
+  if (!level) return;
   try {
     const ctx = new AudioContext();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
     osc.frequency.value = 880;
-    gain.gain.value = 0.04;
+    const start = ctx.currentTime;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.20 * level, start + 0.012);
+    gain.gain.setValueAtTime(0.20 * level, start + 0.085);
+    gain.gain.linearRampToValueAtTime(0, start + 0.12);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.12);
+    osc.start(start);
+    osc.stop(start + 0.12);
     window.setTimeout(() => void ctx.close(), 300);
   } catch {
     /* ignore */
@@ -147,7 +153,7 @@ export async function dispatchAlerts(
   options: { viaNotification?: boolean } = {},
 ): Promise<void> {
   if (!alerts.length) return;
-  if (settings.sound) beep();
+  if (settings.sound) beep(settings.effectVolume);
   if (settings.vibration && navigator.vibrate) navigator.vibrate([40, 30, 40]);
 
   if (!options.viaNotification) return;
