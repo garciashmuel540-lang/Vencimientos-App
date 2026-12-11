@@ -1,3 +1,4 @@
+import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-index";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
@@ -48,12 +49,11 @@ function WorkspacePricesPage() {
   const today = workspacePriceDate();
   const periodRows = records?.filter((record) => period === "week" || record.fecha.slice(0, 10) === today);
   const suppliers = [...new Set(periodRows?.map((record) => record.proveedor || "Sin proveedor"))].sort();
-  const normalized = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-  const term = normalized(query.trim());
+  const terms = productSearchTerms(query);
   const grouped = new Map<string, WorkspacePriceRecord[]>();
   for (const record of periodRows ?? []) {
     const provider = record.proveedor || "Sin proveedor";
-    if ((supplier && provider !== supplier) || !normalized(`${record.descripcion ?? ""} ${record.cod}`).includes(term)) continue;
+    if ((supplier && provider !== supplier) || !matchesProductSearch(terms, record.cod, record.descripcion ?? "", "", true)) continue;
     const group = grouped.get(provider) ?? [];
     group.push(record);
     grouped.set(provider, group);
@@ -244,7 +244,7 @@ function WorkspacePricesPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1 text-sm font-bold">
-                Buscar por nombre o código
+                Buscar por nombre, código o últimos 4 dígitos
                 <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
               </label>
               <label className="grid gap-1 text-sm font-bold">

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { DocumentCamera } from "@/components/document-camera";
-import { Scanner } from "@/components/scanner";
+import { Scanner, type ManualProductMatch } from "@/components/scanner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   listCloudRecounts,
@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { supabase } from "@/lib/supabase";
+import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-index";
 import { getDb } from "@/lib/vigia/db";
 import {
   quantity,
@@ -262,6 +263,25 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     focusScannedProduct.current = false;
     setScanCode(true);
   }
+  function findRecountProducts(query: string, limit: number): ManualProductMatch[] {
+    const terms = productSearchTerms(query);
+    return (current.current?.items ?? [])
+      .filter((item) => matchesProductSearch(terms, item.code, item.name))
+      .slice(0, limit)
+      .map((item) => ({
+        id: item.id, barcode: item.code, name: item.name,
+        detail: item.sourcePage === undefined ? undefined : `Página ${item.sourcePage + 1}`,
+      }));
+  }
+
+  function selectRecountProduct(product: ManualProductMatch) {
+    if (!product.id) return;
+    setScanCode(false);
+    focusScannedProduct.current = true;
+    setSelectedId(product.id);
+    setSearch("");
+  }
+
   function matchScannedCode(code: string) {
     const rows = current.current?.items ?? [];
     const normalize = (value: string) => value.trim().toUpperCase().replace(/\s/g, "");
@@ -505,11 +525,12 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
     }
   }
   const measured = doc?.items.filter((i) => quantity(i.physical) !== null).length ?? 0;
+  const searchTerms = productSearchTerms(search);
   const visible =
     doc?.items.filter((i) =>
       selectedId
         ? i.id === selectedId
-        : `${i.name} ${i.code}`.toLowerCase().includes(search.toLowerCase()),
+        : matchesProductSearch(searchTerms, i.code, i.name, "", true),
     ) ?? [];
   const suggestedCount = doc?.items.filter(
     (item) => !item.physical.trim() && quantity(item.suggestedPhysical ?? "") !== null,
@@ -651,7 +672,8 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 <DialogDescription>
                   Apuntá al código de barras del producto para abrir su conteo.
                 </DialogDescription>
-                <Scanner onDetect={matchScannedCode} recount />
+                <Scanner onDetect={matchScannedCode} recount
+                  findManualProducts={findRecountProducts} onManualProduct={selectRecountProduct} />
               </DialogContent>
             </Dialog>
             <fieldset disabled={!!busy} className="space-y-4 disabled:opacity-70">
@@ -784,7 +806,7 @@ export function RecountsWorkspace({ userId }: { userId: string }) {
                 </Button>
               )}
               <Input
-                placeholder="Buscar producto o código"
+                placeholder="Nombre, código o últimos 4"
                 aria-label="Buscar en el recuento"
                 value={search}
                 onChange={(e) => {

@@ -5,6 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { getCatalogSearchIndex } from "@/lib/vigia/catalog-search";
+import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
+import { useVigiaStore } from "@/lib/vigia/store";
+import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-index";
 import { SAMPLE_BARCODES } from "@/lib/vigia/types";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +46,10 @@ async function configureContinuousFocus(track: MediaStreamTrack | undefined) {
   }
 }
 
+export type ManualProductMatch = { id?: string; barcode: string; name: string; detail?: string };
+
+const searchLimit = 20;
+
 interface ScannerProps {
   onDetect: (code: string) => void;
   paused?: boolean;
@@ -52,7 +60,9 @@ interface ScannerProps {
   capturePaused?: boolean;
   continuous?: boolean;
   showBatchToggle?: boolean;
-  manualAction?: string;
+  manualSearchScope?: string;
+  findManualProducts?: (query: string, limit: number) => ManualProductMatch[];
+  onManualProduct?: (product: ManualProductMatch) => void;
   repeatAfterAbsenceMs?: number;
   readout?: ReactNode;
   onContinuousChange?: (enabled: boolean) => void;
@@ -68,11 +78,14 @@ export function Scanner({
   capturePaused = false,
   continuous,
   showBatchToggle = true,
-  manualAction = "Buscar",
+  manualSearchScope,
+  findManualProducts,
+  onManualProduct,
   repeatAfterAbsenceMs,
   readout,
   onContinuousChange,
 }: ScannerProps) {
+  const { user, isAdmin } = useSupabaseAuth();
   const hostId = "vigia-reader";
   const cameraTask = useRef(Promise.resolve());
   const lastCode = useRef("");
@@ -88,12 +101,17 @@ export function Scanner({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [manual, setManual] = useState("");
+  const [manualResults, setManualResults] = useState<ManualProductMatch[]>([]);
+  const [manualStatus, setManualStatus] = useState("");
+  const [searching, setSearching] = useState(false);
+  const manualRequest = useRef(0);
+  const manualPaused = searching || manualResults.length > 0;
   const [localBatch, setLocalBatch] = useState(false);
   const batch = continuous ?? localBatch;
   const cameraMode = fastPriceScan ? undefined : continuous;
   const batchRef = useRef(false);
   const capturePausedRef = useRef(capturePaused);
-  capturePausedRef.current = capturePaused;
+  capturePausedRef.current = capturePaused || manualPaused;
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
@@ -287,16 +305,84 @@ export function Scanner({
     }
   }
 
-  function submitManual(code: string) {
-    const clean =
-      recount || continuous !== undefined
-        ? code.trim().replace(/\s/g, "")
-        : code.replace(/\D/g, "");
-    if (clean.length < (recount || continuous !== undefined ? 1 : 6)) return;
-    lastCode.current = clean;
+  useEffect(() => {
+    manualRequest.current++;
+    setSearching(false);
+    setManualResults([]);
+    setManualStatus("");
+    return () => { manualRequest.current++; };
+  }, [manualSearchScope]);
+
+  function resetManualSearch() {
+    manualRequest.current++;
+    setSearching(false);
+    setManualResults([]);
+    setManualStatus("");
+  }
+
+  function acceptManualProduct(product: ManualProductMatch) {
+    resetManualSearch();
+    if (product.barcode) lastCode.current = product.barcode;
     signalRead();
-    onDetect(clean);
+    if (onManualProduct) onManualProduct(product);
+    else onDetect(product.barcode);
     if (continuous) setManual("");
+  }
+
+  async function searchCatalog(query: string): Promise<ManualProductMatch[]> {
+    const terms = productSearchTerms(query);
+    const catalog = (await getCatalogSearchIndex()).findProducts(query, searchLimit + 1);
+    const matches = new Map<string, ManualProductMatch>();
+    for (const entry of catalog) {
+      matches.set(entry.barcode, {
+        barcode: entry.barcode, name: entry.name,
+        detail: [entry.brand, entry.presentation].filter(Boolean).join(" · "),
+      });
+    }
+    if (user) {
+      for (const lot of useVigiaStore.getState().products) {
+        if ((!isAdmin && lot.userId !== user.id) || !lot.barcode || matches.has(lot.barcode) ||
+            !matchesProductSearch(terms, lot.barcode, lot.name, lot.brand)) continue;
+        matches.set(lot.barcode, {
+          barcode: lot.barcode, name: lot.name,
+          detail: [lot.brand, lot.presentation].filter(Boolean).join(" · "),
+        });
+      }
+    }
+    const found = [...matches.values()];
+    const exact = found.filter((product) => productSearchTerms(product.barcode).code === terms.code);
+    return (!terms.suffix && exact.length ? exact : found).slice(0, searchLimit + 1);
+  }
+
+  async function submitManual(query: string) {
+    const terms = productSearchTerms(query);
+    if (!terms.term) return;
+    const request = ++manualRequest.current;
+    setManualResults([]);
+    setManualStatus("");
+    setSearching(true);
+    capturePausedRef.current = true;
+    try {
+      const results = findManualProducts
+        ? findManualProducts(query, searchLimit + 1)
+        : await searchCatalog(query);
+      if (manualRequest.current !== request) return;
+      if (results.length === 1) acceptManualProduct(results[0]);
+      else if (results.length > 1) setManualResults(results);
+      else if (!recount && /^\d{6,14}$/.test(terms.code)) {
+        // Only a complete numeric barcode can go to the external exact lookup.
+        acceptManualProduct({ barcode: terms.code, name: "" });
+      } else {
+        setManualStatus(recount ? "No encontré coincidencias en este recuento." : "No encontré coincidencias en el catálogo.");
+      }
+    } catch {
+      if (manualRequest.current === request) {
+        if (!recount && /^\d{6,14}$/.test(terms.code)) acceptManualProduct({ barcode: terms.code, name: "" });
+        else setManualStatus("No pude consultar el catálogo. Probá de nuevo.");
+      }
+    } finally {
+      if (manualRequest.current === request) setSearching(false);
+    }
   }
 
   return (
@@ -313,7 +399,7 @@ export function Scanner({
         </div>
         <div className="pointer-events-none absolute inset-0">
           <div className="relative size-full">
-            {running && !capturePaused && (
+            {running && !capturePaused && !manualPaused && (
               <span aria-hidden="true" className="absolute inset-x-3 inset-y-2 overflow-hidden">
                 <span className="vigia-price-scan-line absolute inset-x-0 top-0 h-px bg-primary-foreground shadow-[0_0_12px_currentColor] motion-reduce:hidden" />
               </span>
@@ -340,7 +426,7 @@ export function Scanner({
           </p>
           {running && (
             <span className="rounded-full bg-ok px-2 py-0.5 text-[11px] font-medium text-ok-fg">
-              {capturePaused ? "Lectura en pausa" : "Cámara lista"}
+              {capturePaused || manualPaused ? "Lectura en pausa" : "Cámara lista"}
             </span>
           )}
         </div>
@@ -382,24 +468,56 @@ export function Scanner({
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          submitManual(manual);
+          void submitManual(manual);
         }}
       >
         <div className="relative min-w-0 flex-1">
           <Keyboard className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-10"
-            inputMode={recount || continuous !== undefined ? "text" : "numeric"}
-            placeholder="Escribe el código"
+            inputMode="search"
+            placeholder="Nombre o código"
             value={manual}
-            onChange={(e) => setManual(e.target.value)}
-            aria-label="Código de barras manual"
+            onChange={(e) => {
+              resetManualSearch();
+              setManual(e.target.value);
+            }}
+            aria-label="Buscar producto por nombre o código"
           />
         </div>
-        <Button data-own-feedback type="submit" variant="secondary">
-          {manualAction}
+        <Button data-own-feedback type="submit" variant="secondary" disabled={searching || paused}>
+          Buscar
         </Button>
       </form>
+
+      <p className="text-xs text-muted-foreground">Usá el nombre, el código completo o los últimos 4 dígitos.</p>
+      {(searching || manualStatus) && <p role="status" className="text-sm text-muted-foreground">
+        {searching ? "Buscando productos…" : manualStatus}
+      </p>}
+      {manualResults.length > 0 && (
+        <section aria-label="Coincidencias de productos" className="grid gap-2 rounded-lg border border-border bg-card p-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium">Elegí el producto</p>
+            <Button variant="ghost" type="button" size="sm" onClick={resetManualSearch}>Cerrar</Button>
+          </div>
+          <ul className="max-h-72 space-y-2 overflow-y-auto">
+            {manualResults.slice(0, searchLimit).map((product) => (
+              <li key={product.id ?? product.barcode}>
+                <Button type="button" variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal px-3 py-2 text-left"
+                  onClick={() => acceptManualProduct(product)}>
+                  <span className="min-w-0 break-words">
+                    <span className="block font-medium">{product.name || product.barcode}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {[product.barcode || "Sin código", product.detail].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {manualResults.length > searchLimit && <p className="text-xs text-muted-foreground">Escribí más del nombre o del código para ver coincidencias más precisas.</p>}
+        </section>
+      )}
 
       {!recount && showSamples && (
         <div>
@@ -412,7 +530,7 @@ export function Scanner({
                 data-own-feedback
                 key={s.code}
                 type="button"
-                onClick={() => submitManual(s.code)}
+                onClick={() => acceptManualProduct({ barcode: s.code, name: s.label })}
                 className={cn(
                   "inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-sm",
                 )}

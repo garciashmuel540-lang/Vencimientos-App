@@ -500,7 +500,7 @@ export function PriceCheckPage({ initialCode, importLabels }: { initialCode?: st
             if (enabled) setPaused(false);
           }}
           repeatAfterAbsenceMs={printing ? 700 : undefined}
-          manualAction={printing ? "Agregar etiqueta" : "Buscar"}
+          manualSearchScope={printing ? "etiquetas" : "precio"}
           readout={!printing && (looking || result?.found) && (
             <div role="status" aria-label="Última lectura" className="grid gap-1">
               {looking && <p className="text-sm text-muted-foreground">Consultando {code}…</p>}
