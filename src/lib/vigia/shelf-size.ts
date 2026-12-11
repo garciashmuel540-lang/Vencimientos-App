@@ -34,3 +34,34 @@ export function fitShelfSheet(count: number): ShelfSize {
     height: Math.min(shelfLimits.height[1], fit(usableHeight, rows)),
   };
 }
+
+
+export type PrintSizeLock = { kind: "sign" } | { kind: "shelf"; size: ShelfSize };
+export const printSizeLockKey = "vigia.printSizeLock";
+
+export function readPrintSizeLock(saved: string | null): PrintSizeLock | null {
+  try {
+    const lock = JSON.parse(saved ?? "null");
+    if (lock?.kind === "sign") return { kind: "sign" };
+    if (lock?.kind !== "shelf" || !lock.size) return null;
+    const size: ShelfSize = { width: lock.size.width, height: lock.size.height };
+    // Automatic Letter fitting can return tenths of a millimeter; keep them exactly.
+    const valid = (["width", "height"] as const).every((axis) => {
+      const n = size[axis];
+      return typeof n === "number" && Number.isFinite(n) &&
+        n >= shelfLimits[axis][0] && n <= shelfLimits[axis][1];
+    });
+    return valid ? { kind: "shelf", size } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolvePrintSize(
+  lock: PrintSizeLock | null, large: boolean, autoFit: boolean, manualSize: ShelfSize, count: number,
+) {
+  return {
+    large: lock ? lock.kind === "sign" : large,
+    size: lock?.kind === "shelf" ? lock.size : autoFit ? fitShelfSheet(count) : manualSize,
+  };
+}

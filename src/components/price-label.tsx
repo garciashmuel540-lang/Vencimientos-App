@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactElement } from "react";
-import { fitShelfSheet, defaultShelfSize, isShelfSize, shelfGrid, shelfLimits, type ShelfSize } from "@/lib/vigia/shelf-size";
+import { defaultShelfSize, isShelfSize, printSizeLockKey, readPrintSizeLock, resolvePrintSize, shelfGrid, shelfLimits, type PrintSizeLock, type ShelfSize } from "@/lib/vigia/shelf-size";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import JsBarcode from "jsbarcode";
-import { ArrowLeft, Download, Minus, Plus, Printer, Share2, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Lock, LockOpen, Minus, Plus, Printer, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -264,7 +264,8 @@ export function PrintPriceLabels({
   onOpenChange: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [large, setLarge] = useState(false);
+  const [signSelected, setLarge] = useState(false);
+  const [sizeLock, setSizeLock] = useState<PrintSizeLock | null>(null);
   const [job, setJob] = useState<PrintJob | null>(null);
   const [manualSize, setSize] = useState(defaultShelfSize);
   const [autoFit, setAutoFit] = useState(true);
@@ -288,16 +289,17 @@ export function PrintPriceLabels({
     void verify();
     return () => { active = false; };
   }, [barcodes, open, reviewAttempt]);
-  useEffect(() => {
-    if (!open) return;
+  function loadSizeSettings() {
     try {
+      setSizeLock(readPrintSizeLock(localStorage.getItem(printSizeLockKey)));
       setAutoFit(localStorage.getItem("vigia.labelLayout") !== "manual");
       const saved: unknown = JSON.parse(localStorage.getItem("vigia.shelfSize") ?? "null");
       if (isShelfSize(saved)) setSize(saved);
-    } catch { /* Usar la medida inicial si el almacenamiento está bloqueado. */ }
-  }, [open]);
+    } catch { /* Conservar el ajuste en memoria si el almacenamiento no está disponible. */ }
+  }
 
   function changeSize(next: ShelfSize) {
+    if (sizeLock) return;
     setSize(next);
     try { localStorage.setItem("vigia.shelfSize", JSON.stringify(next)); } catch { /* Solo esta sesión. */ }
   }
@@ -308,7 +310,21 @@ export function PrintPriceLabels({
     return check ? { ...item, amount: check.amount } : item;
   });
   const saved = items.filter((item) => !checks?.get(item.barcode)).length;
-  const size = autoFit ? fitShelfSheet(count) : manualSize;
+  const { large, size } = resolvePrintSize(sizeLock, signSelected, autoFit, manualSize, count);
+  const lockedLabel = sizeLock?.kind === "sign" ? "Cartel grande · 17 cm de ancho" :
+    `${(size.width / 10).toLocaleString("es-NI")} × ${(size.height / 10).toLocaleString("es-NI")} cm`;
+
+  function toggleSizeLock() {
+    const next: PrintSizeLock | null = sizeLock ? null : large ? { kind: "sign" } :
+      { kind: "shelf", size: { ...size } };
+    setLarge(large);
+    setSizeLock(next);
+    try {
+      if (next) localStorage.setItem(printSizeLockKey, JSON.stringify(next));
+      else localStorage.removeItem(printSizeLockKey);
+    } catch { /* Solo esta sesión. */ }
+  }
+
   const grid = shelfGrid(job?.size ?? size);
   const title = onCopies ? `Revisar e imprimir (${count})` : "Imprimir precio";
 
@@ -327,7 +343,8 @@ export function PrintPriceLabels({
   }
 
   function changeOpen(value: boolean) {
-    if (!value) setJob(null);
+    if (value) loadSizeSettings();
+    else setJob(null);
     setChecks(null);
     setConfirmedSaved(false);
     setOpen(value);
@@ -374,24 +391,35 @@ export function PrintPriceLabels({
               <select
                 className="h-11 rounded-md border bg-card px-3"
                 value={large ? "sign" : "shelf"}
-                onChange={(e) => setLarge(e.target.value === "sign")}
+                disabled={!!sizeLock}
+                onChange={(e) => { if (!sizeLock) setLarge(e.target.value === "sign"); }}
               >
                 <option value="shelf">Etiqueta de estante ajustable</option>
                 <option value="sign">Cartel grande · 17 cm de ancho</option>
               </select>
             </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" onClick={toggleSizeLock}>
+                {sizeLock ? <LockOpen aria-hidden="true" /> : <Lock aria-hidden="true" />}
+                {sizeLock ? "Desbloquear tamaño" : "Bloquear tamaño"}
+              </Button>
+              <span role="status" className="text-sm text-muted-foreground">
+                {sizeLock ? `Tamaño bloqueado: ${lockedLabel}` : ""}
+              </span>
+            </div>
             {!large && (
               <div className="grid gap-3">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={autoFit} onChange={(event) => {
+                  <input type="checkbox" checked={autoFit && !sizeLock} disabled={!!sizeLock} onChange={(event) => {
+                    if (sizeLock) return;
                     const enabled = event.target.checked;
                     setAutoFit(enabled);
                     try { localStorage.setItem("vigia.labelLayout", enabled ? "auto" : "manual"); } catch { /* Solo esta sesión. */ }
                   }} />
                   Ajustar automáticamente a hoja Carta
                 </label>
-                {autoFit && <p className="text-sm">3 columnas · {(size.width / 10).toLocaleString("es-NI")} × {(size.height / 10).toLocaleString("es-NI")} cm</p>}
-                {!autoFit && (["width", "height"] as const).map((axis) => (
+                {autoFit && !sizeLock && <p className="text-sm">3 columnas · {(size.width / 10).toLocaleString("es-NI")} × {(size.height / 10).toLocaleString("es-NI")} cm</p>}
+                {!sizeLock && !autoFit && (["width", "height"] as const).map((axis) => (
                   <label key={axis} className="grid gap-1 text-sm">
                     {axis === "width" ? "Ancho" : "Alto"} · {(size[axis] / 10).toLocaleString("es-NI")} cm
                     <input type="range" min={shelfLimits[axis][0]} max={shelfLimits[axis][1]}
@@ -400,7 +428,7 @@ export function PrintPriceLabels({
                   </label>
                 ))}
                 <p className="text-sm text-muted-foreground">Hasta {grid.perPage} etiquetas por hoja Carta al 100 %.</p>
-                {!autoFit && <Button variant="ghost" onClick={() => changeSize(defaultShelfSize)}>Restablecer 4 × 2,4 cm</Button>}
+                {!sizeLock && !autoFit && <Button variant="ghost" onClick={() => changeSize(defaultShelfSize)}>Restablecer 4 × 2,4 cm</Button>}
               </div>
             )}
             {reviewedItems.map((item) => (
