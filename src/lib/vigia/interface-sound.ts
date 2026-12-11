@@ -15,7 +15,7 @@ export const interfaceCues = {
 export type Cue = keyof typeof interfaceCues;
 
 function fileUrl(cue: Cue) {
-  return `/audio/${interfaceCues[cue].file}.wav?v=5`;
+  return `/audio/${interfaceCues[cue].file}.wav?v=6`;
 }
 
 function controlCue(control: HTMLElement): Cue {
