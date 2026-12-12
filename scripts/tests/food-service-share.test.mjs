@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calcFSItem, roundFSQuantity } from "../../src/lib/vigia/food-service-calc.ts";
 import { FS_PRODUCTS } from "../../src/lib/vigia/food-service-catalog.ts";
-import { foodServiceShareRow, hasFSShareData } from "../../src/lib/vigia/food-service-share.ts";
+import { foodServiceShareRow, foodServiceShareRows, hasFSShareData } from "../../src/lib/vigia/food-service-share.ts";
 
 test("share excludes empty rows but preserves explicit zero and partial measurements", () => {
   for (const row of [undefined, null, { opened: null, sealed: null, system_qty: null }])
@@ -62,4 +62,22 @@ test("la hoja conserva ceros y no inventa diferencias para filas incompletas", (
   const zeros = foodServiceShareRow(cappuccino, { opened: 0, sealed: 0, system_qty: 0 });
   assert.equal(zeros.status, "ok");
   assert.deepEqual(zeros.cells.slice(2), ["0", "0", "0", "0"]);
+});
+
+test("el conteo general separa café, relish y salchichas según sus categorías", () => {
+  const relish = FS_PRODUCTS.find(({ code }) => code === "FSI_RELISH_128");
+  const sausage = FS_PRODUCTS.find(({ code }) => code === "FSI_SALCHICHA_DELMOR_15");
+  const secondCoffee = FS_PRODUCTS.find(({ category, code }) => category === "cafe" && code !== cappuccino.code);
+  const products = [cappuccino, relish, sausage, secondCoffee];
+  const rows = foodServiceShareRows(products, () => count);
+  assert.deepEqual(rows.map((row) => row.section), [
+    "Café / Nescafé", "Café / Nescafé", "Ingredientes", "Pan y Salchichas",
+  ]);
+  assert.equal(rows[2].cells[0], relish.itemCode);
+  assert.equal(rows[3].cells[0], sausage.itemCode);
+  const category = foodServiceShareRows(products, () => count, "pan");
+  assert.equal(category.length, 1);
+  assert.equal(category[0].section, undefined);
+  assert.equal(category[0].cells[0], sausage.itemCode);
+  assert.deepEqual(foodServiceShareRows(products, () => null), []);
 });

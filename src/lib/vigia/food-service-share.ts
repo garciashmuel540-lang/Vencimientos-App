@@ -1,5 +1,5 @@
 import { calcFSItem, formatFSNumber, roundFSQuantity, type FSInput } from "./food-service-calc.ts";
-import type { FSProduct } from "./food-service-catalog";
+import { FS_CATEGORY_LABEL, type FSCategory, type FSProduct } from "./food-service-catalog.ts";
 import type { CountSheetRow } from "./recount-share";
 
 export function hasFSShareData(count: FSInput | null | undefined): boolean {
@@ -30,4 +30,22 @@ export function foodServiceShareRow(
       complete ? formatFSNumber(Math.max(0, result.difference)) : "—",
     ],
   };
+}
+
+export function foodServiceShareRows(
+  products: readonly FSProduct[],
+  getCount: (code: string) => FSInput | null | undefined,
+  category?: FSCategory,
+): CountSheetRow[] {
+  const groups = new Map<FSCategory, CountSheetRow[]>();
+  for (const product of products) {
+    if (category && product.category !== category) continue;
+    const row = foodServiceShareRow(product, getCount(product.code));
+    if (!row) continue;
+    if (!category) row.section = FS_CATEGORY_LABEL[product.category];
+    const group = groups.get(product.category);
+    if (group) group.push(row);
+    else groups.set(product.category, [row]);
+  }
+  return [...groups.values()].flat();
 }
