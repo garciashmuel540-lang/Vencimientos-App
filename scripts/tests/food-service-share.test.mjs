@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calcFSItem, roundFSQuantity } from "../../src/lib/vigia/food-service-calc.ts";
 import { FS_PRODUCTS } from "../../src/lib/vigia/food-service-catalog.ts";
-import { hasFSShareData } from "../../src/lib/vigia/food-service-share.ts";
+import { foodServiceShareRow, hasFSShareData } from "../../src/lib/vigia/food-service-share.ts";
 
 test("share excludes empty rows but preserves explicit zero and partial measurements", () => {
   for (const row of [undefined, null, { opened: null, sealed: null, system_qty: null }])
@@ -41,4 +41,25 @@ test("differences follow the visible quantities on either side of a rounding bou
   }
   assert.equal(calcFSItem(cappuccino, { ...count, system_qty: null }).status, "incompleto");
   assert.equal(calcFSItem(cappuccino, { opened: 0, sealed: 0, system_qty: 0 }).status, "ok");
+});
+
+test("compartir Food Service separa faltantes y sobrantes en las columnas del recuento", () => {
+  const shortage = foodServiceShareRow(cappuccino, { ...count, system_qty: 4.135 });
+  assert.deepEqual(shortage.cells.slice(2), ["4.14", "4.13", "0.01", "0"]);
+  assert.equal(shortage.status, "falta");
+  const surplus = foodServiceShareRow(cappuccino, { ...count, system_qty: 4.1249 });
+  assert.deepEqual(surplus.cells.slice(2), ["4.12", "4.13", "0", "0.01"]);
+  assert.equal(surplus.status, "sobra");
+  assert.equal(surplus.cells[0], "AMPMFSI0326");
+  assert.deepEqual(foodServiceShareRow(cappuccino, count).cells.slice(4), ["0", "0"]);
+});
+
+test("la hoja conserva ceros y no inventa diferencias para filas incompletas", () => {
+  assert.equal(foodServiceShareRow(cappuccino, null), null);
+  const partial = foodServiceShareRow(cappuccino, { opened: null, sealed: 0, system_qty: 0 });
+  assert.equal(partial.status, "pending");
+  assert.deepEqual(partial.cells.slice(2), ["0", "—", "—", "—"]);
+  const zeros = foodServiceShareRow(cappuccino, { opened: 0, sealed: 0, system_qty: 0 });
+  assert.equal(zeros.status, "ok");
+  assert.deepEqual(zeros.cells.slice(2), ["0", "0", "0", "0"]);
 });

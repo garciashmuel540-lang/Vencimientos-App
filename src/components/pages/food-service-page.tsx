@@ -12,7 +12,7 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { hasFSShareData } from "@/lib/vigia/food-service-share";
+import { foodServiceShareRow } from "@/lib/vigia/food-service-share";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useUserEmails } from "@/lib/auth/use-user-emails";
 import { toShortEmail } from "@/lib/auth/user-utils";
@@ -30,7 +30,7 @@ import {
   type FSCountRow,
   type FSCountInput,
 } from "@/lib/data/food-service-supabase";
-import { calcFSItem, formatFSNumber, roundFSQuantity } from "@/lib/vigia/food-service-calc";
+import { calcFSItem } from "@/lib/vigia/food-service-calc";
 import { FSItemCard } from "@/components/food-service/fs-item-card";
 
 /**
@@ -273,10 +273,12 @@ export function FoodServicePage() {
   // Compartir tabla de resultados de una categoría
   const shareCategoryTable = async (cat?: FSCategory) => {
     if (shareLock.current || loading || showUsersList) return;
-    const items = FS_PRODUCTS.filter((product) =>
-      (!cat || product.category === cat) && hasFSShareData(rowsByCode.get(product.code)),
-    );
-    if (!items || items.length === 0) {
+    const rows = FS_PRODUCTS.flatMap((product) => {
+      if (cat && product.category !== cat) return [];
+      const row = foodServiceShareRow(product, rowsByCode.get(product.code));
+      return row ? [row] : [];
+    });
+    if (!rows.length) {
       toast.info("No hay ítems con información para compartir en esta fecha.");
       return;
     }
@@ -284,47 +286,17 @@ export function FoodServicePage() {
     shareLock.current = true;
     setSharing(true);
 
-    // Preparar las filas
-    const rowsData = items.map((product) => {
-      const count = rowsByCode.get(product.code) ?? null;
-      const hasData =
-        count &&
-        count.opened != null &&
-        count.sealed != null &&
-        count.system_qty != null;
-      const calc = hasData
-        ? calcFSItem(product, {
-            opened: count.opened,
-            sealed: count.sealed,
-            system_qty: count.system_qty,
-          })
-        : null;
-      return { product, calc, count };
-    });
-
     const dateFormatted = new Date(date + "T12:00:00").toLocaleDateString(
       "es", { day: "numeric", month: "long", year: "numeric" },
     );
     const title = cat ? FS_CATEGORY_LABEL[cat] : "Inventario general";
     try {
-      const { makeInventoryImages } = await import("@/lib/vigia/inventory-share");
-      const files = await makeInventoryImages({
-        title,
-        date: dateFormatted,
+      const { makeCountSheetImages } = await import("@/lib/vigia/recount-share");
+      const files = await makeCountSheetImages({
+        title: cat ? `Conteo de Food Service: ${title}` : "Conteo de Food Service",
+        date,
         fileStem: `vigia-${cat ?? "general"}-${date}`,
-        rows: rowsData.map(({ product, calc, count }) => ({
-          name: product.name.replace(/^FSI\s+/, ""),
-          code: product.itemCode,
-          category: FS_CATEGORY_LABEL[product.category],
-          detail: [
-            count?.opened != null ? `Abiertos: ${formatFSNumber(count.opened)} ${product.unit}` : "",
-            count?.sealed != null ? `Sellados: ${formatFSNumber(count.sealed)}` : "",
-          ].filter(Boolean).join(" · "),
-          physical: calc?.inventory ?? null,
-          system: count?.system_qty != null ? roundFSQuantity(count.system_qty) : null,
-          difference: calc?.difference ?? null,
-          status: calc && calc.status !== "incompleto" ? calc.status : "pending",
-        })),
+        rows,
       });
       // Compartir
       if (navigator.share && navigator.canShare?.({ files })) {

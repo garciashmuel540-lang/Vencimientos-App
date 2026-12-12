@@ -171,7 +171,12 @@ async function renderPage(paper: HTMLElement): Promise<Blob> {
   }
 }
 
-export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "system" | "physical">) {
+export type CountSheetRow = {
+  status: ReturnType<typeof compareRecount>["status"] | "pending";
+  cells: string[];
+};
+
+export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "system" | "physical">): CountSheetRow | null {
   const count = quantity(item.physical);
   if (count === null) return null;
   const system = quantity(item.system);
@@ -218,7 +223,7 @@ function completeCheck() {
 }
 
 export async function makeRecountImages(doc: Recount): Promise<File[]> {
-  const rows: NonNullable<ReturnType<typeof recountShareRow>>[] = [];
+  const rows: CountSheetRow[] = [];
   const categories = new Set<string>();
   for (const item of doc.items) {
     const row = recountShareRow(item);
@@ -227,11 +232,32 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
     const category = item.category?.trim();
     if (category && category !== "Documento") categories.add(category);
   }
+  return makeCountSheetImages({
+    rows,
+    date: doc.date,
+    title: caption(doc.title, categories),
+    fileStem: `recuento-${doc.date}`,
+    crosses: recountCrosses(doc.items),
+  });
+}
+
+export async function makeCountSheetImages({
+  rows,
+  date: isoDate,
+  title,
+  fileStem,
+  crosses = [],
+}: {
+  rows: readonly CountSheetRow[];
+  date: string;
+  title: string;
+  fileStem: string;
+  crosses?: ReturnType<typeof recountCrosses>;
+}): Promise<File[]> {
   if (!rows.length) throw new Error("No hay artículos contados para compartir.");
-  const date = new Date(doc.date + "T00:00:00Z");
+  const date = new Date(isoDate + "T00:00:00Z");
   if (!Number.isFinite(date.getTime())) throw new Error("Elegí la fecha del recuento.");
 
-  const title = caption(doc.title, categories);
   const formattedDate = dates.format(date);
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
@@ -247,7 +273,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
   const runningTitle = document.createElement("span");
   runningTitle.textContent = title;
   const runningDate = document.createElement("time");
-  runningDate.dateTime = doc.date;
+  runningDate.dateTime = isoDate;
   runningDate.textContent = formattedDate;
   runningHead.append(runningTitle, runningDate);
 
@@ -347,7 +373,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
       });
       place(row, body, (page) => page.rows);
     }
-    for (const cross of recountCrosses(doc.items)) {
+    for (const cross of crosses) {
       const { detail, result } = formatRecountCross(cross);
       const entry = document.createElement("li");
       const explanation = document.createElement("span");
@@ -375,7 +401,7 @@ export async function makeRecountImages(doc: Recount): Promise<File[]> {
       footer.textContent = `Página ${index + 1} de ${sheets.length}`;
       const blob = await renderPage(paper);
       const suffix = sheets.length > 1 ? `-${index + 1}` : "";
-      files.push(new File([blob], `recuento-${doc.date}${suffix}.png`, { type: "image/png" }));
+      files.push(new File([blob], `${fileStem}${suffix}.png`, { type: "image/png" }));
     }
     return files;
   } finally {
