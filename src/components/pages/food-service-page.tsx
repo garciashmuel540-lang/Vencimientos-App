@@ -12,7 +12,7 @@ import { useSidebarStore } from "@/lib/vigia/sidebar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { foodServiceShareRow } from "@/lib/vigia/food-service-share";
+import { foodServiceShareRows } from "@/lib/vigia/food-service-share";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useUserEmails } from "@/lib/auth/use-user-emails";
 import { toShortEmail } from "@/lib/auth/user-utils";
@@ -273,11 +273,7 @@ export function FoodServicePage() {
   // Compartir tabla de resultados de una categoría
   const shareCategoryTable = async (cat?: FSCategory) => {
     if (shareLock.current || loading || showUsersList) return;
-    const rows = FS_PRODUCTS.flatMap((product) => {
-      if (cat && product.category !== cat) return [];
-      const row = foodServiceShareRow(product, rowsByCode.get(product.code));
-      return row ? [row] : [];
-    });
+    const rows = foodServiceShareRows(FS_PRODUCTS, (code) => rowsByCode.get(code), cat);
     if (!rows.length) {
       toast.info("No hay ítems con información para compartir en esta fecha.");
       return;

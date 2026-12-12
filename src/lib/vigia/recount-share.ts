@@ -32,6 +32,7 @@ article { position:relative; box-sizing:border-box; width:${width}px; height:${h
 .recount-table th { background:#ededed; font-size:18px; font-weight:bold; }
 .recount-table td:first-child { padding-right:4px; font-size:17px; }
 .recount-table th:nth-child(n+3), .recount-table td:nth-child(n+3) { text-align:center; padding-inline:2px; }
+.recount-table .recount-category th { padding:4px 8px; text-align:left; background:#e0e5e9; }
 .recount-table .recount-shortage { color:#802425; background:#f9cccf; font-weight:bold; }
 .recount-table .recount-surplus { color:#173f18; background:#d5edd1; font-weight:bold; }
 
@@ -174,6 +175,7 @@ async function renderPage(paper: HTMLElement): Promise<Blob> {
 export type CountSheetRow = {
   status: ReturnType<typeof compareRecount>["status"] | "pending";
   cells: string[];
+  section?: string;
 };
 
 export function recountShareRow(item: Pick<RecountItem, "code" | "name" | "system" | "physical">): CountSheetRow | null {
@@ -339,20 +341,23 @@ export async function makeCountSheetImages({
 
   function place<T extends HTMLTableRowElement | HTMLLIElement>(
     node: T, target: HTMLElement, entries: (page: Sheet) => T[],
+    prefix: (page: Sheet) => T[] = () => [],
   ) {
-    const fits = () => content.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top - 20;
-    entries(sheet).push(node);
-    target.append(node);
-    updateVisibility();
-    if (fits()) return;
-    entries(sheet).pop();
-    node.remove();
+    function append() {
+      const batch = [...prefix(sheet), node];
+      const pageEntries = entries(sheet);
+      pageEntries.push(...batch);
+      target.append(...batch);
+      updateVisibility();
+      if (content.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top - 20) return true;
+      pageEntries.splice(-batch.length);
+      for (const element of batch) element.remove();
+      return false;
+    }
+    if (append()) return;
     if (sheet.rows.length || sheet.crosses.length) {
       startNextSheet();
-      entries(sheet).push(node);
-      target.append(node);
-      updateVisibility();
-      if (fits()) return;
+      if (append()) return;
     }
     throw new Error("Una entrada supera el alto de la hoja. Revisá las descripciones.");
   }
@@ -363,15 +368,25 @@ export async function makeCountSheetImages({
       document.fonts.load('bold 31px "Latin Modern Roman"'),
       document.fonts.load('italic 20px "Latin Modern Roman"'),
     ]).catch(() => {});
-    for (const { cells, status } of rows) {
+    for (const { cells, status, section } of rows) {
       const row = document.createElement("tr");
+      if (section) row.dataset.section = section;
       cells.forEach((value, index) => {
         const cell = row.insertCell();
         cell.textContent = value;
         if (status === "falta" && index === 4) cell.className = "recount-shortage";
         if (status === "sobra" && index === 5) cell.className = "recount-surplus";
       });
-      place(row, body, (page) => page.rows);
+      place(row, body, (page) => page.rows, (page) => {
+        if (!section || page.rows.at(-1)?.dataset.section === section) return [];
+        const header = document.createElement("tr");
+        header.className = "recount-category";
+        const label = document.createElement("th");
+        label.colSpan = headings.length;
+        label.textContent = section;
+        header.append(label);
+        return [header];
+      });
     }
     for (const cross of crosses) {
       const { detail, result } = formatRecountCross(cross);
