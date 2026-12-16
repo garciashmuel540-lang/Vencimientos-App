@@ -29,16 +29,38 @@ import {
   readSaleRate,
   saleRateKey,
   saleTotal,
-  validSaleLine,
+  readSaleDraft,
+  persistSaleDraft,
   updateSaleRate,
   type CashCurrency,
   type OfflineSale,
   type SaleLine,
 } from "@/lib/vigia/offline-sales";
+import { useVigiaStore } from "@/lib/vigia/store";
+import { saleLineTotal, salePromotion, withoutExpiredPromos, type SalePromotion } from "@/lib/vigia/sale-promotions";
 import { offlineSalesStatus, offlineSalesTitle } from "@/lib/vigia/offline-sales-status";
 import { readPrices } from "@/lib/vigia/price-input";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
 import type { CatalogEntry } from "@/lib/vigia/types";
+
+function PromoLabel({ promo, quantity }: { promo?: SalePromotion; quantity?: number }) {
+  if (!promo) return null;
+  const missing = promo.minimum - (quantity ?? 0);
+  return (
+    <span className="block text-xs font-semibold text-primary">
+      Promo · {promo.minimum > 1 && `${promo.minimum} por `}{formatSaleMoney(promo.totalCents)}
+      {promo.review ? ` · Verificá y ajustá a mano: ${promo.review}` : quantity !== undefined && (
+        missing > 0 ? ` · ${missing === 1 ? "Falta 1" : "Faltan " + missing}` :
+        ` · Aplicada${quantity % promo.minimum ? " + " + quantity % promo.minimum + " a precio normal" : ""}`
+      )}
+    </span>
+  );
+}
+
+async function findPromo(barcode: string, cents: number) {
+  const offer = await useVigiaStore.getState().getActivePromotion(barcode);
+  return salePromotion(offer, cents);
+}
 
 function OfflineStatusLight({ state, label }: { state: ReturnType<typeof offlineSalesStatus>["state"]; label: string }) {
   const paint = state === "ready" ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]" :
@@ -99,10 +121,10 @@ function SalesWorkspace({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [legacyWarning, setLegacyWarning] = useState(false);
   const [draft, setDraft] = useState<OfflineSale>();
-  const draftRef = useRef<OfflineSale | undefined>(undefined);
-  const legacyDraft = useRef<OfflineSale | undefined>(undefined);
-  const restored = useRef(false);
-  const pendingSave = useRef<OfflineSale | undefined>(undefined);
+  const [localState, setLocalState] = useState<"loading" | "ready" | "error">("loading");
+  const [localAttempt, setLocalAttempt] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const pendingSave = draft?.checkout;
   const [deleting, setDeleting] = useState<OfflineSale>();
 
   const [working, setWorking] = useState(false);
@@ -110,11 +132,11 @@ function SalesWorkspace({
   const mutation = useRef(false);
   const request = useRef(0);
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<CatalogEntry[]>();
+  const [matches, setMatches] = useState<(CatalogEntry & { promo?: SalePromotion })[]>();
   const [searching, setSearching] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [continuous, setContinuous] = useState(false);
-  const [scanStatus, setScanStatus] = useState({ count: 0, name: "" });
+  const [scanStatus, setScanStatus] = useState({ count: 0, id: "" });
   const [manual, setManual] = useState<{
     id?: string;
     barcode: string;
@@ -131,6 +153,36 @@ function SalesWorkspace({
   const [reference, setReference] = useState("");
   const [showPosted, setShowPosted] = useState(false);
   useEffect(() => {
+    let active = true;
+    setLocalState("loading");
+    void readSaleDraft(owner).then((saved) => {
+      if (!active) return;
+      setDraft(saved);
+      if (saved?.checkout) {
+        setReceived((saved.checkout.cash.receivedCents / 100).toFixed(2));
+        setCurrency(saved.checkout.cash.currency);
+      }
+      setNow(Date.now());
+      setLocalState("ready");
+    }).catch(() => { if (active) setLocalState("error"); });
+    return () => { active = false; };
+  }, [owner, localAttempt]);
+
+  useEffect(() => {
+    if (pendingSave) return;
+    const deadline = Math.min(...[...(draft?.lines ?? []), ...(matches ?? [])]
+      .map(row => row.promo?.expiresAt ?? Infinity).filter(end => end > now));
+    if (!Number.isFinite(deadline)) return;
+    const tick = () => setNow(Date.now());
+    const timer = window.setTimeout(tick, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())));
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [draft, matches, now, pendingSave]);
+
+  useEffect(() => {
     if (!online) {
       setEntries(null);
       return;
@@ -139,21 +191,13 @@ function SalesWorkspace({
     setReadError(false);
     void (async () => {
       let migrationFailed = false;
-      const recovered = await importRegisterSales(owner).catch(() => {
+      await importRegisterSales(owner).catch(() => {
         migrationFailed = true;
         return undefined;
       });
       const sales = await listRegisterSales(owner);
       if (!active) return;
       setLegacyWarning(migrationFailed);
-      if (!migrationFailed && !restored.current) {
-        legacyDraft.current = recovered;
-        if (recovered && !draftRef.current) {
-          draftRef.current = recovered;
-          setDraft(recovered);
-        }
-        restored.current = true;
-      }
       setEntries(sales);
     })().catch(() => { if (active) setReadError(true); });
     return () => { active = false; };
@@ -169,55 +213,53 @@ function SalesWorkspace({
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  const status = offlineSalesStatus({ storageReady: entries !== null, offlineReady: online ? entries !== null ? true : undefined : false, storageError: readError, saveError });
+  const status = offlineSalesStatus({ storageReady: entries !== null, offlineReady: online ? entries !== null ? true : undefined : false, storageError: readError || localState === "error", saveError });
 
-  const lines = draft?.lines ?? [];
+  const products = draft?.lines ?? [];
+  const lines = pendingSave ? products : withoutExpiredPromos(products, now);
+  const savings = lines.reduce((sum, line) => sum + line.unitCents * line.quantity, 0) - saleTotal(lines);
+  const scanned = lines.find(line => line.id === scanStatus.id);
   const total = saleTotal(lines);
   const receivedCents = parseCashCents(received);
-  const cash =
+  const cash = pendingSave?.cash ?? (
     receivedCents === undefined
       ? undefined
-      : calculateSaleCash({ currency, receivedCents }, total, rate);
+      : calculateSaleCash({ currency, receivedCents }, total, rate));
   const sales = entries?.filter((sale) => sale.state !== "draft") ?? [];
   const pending = sales.filter((sale) => sale.state === "pending");
   const visibleSales = showPosted ? sales : pending;
-  const disabled = !online || working || readError || entries === null;
+  const cloudDisabled = !online || working || readError || entries === null;
+  const disabled = localState !== "ready" || working || Boolean(pendingSave);
 
   async function editDraft(change: (lines: SaleLine[]) => SaleLine[]) {
-    if (pendingSave.current) throw new Error("Primero confirmá la venta pendiente tocando Guardar venta de nuevo.");
-    const next = change(draftRef.current?.lines ?? []);
-    if (next.length > 150 || next.some((line) => !validSaleLine(line)))
-      throw new Error("Revisá las cantidades y precios de la venta.");
-    const value: OfflineSale = { id: "draft", owner, state: "draft", lines: next,
-      createdAt: draftRef.current?.createdAt ?? new Date().toISOString() };
-    draftRef.current = value;
-    setDraft(value);
+    if (pendingSave) throw new Error("Primero confirmá la venta pendiente tocando Guardar venta de nuevo.");
+    const current = withoutExpiredPromos(products);
+    const saved = await persistSaleDraft(owner, draft, change(current));
+    setNow(Date.now());
+    setDraft(saved);
   }
 
   async function saveCurrentSale() {
-    if (!pendingSave.current && (!cash || !lines.length || cash.changeCents < 0)) return;
-    const input: OfflineSale = pendingSave.current ?? {
-      id: crypto.randomUUID(), owner, createdAt: new Date().toISOString(),
-      state: "pending", payment: "Efectivo", cash, lines,
-    };
-    pendingSave.current = input;
-    const saved = await saveRegisterSale(input);
-    const old = legacyDraft.current;
-    pendingSave.current = undefined;
-    draftRef.current = undefined;
-    legacyDraft.current = undefined;
+    if (!draft || !cash || !lines.length || cash.changeCents < 0 || cloudDisabled) return;
+    if (!pendingSave && withoutExpiredPromos(lines) !== lines) {
+      setNow(Date.now());
+      throw new Error("Venció una promo. Revisá el total antes de guardar.");
+    }
+    const checkout = pendingSave ?? { id: crypto.randomUUID(), createdAt: new Date().toISOString(), cash };
+    const frozen = pendingSave ? draft : await persistSaleDraft(owner, draft, lines, checkout);
+    if (!frozen) return;
+    setDraft(frozen);
+    const saved = await saveRegisterSale({ ...checkout, owner, state: "pending", payment: "Efectivo", lines });
+    await dropVerifiedLocalSale(frozen);
     setDraft(undefined);
     setEntries((all) => [saved, ...(all ?? []).filter((entry) => entry.id !== saved.id)]);
     setReceived("");
     setCurrency("NIO");
     toast.success("Venta guardada en Supabase.");
-    if (old) await dropVerifiedLocalSale(old).catch(() => {
-      toast.error("La venta quedó en Supabase. No se pudo retirar el borrador anterior.");
-    });
   }
 
   async function run(action: () => Promise<void>) {
-    if (mutation.current || disabled) return;
+    if (mutation.current || working) return;
     mutation.current = true;
     setWorking(true);
     try {
@@ -226,7 +268,7 @@ function SalesWorkspace({
     } catch (error) {
       setSaveError(true);
       toast.error(
-        error instanceof Error ? error.message : "No se pudo guardar en Supabase.",
+        error instanceof Error ? error.message : "No se pudo completar la operación.",
       );
     } finally {
       mutation.current = false;
@@ -239,26 +281,38 @@ function SalesWorkspace({
     name: string,
     price: number,
     quantity = 1,
+    manualEntry = false,
     editingId?: string,
   ) {
     const unitCents = Math.round(price * 100);
-    await editDraft((current) => {
-      if (editingId)
-        return current.map((line) =>
-          line.id === editingId ? { id: line.id, barcode, name, unitCents, quantity } : line,
-        );
-      const matching = current.find(
-        (line) => line.barcode === barcode && line.name === name && line.unitCents === unitCents,
-      );
-      return matching
-        ? current.map((line) =>
-            line.id === matching.id ? { ...line, quantity: line.quantity + quantity } : line,
-          )
-        : [...current, { id: crypto.randomUUID(), barcode, name, quantity, unitCents }];
+    const existing = lines.find(row => row.id === editingId);
+    const samePrice = existing && existing.barcode === barcode && existing.unitCents === unitCents;
+    const manualPrice = samePrice ? existing.manualPrice : manualEntry;
+    const matching = !editingId && lines.find(line =>
+      line.barcode === barcode && line.name === name && line.unitCents === unitCents &&
+      Boolean(line.manualPrice) === Boolean(manualPrice));
+    const id = editingId || (matching && matching.id) || crypto.randomUUID();
+    let promo = samePrice ? existing.promo : matching ? matching.promo : undefined;
+    if (!promo && !manualPrice && barcode) {
+      promo = await findPromo(barcode, unitCents).catch(() => {
+        toast.error("No se pudo verificar la promo. Revisá el precio normal.");
+        return undefined;
+      });
+    }
+    const next = { id, barcode, name, unitCents, manualPrice, promo,
+      quantity: quantity + (matching ? matching.quantity : 0) };
+    await editDraft(current => {
+      const rows = editingId || matching
+        ? current.map(line => line.id === id ? next : line)
+        : [...current, next];
+      return withoutExpiredPromos(rows);
     });
+    request.current++;
+    setSearching(false);
     setManual(undefined);
     setMatches(undefined);
     setQuery("");
+    return id;
   }
 
   function catalogSalePrice(product: CatalogEntry | undefined) {
@@ -275,7 +329,7 @@ function SalesWorkspace({
     const price = catalogSalePrice(product);
     if (price === undefined)
       setManual({ barcode: product.barcode, name: product.name ?? "", price: "", quantity: 1 });
-    else void run(() => writeLine(product.barcode, product.name, price));
+    else void run(async () => { await writeLine(product.barcode, product.name, price); });
   }
 
   async function search(event: FormEvent) {
@@ -285,7 +339,18 @@ function SalesWorkspace({
     setSearching(true);
     try {
       const found = (await getCatalogSearchIndex()).findProducts(query, 21);
-      if (request.current === version) setMatches(found);
+      if (request.current !== version) return;
+      setMatches(found);
+      const results = await Promise.all(found.map(async item => {
+        const price = catalogSalePrice(item);
+        if (price === undefined) return item;
+        const promo = await findPromo(item.barcode, Math.round(price * 100)).catch(() => undefined);
+        return { ...item, promo };
+      }));
+      if (request.current === version) {
+        setNow(Date.now());
+        setMatches(results);
+      }
     } catch {
       if (request.current === version) toast.error("No se pudo consultar el catálogo guardado.");
     } finally {
@@ -303,8 +368,8 @@ function SalesWorkspace({
         setManual({ barcode, name: item?.name ?? "", price: "", quantity: 1 });
         return;
       }
-      await writeLine(barcode, item.name, price);
-      setScanStatus((current) => ({ count: current.count + 1, name: item.name }));
+      const id = await writeLine(barcode, item.name, price);
+      setScanStatus((current) => ({ count: current.count + 1, id }));
     });
   }
 
@@ -323,7 +388,13 @@ function SalesWorkspace({
     <main>
       <PageHeader title={offlineSalesTitle} titleAdornment={<OfflineStatusLight {...status} />} onMenuClick={() => openMenu(true)} />
       <div className="grid gap-4 px-4 pb-4">
-        {!online && <p role="alert" className="text-sm text-bad">Conectate a internet para guardar o consultar ventas en Supabase.</p>}
+        {localState === "error" && (
+          <div role="alert" className="text-sm text-bad">
+            No se pudo abrir el borrador de este dispositivo.
+            <Button variant="ghost" onClick={() => setLocalAttempt(n => n + 1)}>Reintentar</Button>
+          </div>
+        )}
+        {!online && <p role="status" className="text-sm text-warn">Sin conexión · Usando las promos guardadas. Podés armar la venta y guardarla en Supabase cuando vuelva internet.</p>}
         {readError && online && (
           <div role="alert" className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
             No se pudo cargar el registro en Supabase.
@@ -344,7 +415,7 @@ function SalesWorkspace({
               variant="outline"
               disabled={disabled}
               onClick={() => {
-                setScanStatus({ count: 0, name: "" });
+                setScanStatus({ count: 0, id: "" });
                 setScanning(true);
               }}
             >
@@ -352,7 +423,7 @@ function SalesWorkspace({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Podés ajustar los precios guardados antes de registrar la venta.
+            {lines.length ? "Borrador guardado en este dispositivo." : "Podés ajustar los precios antes de registrar la venta."}
           </p>
           <form className="flex gap-2" onSubmit={(event) => void search(event)}>
             <Input
@@ -377,7 +448,7 @@ function SalesWorkspace({
           {matches &&
             (matches.length ? (
               <ul className="max-h-64 space-y-1 overflow-y-auto">
-                {matches.slice(0, 20).map((item) => (
+                {withoutExpiredPromos(matches, now).slice(0, 20).map((item) => (
                   <li key={item.barcode}>
                     <Button
                       type="button"
@@ -388,6 +459,7 @@ function SalesWorkspace({
                     >
                       <span className="min-w-0 break-words">
                         {item.name || item.barcode}
+                        <PromoLabel promo={item.promo} />
                         <span className="block text-xs text-muted-foreground">{item.barcode}</span>
                       </span>
                       <span className="shrink-0 tabular-nums">
@@ -425,9 +497,11 @@ function SalesWorkspace({
           >
             <Plus /> Agregar a mano
           </Button>
-          <details key={draft?.createdAt ?? "sin-venta"} className="rounded-lg border bg-card px-3">
+          {lines !== products && <p role="alert" className="text-sm text-warn">Venció una promo. Revisá el nuevo total.</p>}
+          <details open={lines.length > 0} key={draft?.createdAt ?? "sin-venta"} className="rounded-lg border bg-card px-3">
             <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
               Productos ({lines.length})
+              {lines.some(line => line.promo) && <span className="ml-2 text-xs text-primary">Con promo</span>}
             </summary>
             {lines.length === 0 && (
               <p className="pb-3 text-sm text-muted-foreground">Todavía no agregaste productos.</p>
@@ -441,10 +515,11 @@ function SalesWorkspace({
                   >
                     <div className="min-w-0">
                       <p className="break-words font-medium">{line.name}</p>
+                      <PromoLabel promo={line.promo} quantity={line.quantity} />
                       <Button
                         type="button"
                         variant="link"
-                        className="h-10 px-0 text-xs"
+                        className="h-auto min-h-11 max-w-full whitespace-normal break-all px-0 text-xs"
                         disabled={disabled}
                         aria-label={`Editar precio y cantidad de ${line.name}`}
                         onClick={() =>
@@ -458,7 +533,7 @@ function SalesWorkspace({
                         }
                       >
                         {line.barcode && `${line.barcode} · `}
-                        {formatSaleMoney(line.unitCents)} por unidad
+                        {formatSaleMoney(line.unitCents)} {line.promo ? "precio normal" : "por unidad"}
                       </Button>
                     </div>
                     <div className="flex items-center gap-1">
@@ -498,7 +573,7 @@ function SalesWorkspace({
                         <Plus />
                       </Button>
                       <span className="ml-auto font-semibold tabular-nums">
-                        {formatSaleMoney(line.unitCents * line.quantity)}
+                        {formatSaleMoney(saleLineTotal(line))}
                       </span>
                       <Button
                         size="icon"
@@ -520,6 +595,7 @@ function SalesWorkspace({
             )}
           </details>
           <div className="grid gap-3 border-t pt-3">
+            {savings > 0 && <p role="status" className="text-sm font-medium text-primary">Ahorro en promos · {formatSaleMoney(savings)}</p>}
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="font-medium">Efectivo</h3>
               <p className="text-sm">
@@ -532,7 +608,7 @@ function SalesWorkspace({
                 Moneda
                 <select
                   value={currency}
-                  disabled={Boolean(pendingSave.current)}
+                  disabled={Boolean(pendingSave)}
                   onChange={(event) => {
                     setCurrency(event.target.value as CashCurrency);
                     setReceived("");
@@ -550,7 +626,7 @@ function SalesWorkspace({
                   className="min-w-0 tabular-nums"
                   maxLength={18}
                   value={received}
-                  disabled={Boolean(pendingSave.current)}
+                  disabled={Boolean(pendingSave)}
                   onChange={(event) => setReceived(event.target.value)}
                   placeholder="0.00"
                 />
@@ -571,13 +647,13 @@ function SalesWorkspace({
               </p>
             )}
           </div>
-          {pendingSave.current && !working && (
+          {pendingSave && !working && (
             <p role="status" className="text-sm text-warn">
               No se confirmó el guardado. Reintentá la misma venta sin volver a ingresarla.
             </p>
           )}
           <Button
-            disabled={disabled || (!pendingSave.current && (!lines.length || !cash || cash.changeCents < 0))}
+            disabled={cloudDisabled || localState !== "ready" || (!pendingSave && (!lines.length || !cash || cash.changeCents < 0))}
             onClick={() => void run(saveCurrentSale)}
           >
             Guardar venta
@@ -643,14 +719,15 @@ function SalesWorkspace({
                   <li key={line.id} className="flex justify-between gap-4 py-2 text-sm">
                     <span className="min-w-0 break-words">
                       {line.quantity} × {line.name}
+                      <PromoLabel promo={line.promo} quantity={line.quantity} />
                       {line.barcode && (
                         <span className="block text-xs text-muted-foreground">{line.barcode}</span>
                       )}
                     </span>
                     <span className="shrink-0 text-right tabular-nums">
-                      {formatSaleMoney(line.unitCents * line.quantity)}
+                      {formatSaleMoney(saleLineTotal(line))}
                       <span className="block text-xs text-muted-foreground">
-                        {formatSaleMoney(line.unitCents)} por unidad
+                        {formatSaleMoney(line.unitCents)} {line.promo ? "precio normal" : "por unidad"}
                       </span>
                     </span>
                   </li>
@@ -666,7 +743,7 @@ function SalesWorkspace({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={disabled}
+                  disabled={cloudDisabled}
                   onClick={() => {
                     setReference("");
                     setConfirming(sale);
@@ -681,7 +758,7 @@ function SalesWorkspace({
                   </p>
                 )
               )}
-              <Button type="button" variant="ghost" className="text-bad" disabled={disabled}
+              <Button type="button" variant="ghost" className="text-bad" disabled={cloudDisabled}
                 onClick={() => setDeleting(sale)}>
                 <Trash2 /> Eliminar venta
               </Button>
@@ -705,7 +782,7 @@ function SalesWorkspace({
           <Button type="button" variant="outline" disabled={working} onClick={() => setDeleting(undefined)}>
             Cancelar
           </Button>
-          <Button type="button" variant="destructive" disabled={disabled || !deleting}
+          <Button type="button" variant="destructive" disabled={cloudDisabled || !deleting}
             onClick={() => {
               if (!deleting) return;
               const id = deleting.id;
@@ -743,7 +820,13 @@ function SalesWorkspace({
           {continuous && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span aria-live="polite" className="text-sm text-muted-foreground">
-                {scanStatus.count > 0 && `${scanStatus.count} · ${scanStatus.name}`}
+                {scanned && <>{scanStatus.count} · {scanned.name} · {formatSaleMoney(saleLineTotal(scanned))}</>}
+                {lines.filter(row => row.promo).map(row => (
+                  <span key={row.id} className="mt-1 block break-words">
+                    {row.name} × {row.quantity}
+                    <PromoLabel promo={row.promo} quantity={row.quantity} />
+                  </span>
+                ))}
               </span>
               <Button
                 type="button"
@@ -813,7 +896,9 @@ function SalesWorkspace({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{manual?.id ? "Editar producto" : "Agregar producto"}</DialogTitle>
-            <DialogDescription>Ingresá el precio que vas a cobrar por unidad.</DialogDescription>
+            <DialogDescription>{lines.find(line => line.id === manual?.id)?.promo
+              ? "Si cambiás el precio normal o el código, se quitará la promo. Podés cambiar solo la cantidad."
+              : "Ingresá el precio que vas a cobrar por unidad."}</DialogDescription>
           </DialogHeader>
           {manual && (
             <form
@@ -824,15 +909,16 @@ function SalesWorkspace({
                   const { priceC } = readPrices({ priceC: manual.price, price: "", cost: "" });
                   if (priceC === undefined || !manual.name.trim())
                     throw new Error("Ingresá el nombre y el precio.");
-                  void run(() =>
-                    writeLine(
+                  void run(async () => {
+                    await writeLine(
                       manual.barcode.trim(),
                       manual.name.trim(),
                       priceC,
                       manual.quantity,
+                      true,
                       manual.id,
-                    ),
-                  );
+                    );
+                  });
                 } catch (error) {
                   toast.error(error instanceof Error ? error.message : "Revisá el precio.");
                 }
@@ -927,7 +1013,7 @@ function SalesWorkspace({
                   onChange={(event) => setReference(event.target.value)}
                 />
               </label>
-              <Button type="submit" disabled={disabled}>
+              <Button type="submit" disabled={cloudDisabled}>
                 Ya la ingresé
               </Button>
             </form>
