@@ -82,3 +82,36 @@ test("usa el total de la oferta por cantidad antes de redondear el precio unitar
   assert.deepEqual(second.quantityOffer, { minimum: 3, total: 34.6 });
   assert.equal(second.endDate, undefined);
 });
+
+test("recupera ofertas y factor fiscal sin red solo en la misma sesión, respetando el vencimiento", async (t) => {
+  let now = Date.parse("2026-12-07T23:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ items: [{ barcode: "123", price: 100, priceC: 115 }] }));
+  const cache = new Map();
+  globalThis.testPromoKv = {
+    get: async key => structuredClone(cache.get(key)),
+    put: async row => cache.set(row.key, structuredClone(row)),
+  };
+  const fixture = code.replace("products: { where:", `
+    kv: globalThis.testPromoKv,
+    catalog: { bulkGet: async () => [{ workspacePrice: true, price: 100, priceC: 90 }] },
+    products: { where:`);
+  const load = name => import("data:text/javascript;base64," + Buffer.from(fixture + "\n// " + name).toString("base64"));
+  const online = await load("connected");
+  online.setFixture({ ofertas: [{ cod: "123", desde: "2026-12-07", hasta: "2026-12-07T23:10:00Z", precio: 100, oferta: 70 }], qd: [] }, "account1");
+  assert.equal((await online.getWorkspacePromotion("123")).priceNow, 80.5);
+  for (let i = 0; cache.size < 2 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.equal(cache.size, 2);
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  t.after(() => { delete navigator.onLine; delete globalThis.testPromoKv; });
+  const offline = await load("disconnected");
+  offline.setFixture(null, "account1");
+  assert.equal((await offline.getWorkspacePromotion("123")).priceNow, 80.5);
+  assert.equal(offline.calls, 0);
+  offline.setFixture(null, "account2");
+  assert.equal(await offline.getWorkspacePromotion("123"), undefined);
+  offline.setFixture(null, "account1");
+  now += 600000;
+  assert.equal(await offline.getWorkspacePromotion("123"), null);
+});

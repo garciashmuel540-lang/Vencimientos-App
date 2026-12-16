@@ -164,6 +164,7 @@ export interface Promotion {
   dynamic: string;
   priceBefore: number;
   priceNow: number;
+  expiresAt?: number; // Exact exclusive Workspace deadline (epoch ms).
   quantityOffer?: { minimum: number; total: number };
   priceBeforePYA?: number;
   priceNowPYA?: number;

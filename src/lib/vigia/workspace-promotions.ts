@@ -34,12 +34,41 @@ const managua = new Intl.DateTimeFormat("sv-SE", {
   timeStyle: "medium",
 });
 
+// IndexedDB clones Maps. Keep only the latest response, scoped to the same
+// Workspace session without storing its credential in the promotion cache.
+const promoKey = "workspace-promos-v1";
+async function fingerprint(token: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest)).join("-");
+}
+
+async function cacheOffers({ token, offers, fetchedAt }: Snapshot) {
+  const session = await fingerprint(token);
+  if (workspacePriceSession() === token)
+    await getDb().kv.put({ key: promoKey, value: { session, offers, fetchedAt } });
+}
+
+async function restoreOffers(token: string) {
+  if (snapshot?.token === token) return;
+  try {
+    const session = await fingerprint(token);
+    const data = (await getDb().kv.get(promoKey))?.value as
+      Pick<Snapshot, "offers" | "fetchedAt"> & { session: string } | undefined;
+    if (data?.session === session && data.offers instanceof Map && workspacePriceSession() === token &&
+        snapshot?.token !== token) {
+      snapshot = { token, offers: data.offers, fetchedAt: data.fetchedAt, expired: new Map() };
+    }
+  } catch { /* The imported local catalog remains available. */ }
+}
+
 export function refreshWorkspacePromotions(force = false): Promise<boolean> {
   const token = workspacePriceSession();
   if (!token) {
     snapshot = undefined;
     return Promise.resolve(false);
   }
+  if (typeof navigator !== "undefined" && navigator.onLine === false)
+    return restoreOffers(token).then(() => false);
   if (pending?.token === token) return pending.request;
   if (!force && lastAttempt?.token === token && Date.now() - lastAttempt.at < WORKSPACE_PROMOTIONS_INTERVAL) {
     return Promise.resolve(snapshot?.token === token && snapshot.fetchedAt >= lastAttempt.at);
@@ -71,7 +100,8 @@ export function refreshWorkspacePromotions(force = false): Promise<boolean> {
           continue;
         const code = workspacePriceBarcode(offer.cod);
         const group = offers.get(code) ?? [];
-        group.push(offer);
+        const { cod, desc, cat, desde, hasta, precio, oferta, precio_unid_promo, lleva } = offer;
+        group.push({ cod, desc, cat, desde, hasta, precio, oferta, precio_unid_promo, lleva });
         offers.set(code, group);
       }
       const expired = new Map<string, string[]>();
@@ -86,9 +116,11 @@ export function refreshWorkspacePromotions(force = false): Promise<boolean> {
         }
       }
       snapshot = { token, fetchedAt: Date.now(), offers, expired };
+      void cacheOffers(snapshot).catch(() => undefined);
       return true;
     } catch {
       // A temporary network error does not replace the last successful response.
+      await restoreOffers(token);
       return false;
     } finally {
       if (pending?.token === token) pending = undefined;
@@ -105,13 +137,37 @@ export function workspacePromotionsCheckedAt() {
 
 type TaxCatalogEntry = { barcode: string; price?: number; priceC?: number };
 let taxCatalog: Promise<Map<string, TaxCatalogEntry>> | undefined;
+const taxKey = "workspace-promo-tax-v1";
+let cachedFactors: Promise<Map<string, number>> | undefined;
+
+async function readTaxFactors() {
+  try {
+    const data = (await getDb().kv.get(taxKey))?.value;
+    if (data instanceof Map) return data as Map<string, number>;
+  } catch { /* No verified tax catalog on this device. */ }
+  return new Map<string, number>();
+}
+
+async function cacheTaxFactors(catalog: Map<string, TaxCatalogEntry>) {
+  const factors = new Map<string, number>();
+  for (const [code, entry] of catalog) {
+    const factor = taxFactor(entry);
+    if (factor !== undefined) factors.set(code, factor);
+  }
+  cachedFactors = Promise.resolve(factors);
+  await getDb().kv.put({ key: taxKey, value: factors });
+}
 
 function getTaxCatalog() {
   taxCatalog ??= fetch("/catalogo-precios.json")
     .then(async (response) => {
       if (!response.ok) throw new Error("Catálogo no disponible");
       const { items } = (await response.json()) as { items: TaxCatalogEntry[] };
-      return new Map(items.map((item) => [workspacePriceBarcode(item.barcode), item]));
+      const catalog = new Map(items.map((item) => [workspacePriceBarcode(item.barcode), item]));
+      // Local priceC may have been overwritten by Workspace. Preserve the
+      // verified tax factors separately so offline scans never guess the tax.
+      void cacheTaxFactors(catalog).catch(() => undefined);
+      return catalog;
     })
     .catch(() => {
       taxCatalog = undefined;
@@ -224,11 +280,13 @@ export async function getWorkspacePromotion(
     if (soldOut) return null;
   }
 
-  const baseline = (await getTaxCatalog()).get(code);
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const baseline = (await (offline ? taxCatalog : getTaxCatalog()))?.get(code);
   const localEntries = baseline ? [] : await db.catalog.bulkGet(aliases);
   const local = localEntries.find((entry) => entry && !entry.workspacePrice);
-  const factor = taxFactor(baseline) ?? taxFactor(local);
-  if (factor === undefined || current.token !== workspacePriceSession()) return null;
+  const factor = taxFactor(baseline) ?? taxFactor(local) ??
+    (await (cachedFactors ??= readTaxFactors())).get(code);
+  if ((factor !== 1 && factor !== 1.15) || current.token !== workspacePriceSession()) return null;
 
   const ordered = [...candidates].sort((a, b) => {
     // An unconditional shelf offer takes precedence over a quantity threshold.
@@ -264,6 +322,7 @@ export async function getWorkspacePromotion(
       priceBefore: Math.round(offer.precio * factor * 100) / 100,
       priceNow: Math.round(net * factor * 100) / 100,
       quantityOffer,
+      expiresAt: parseTimestamp(offer.hasta),
       subcategory: offer.cat,
       startDate: managua.format(parseTimestamp(offer.desde)).slice(0, 10),
       // Workspace uses dates from 2030 onward as an open-ended promotion.

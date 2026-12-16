@@ -1,3 +1,4 @@
+import { saleLineTotal, type SalePromotion } from "./sale-promotions.ts";
 import { getDb } from "./db";
 import { supabase } from "@/lib/supabase";
 
@@ -7,6 +8,8 @@ export type SaleLine = {
   name: string;
   quantity: number;
   unitCents: number;
+  promo?: SalePromotion;
+  manualPrice?: boolean;
 };
 
 export type SalePayment = "Efectivo" | "Tarjeta" | "Transferencia" | "Otro";
@@ -85,6 +88,8 @@ export type OfflineSale = {
   cash?: SaleCash;
   postedAt?: string;
   reference?: string;
+  revision?: string;
+  checkout?: { id: string; createdAt: string; cash: SaleCash };
 };
 
 const ownerKey = "vigia-facturador-owner";
@@ -107,11 +112,17 @@ export function rememberedSalesOwner() {
 }
 
 export function saleTotal(lines: readonly SaleLine[]) {
-  return lines.reduce((total, line) => total + line.unitCents * line.quantity, 0);
+  return lines.reduce((total, line) => total + saleLineTotal(line), 0);
 }
 
 export function validSaleLine(line: SaleLine) {
   return Boolean(
+    (!line.promo || (
+      Number.isSafeInteger(line.promo.minimum) && line.promo.minimum >= 1 && line.promo.minimum <= 9999 &&
+      Number.isSafeInteger(line.promo.totalCents) && line.promo.totalCents > 0 &&
+      line.promo.totalCents < line.unitCents * line.promo.minimum &&
+      (line.promo.expiresAt === undefined || Number.isFinite(line.promo.expiresAt))
+    )) &&
     line.name.trim() &&
     line.name.length <= 240 &&
     line.barcode.length <= 64 &&
@@ -130,28 +141,37 @@ const safeOwner = (owner: string) => {
     throw new Error("La sesión del facturador cambió.");
 };
 
-export async function editSaleDraft(owner: string, change: (lines: SaleLine[]) => SaleLine[]) {
+export async function readSaleDraft(owner: string) {
+  const draft = await getDb().sales.get(draftKey(owner));
+  if (draft && (draft.owner !== owner || draft.state !== "draft" ||
+      draft.lines.length > 150 || draft.lines.some(line => !validSaleLine(line))))
+    throw new Error("No se pudo verificar la venta en curso.");
+  return draft;
+}
+
+// Only the draft lives on the device. Freeze its checkout ID before the
+// network request so reopening after a lost response cannot double-charge.
+export async function persistSaleDraft(
+  owner: string, previous: OfflineSale | undefined, lines: SaleLine[], checkout?: OfflineSale["checkout"],
+) {
   safeOwner(owner);
+  if (lines.length > 150 || lines.some(line => !validSaleLine(line)) || !Number.isSafeInteger(saleTotal(lines)))
+    throw new Error("Revisá las cantidades y precios de la venta.");
   const db = getDb();
-  await db.transaction("rw", db.sales, async () => {
+  return db.transaction("rw", db.sales, async () => {
+    const current = await readSaleDraft(owner);
     safeOwner(owner);
+    if (current?.id !== previous?.id || current?.revision !== previous?.revision)
+      throw new Error("La venta cambió en otra ventana. Volvé a abrir el facturador.");
     const id = draftKey(owner);
-    const current = await db.sales.get(id);
-    const lines = change(current?.lines ?? []);
-    if (
-      lines.length > 150 ||
-      lines.some((line) => !validSaleLine(line)) ||
-      !Number.isSafeInteger(saleTotal(lines))
-    ) {
-      throw new Error("Revisá las cantidades y precios de la venta.");
+    if (!lines.length) {
+      await db.sales.delete(id);
+      return undefined;
     }
-    await db.sales.put({
-      id,
-      owner,
-      state: "draft",
-      createdAt: current?.createdAt ?? new Date().toISOString(),
-      lines,
-    });
+    const draft: OfflineSale = { id, owner, state: "draft", lines, checkout,
+      revision: crypto.randomUUID(), createdAt: current?.createdAt ?? new Date().toISOString() };
+    await db.sales.put(draft);
+    return draft;
   });
 }
 
@@ -240,6 +260,8 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
       "Efectivo recibido",
       "Tasa USD (C$)",
       "Vuelto (C$)",
+      "Promoción",
+      "Ahorro (C$)",
     ],
   ];
   for (const sale of sales) {
@@ -252,7 +274,7 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
         line.barcode,
         line.quantity,
         (line.unitCents / 100).toFixed(2),
-        ((line.unitCents * line.quantity) / 100).toFixed(2),
+        (saleLineTotal(line) / 100).toFixed(2),
         sale.payment ?? "",
         sale.state === "posted" ? "Ingresada" : "Pendiente",
         sale.reference ?? "",
@@ -260,6 +282,9 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
         sale.cash ? (sale.cash.receivedCents / 100).toFixed(2) : "",
         sale.cash?.rate ? (sale.cash.rate / 100).toFixed(2) : "",
         sale.cash ? (sale.cash.changeCents / 100).toFixed(2) : "",
+        line.promo && !line.promo.review && line.quantity >= line.promo.minimum
+          ? `${line.promo.minimum} x ${formatSaleMoney(line.promo.totalCents)}` : "",
+        ((line.unitCents * line.quantity - saleLineTotal(line)) / 100).toFixed(2),
       ]);
     }
   }
