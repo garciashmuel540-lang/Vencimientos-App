@@ -136,6 +136,7 @@ function SalesWorkspace({
   const [searching, setSearching] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [continuous, setContinuous] = useState(false);
+  const productsPanel = useRef<HTMLDetailsElement>(null);
   const [scanStatus, setScanStatus] = useState({ count: 0, id: "" });
   const [manual, setManual] = useState<{
     id?: string;
@@ -217,9 +218,9 @@ function SalesWorkspace({
 
   const products = draft?.lines ?? [];
   const lines = pendingSave ? products : withoutExpiredPromos(products, now);
-  const savings = lines.reduce((sum, line) => sum + line.unitCents * line.quantity, 0) - saleTotal(lines);
-  const scanned = lines.find(line => line.id === scanStatus.id);
   const total = saleTotal(lines);
+  const savings = lines.reduce((sum, line) => sum + line.unitCents * line.quantity, 0) - total;
+  const scanned = lines.find(line => line.id === scanStatus.id);
   const receivedCents = parseCashCents(received);
   const cash = pendingSave?.cash ?? (
     receivedCents === undefined
@@ -307,6 +308,7 @@ function SalesWorkspace({
         : [...current, next];
       return withoutExpiredPromos(rows);
     });
+    if (productsPanel.current) productsPanel.current.open = true;
     request.current++;
     setSearching(false);
     setManual(undefined);
@@ -498,7 +500,7 @@ function SalesWorkspace({
             <Plus /> Agregar a mano
           </Button>
           {lines !== products && <p role="alert" className="text-sm text-warn">Venció una promo. Revisá el nuevo total.</p>}
-          <details open={lines.length > 0} key={draft?.createdAt ?? "sin-venta"} className="rounded-lg border bg-card px-3">
+          <details ref={productsPanel} open={lines.length > 0} key={draft?.createdAt ?? "sin-venta"} className="rounded-lg border bg-card px-3">
             <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
               Productos ({lines.length})
               {lines.some(line => line.promo) && <span className="ml-2 text-xs text-primary">Con promo</span>}
@@ -818,10 +820,10 @@ function SalesWorkspace({
             />
           )}
           {continuous && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span aria-live="polite" className="text-sm text-muted-foreground">
+            <div className="grid gap-2">
+              <span aria-live="polite" className="max-h-36 overflow-y-auto break-words text-sm text-muted-foreground">
                 {scanned && <>{scanStatus.count} · {scanned.name} · {formatSaleMoney(saleLineTotal(scanned))}</>}
-                {lines.filter(row => row.promo).map(row => (
+                {lines.filter(row => row.promo).sort((a,b) => Number(b === scanned) - Number(a === scanned)).map(row => (
                   <span key={row.id} className="mt-1 block break-words">
                     {row.name} × {row.quantity}
                     <PromoLabel promo={row.promo} quantity={row.quantity} />

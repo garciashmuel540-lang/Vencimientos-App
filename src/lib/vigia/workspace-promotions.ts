@@ -100,7 +100,8 @@ export function refreshWorkspacePromotions(force = false): Promise<boolean> {
           continue;
         const code = workspacePriceBarcode(offer.cod);
         const group = offers.get(code) ?? [];
-        group.push(offer);
+        const { cod, desc, cat, desde, hasta, precio, oferta, precio_unid_promo, lleva } = offer;
+        group.push({ cod, desc, cat, desde, hasta, precio, oferta, precio_unid_promo, lleva });
         offers.set(code, group);
       }
       const expired = new Map<string, string[]>();
@@ -136,13 +137,37 @@ export function workspacePromotionsCheckedAt() {
 
 type TaxCatalogEntry = { barcode: string; price?: number; priceC?: number };
 let taxCatalog: Promise<Map<string, TaxCatalogEntry>> | undefined;
+const taxKey = "workspace-promo-tax-v1";
+let cachedFactors: Promise<Map<string, number>> | undefined;
+
+async function readTaxFactors() {
+  try {
+    const data = (await getDb().kv.get(taxKey))?.value;
+    if (data instanceof Map) return data as Map<string, number>;
+  } catch { /* No verified tax catalog on this device. */ }
+  return new Map<string, number>();
+}
+
+async function cacheTaxFactors(catalog: Map<string, TaxCatalogEntry>) {
+  const factors = new Map<string, number>();
+  for (const [code, entry] of catalog) {
+    const factor = taxFactor(entry);
+    if (factor !== undefined) factors.set(code, factor);
+  }
+  cachedFactors = Promise.resolve(factors);
+  await getDb().kv.put({ key: taxKey, value: factors });
+}
 
 function getTaxCatalog() {
   taxCatalog ??= fetch("/catalogo-precios.json")
     .then(async (response) => {
       if (!response.ok) throw new Error("Catálogo no disponible");
       const { items } = (await response.json()) as { items: TaxCatalogEntry[] };
-      return new Map(items.map((item) => [workspacePriceBarcode(item.barcode), item]));
+      const catalog = new Map(items.map((item) => [workspacePriceBarcode(item.barcode), item]));
+      // Local priceC may have been overwritten by Workspace. Preserve the
+      // verified tax factors separately so offline scans never guess the tax.
+      void cacheTaxFactors(catalog).catch(() => undefined);
+      return catalog;
     })
     .catch(() => {
       taxCatalog = undefined;
@@ -259,8 +284,9 @@ export async function getWorkspacePromotion(
   const baseline = (await (offline ? taxCatalog : getTaxCatalog()))?.get(code);
   const localEntries = baseline ? [] : await db.catalog.bulkGet(aliases);
   const local = localEntries.find((entry) => entry && !entry.workspacePrice);
-  const factor = taxFactor(baseline) ?? taxFactor(local);
-  if (factor === undefined || current.token !== workspacePriceSession()) return null;
+  const factor = taxFactor(baseline) ?? taxFactor(local) ??
+    (await (cachedFactors ??= readTaxFactors())).get(code);
+  if ((factor !== 1 && factor !== 1.15) || current.token !== workspacePriceSession()) return null;
 
   const ordered = [...candidates].sort((a, b) => {
     // An unconditional shelf offer takes precedence over a quantity threshold.
