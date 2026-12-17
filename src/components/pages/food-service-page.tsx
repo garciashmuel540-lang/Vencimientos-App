@@ -362,14 +362,15 @@ export function FoodServicePage() {
         }
       />
 
-      <div className="px-4 pb-4">
+      <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
+        <div className="pb-4">
         {/* Fecha */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="flex-1 h-10 rounded-xl"
+            className="flex-1 min-w-0 sm:max-w-xs h-10 rounded-xl"
           />
           <Button
             type="button"
@@ -384,7 +385,7 @@ export function FoodServicePage() {
 
         {/* Filtro admin: Míos / Todos */}
         {isAdmin && (
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex gap-2 sm:max-w-xs">
             <Button
               type="button"
               variant={onlyMine ? "default" : "outline"}
@@ -435,7 +436,7 @@ export function FoodServicePage() {
 
       {/* ========== LISTA DE USUARIOS (modo "Todos" sin selección) ========== */}
       {showUsersList && (
-        <div className="flex flex-col gap-2 px-4">
+        <div className="flex flex-col gap-2">
           {loading ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               Cargando...
@@ -487,7 +488,7 @@ export function FoodServicePage() {
       {!showUsersList && (
         <>
           {showUserDetail && selectedEmail && (
-            <div className="mb-3 px-4">
+            <div className="mb-3">
               <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary backdrop-blur-sm">
                 <User className="size-3.5" />
                 <span className="max-w-[200px] truncate">{selectedEmail}</span>
@@ -495,15 +496,15 @@ export function FoodServicePage() {
             </div>
           )}
 
-          <div className="mb-4 px-4">
-            <Button type="button" className="w-full min-h-11 gap-2" disabled={loading || sharing}
+          <div className="mb-4">
+            <Button type="button" className="w-full sm:w-auto sm:min-w-48 min-h-11 gap-2" disabled={loading || sharing}
               onClick={() => void shareCategoryTable()}>
               <Share2 className="size-4" />
               {sharing ? "Preparando imágenes…" : "Compartir ítems"}
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">Todos los ítems con datos de esta fecha, organizados por apartado.</p>
           </div>
-          <div className="flex flex-col gap-2 px-4">
+          <div className="flex flex-col gap-2">
             {loading ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
                 Cargando...
@@ -618,6 +619,7 @@ export function FoodServicePage() {
           </div>
         </>
       )}
+      </div>
     </main>
   );
 }
