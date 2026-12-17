@@ -5,7 +5,7 @@ import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-ind
  * - Modo "Todos" (admin): lista de usuarios, y al tocar uno se ven sus conteos (solo lectura).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, Search, ChevronDown, Users, User, ArrowLeft, ChevronRight, Coffee, Utensils, Package, CupSoda, Sandwich, Share2 } from "lucide-react";
+import { Search, Users, User, ArrowLeft, ChevronRight, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { useSidebarStore } from "@/lib/vigia/sidebar";
@@ -33,53 +33,6 @@ import {
 import { calcFSItem } from "@/lib/vigia/food-service-calc";
 import { FSItemCard } from "@/components/food-service/fs-item-card";
 
-/**
- * Configuración visual de cada categoría de Food Service.
- */
-const CATEGORY_META: Record<FSCategory, {
-  icon: typeof Coffee;
-  bg: string;
-  iconColor: string;
-  subtitle: string;
-}> = {
-  cafe: {
-    icon: Coffee,
-    bg: "bg-amber-50 dark:bg-amber-950/30",
-    iconColor: "text-amber-700 dark:text-amber-400",
-    subtitle: "Cappuccino, Nescafé, KIT KAT",
-  },
-  ingredientes: {
-    icon: Utensils,
-    bg: "bg-emerald-50 dark:bg-emerald-950/30",
-    iconColor: "text-emerald-700 dark:text-emerald-400",
-    subtitle: "Salsas, pan, salchichas",
-  },
-  desechables: {
-    icon: Package,
-    bg: "bg-blue-50 dark:bg-blue-950/30",
-    iconColor: "text-blue-700 dark:text-blue-400",
-    subtitle: "Vasos, tapas, servilletas",
-  },
-  granitas: {
-    icon: CupSoda,
-    bg: "bg-pink-50 dark:bg-pink-950/30",
-    iconColor: "text-pink-700 dark:text-pink-400",
-    subtitle: "Vasos, pajillas, tapas",
-  },
-  pan: {
-    icon: Sandwich,
-    bg: "bg-orange-50 dark:bg-orange-950/30",
-    iconColor: "text-orange-700 dark:text-orange-400",
-    subtitle: "Pan hot dog, salchichas",
-  },
-  salsas: {
-    icon: Utensils,
-    bg: "bg-red-50 dark:bg-red-950/30",
-    iconColor: "text-red-700 dark:text-red-400",
-    subtitle: "Salsas y aderezos",
-  },
-};
-
 export function FoodServicePage() {
   const { user, isAdmin } = useSupabaseAuth();
   const setSidebarOpen = useSidebarStore((s) => s.setOpen);
@@ -91,9 +44,7 @@ export function FoodServicePage() {
   const [search, setSearch] = useState("");
   const [sharing, setSharing] = useState(false);
   const shareLock = useRef(false);
-  const [expandedCats, setExpandedCats] = useState<Set<FSCategory>>(
-    () => new Set(["cafe"]),
-  );
+  const [activeCat, setActiveCat] = useState<FSCategory>("ingredientes");
   const [onlyMine, setOnlyMine] = useState(true);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
@@ -207,6 +158,18 @@ export function FoodServicePage() {
     return map;
   }, [filteredProducts]);
 
+  const visibleCats = (Object.keys(grouped) as FSCategory[]).filter(
+    (c) => grouped[c].length > 0,
+  );
+  const totalProducts = FS_PRODUCTS.length;
+  const totalDone = FS_PRODUCTS.filter((p) => rowsByCode.has(p.code)).length;
+  const totalPct = totalProducts > 0 ? Math.round((totalDone / totalProducts) * 100) : 0;
+  const currentCat = !search.trim()
+    ? visibleCats.includes(activeCat)
+      ? activeCat
+      : visibleCats[0]
+    : undefined;
+
   // Al guardar una card
   const handleSave = async (input: FSCountInput) => {
     try {
@@ -249,15 +212,6 @@ export function FoodServicePage() {
       console.error("[food-service-page] delete falló:", err);
       toast.error("No se pudo borrar el conteo.");
     }
-  };
-
-  const toggleCategory = (cat: FSCategory) => {
-    setExpandedCats((prev) => {
-      const next = new Set(prev);
-      if (next.has(cat)) next.delete(cat);
-      else next.add(cat);
-      return next;
-    });
   };
 
   const filledCount = visibleRows.filter((r) => r.count_date === date).length;
@@ -504,119 +458,137 @@ export function FoodServicePage() {
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">Todos los ítems con datos de esta fecha, organizados por apartado.</p>
           </div>
-          <div className="flex flex-col gap-2">
-            {loading ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                Cargando...
-              </p>
-            ) : filteredProducts.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                No hay productos que coincidan.
-              </p>
-            ) : (
-              (Object.keys(grouped) as FSCategory[]).map((cat) => {
-                const items = grouped[cat];
-                if (items.length === 0) return null;
-                const isOpen = expandedCats.has(cat);
-                const catFilled = items.filter((p) =>
-                  rowsByCode.has(p.code),
-                ).length;
 
-                return (
-                  <div
-                    key={cat}
-                    className="neu-panel rounded-2xl overflow-hidden transition-all duration-200"
-                  >
-                    <div className="flex items-center gap-2 px-4 py-3.5">
-                    <button type="button" onClick={() => toggleCategory(cat)} aria-expanded={isOpen}
-                      className="min-w-0 flex-1 flex items-center gap-3 text-left">
-                      {/* Ícono de la categoría */}
-                      <div
-                        className={cn(
-                          "flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors",
-                          CATEGORY_META[cat].bg,
-                        )}
-                      >
-                        {(() => {
-                          const Icon = CATEGORY_META[cat].icon;
-                          return (
-                            <Icon
-                              className={cn(
-                                "size-5",
-                                CATEGORY_META[cat].iconColor,
-                              )}
-                            />
-                          );
-                        })()}
-                      </div>
+          {!loading && visibleCats.length > 0 && (
+            <>
+              <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Progreso general</span>
+                <span className="tabular">
+                  {totalPct}% completado · {totalDone}/{totalProducts} ítems
+                </span>
+              </div>
 
-                      {/* Nombre y subtítulo */}
-                      <div className="min-w-0 flex-1 text-left">
-                        <h2 className="font-medium leading-tight">
+              <div className="mb-4 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {visibleCats.map((cat) => {
+                  const items = grouped[cat];
+                  const catFilled = items.filter((p) => rowsByCode.has(p.code)).length;
+                  const catPct = items.length > 0 ? Math.round((catFilled / items.length) * 100) : 0;
+                  const isSelected = !search.trim() && currentCat === cat;
+
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setActiveCat(cat)}
+                      className={cn(
+                        "neu-panel rounded-2xl p-3 text-left transition-all",
+                        isSelected && "ring-2 ring-primary/40",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-medium text-foreground">
                           {FS_CATEGORY_LABEL[cat]}
-                        </h2>
-                        <p className="truncate text-xs text-muted-foreground mt-0.5">
-                          {CATEGORY_META[cat].subtitle}
-                        </p>
+                        </span>
+                        <span className="shrink-0 text-xs font-semibold tabular text-primary">
+                          {catPct}%
+                        </span>
                       </div>
-
+                      <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-300"
+                          style={{ width: `${catPct}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-muted-foreground tabular">
+                        {catFilled}/{items.length} ítems
+                      </p>
                     </button>
-                      {/* Botón compartir */}
+                  );
+                })}
+              </div>
+
+              {!search.trim() && (
+                <div className="flex overflow-x-auto border-b mb-3">
+                  {visibleCats.map((cat) => {
+                    const items = grouped[cat];
+                    const catFilled = items.filter((p) => rowsByCode.has(p.code)).length;
+                    const isActive = currentCat === cat;
+
+                    return (
                       <button
+                        key={cat}
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void shareCategoryTable(cat);
-                        }}
-                        className="shrink-0 flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                        disabled={sharing || loading}
-                        aria-label={`Compartir ${FS_CATEGORY_LABEL[cat]}`}
-                        title="Compartir tabla"
+                        onClick={() => setActiveCat(cat)}
+                        className={cn(
+                          "shrink-0 px-3 py-2 text-xs whitespace-nowrap transition-colors",
+                          isActive
+                            ? "border-b-2 border-primary text-primary font-medium"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        <Share2 className="size-3.5" />
+                        {FS_CATEGORY_LABEL[cat]} {catFilled}/{items.length}
                       </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
 
-                      {/* Contador */}
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular",
-                          catFilled > 0
-                            ? "bg-primary/10 text-primary"
-                            : "bg-muted text-muted-foreground",
-                        )}
-                      >
-                        {catFilled}/{items.length}
-                      </span>
-
-                      {/* Chevron */}
-                      <ChevronDown
-                        className={cn(
-                          "size-4 shrink-0 transition-transform duration-200 text-muted-foreground",
-                          !isOpen && "-rotate-90",
-                        )}
-                      />
-                    </div>
-
-                    {isOpen && (
-                      <div className="flex flex-col gap-2 border-t bg-muted/20 p-3">
-                        {items.map((product) => (
-                          <FSItemCard
-                            key={JSON.stringify([date, selectedUserId ?? user?.id, product.code])}
-                            product={product}
-                            existing={rowsByCode.get(product.code) ?? null}
-                            date={date}
-                            onSave={handleSave}
-                            onDelete={handleDelete}
-                            readOnly={showUserDetail}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          {loading ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              Cargando...
+            </p>
+          ) : filteredProducts.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No hay productos que coincidan.
+            </p>
+          ) : !search.trim() && currentCat ? (
+            <>
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-medium text-foreground">
+                  {FS_CATEGORY_LABEL[currentCat]}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void shareCategoryTable(currentCat)}
+                  className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                  disabled={sharing || loading}
+                  aria-label={`Compartir ${FS_CATEGORY_LABEL[currentCat]}`}
+                  title="Compartir tabla"
+                >
+                  <Share2 className="size-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {grouped[currentCat].map((product) => (
+                  <FSItemCard
+                    key={JSON.stringify([date, selectedUserId ?? user?.id, product.code])}
+                    product={product}
+                    existing={rowsByCode.get(product.code) ?? null}
+                    date={date}
+                    onSave={handleSave}
+                    onDelete={handleDelete}
+                    readOnly={showUserDetail}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {filteredProducts.map((product) => (
+                <FSItemCard
+                  key={JSON.stringify([date, selectedUserId ?? user?.id, product.code])}
+                  product={product}
+                  existing={rowsByCode.get(product.code) ?? null}
+                  date={date}
+                  onSave={handleSave}
+                  onDelete={handleDelete}
+                  readOnly={showUserDetail}
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
       </div>
