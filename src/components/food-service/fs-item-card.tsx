@@ -3,7 +3,8 @@
  * Muestra los inputs (abiertos, sellados, sistema) y el resultado calculado.
  */
 import { useState, useEffect, useRef } from "react";
-import { ChevronDown, Check, AlertTriangle, X, Save, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Check, AlertTriangle, X, Save, Plus, Trash2, Copy } from "lucide-react";
+import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -181,25 +182,43 @@ export function FSItemCard({ product, existing, date, onSave, onDelete, readOnly
         onClick={() => setExpanded((v) => !v)}
         className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-muted/40 transition-colors"
       >
-        <ChevronDown
-          className={cn(
-            "size-4 shrink-0 transition-transform text-muted-foreground",
-            expanded && "rotate-180",
-          )}
-        />
         <div className="min-w-0 flex-1">
           <p className="font-medium text-sm break-words">{product.name}</p>
-          <p className="mt-1 text-xs font-medium text-foreground break-all">
-            {product.itemCode ? (
-              <>Código: <span className="font-mono">{product.itemCode}</span></>
-            ) : (
-              <span className="text-muted-foreground">Código pendiente</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs text-muted-foreground">
+              {product.itemCode || "Código pendiente"}
+            </span>
+            {product.itemCode && (
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigator.clipboard
+                    ?.writeText(product.itemCode!)
+                    .then(() => toast.success("Código copiado"))
+                    .catch(() => toast.error("No se pudo copiar"));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    navigator.clipboard
+                      ?.writeText(product.itemCode!)
+                      .then(() => toast.success("Código copiado"))
+                      .catch(() => toast.error("No se pudo copiar"));
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground"
+              >
+                <Copy className="size-3" />
+                Copiar
+              </span>
             )}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {product.unitWeight}
-            {product.unit === "gramo" ? "g" : ""} · {product.unit}
-          </p>
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              {FS_UNIT_LABEL[product.unit as FSUnit]}
+            </span>
+          </div>
         </div>
         {hasData && (
           <div className="flex items-center gap-2 shrink-0">
@@ -209,6 +228,12 @@ export function FSItemCard({ product, existing, date, onSave, onDelete, readOnly
         )}
         {saving && <span className="text-xs text-muted-foreground shrink-0">…</span>}
         {saved && !saving && <Save className="size-3.5 text-emerald-600 shrink-0" />}
+        <ChevronDown
+          className={cn(
+            "size-4 shrink-0 transition-transform text-muted-foreground",
+            expanded && "rotate-180",
+          )}
+        />
       </button>
 
       {expanded && (
