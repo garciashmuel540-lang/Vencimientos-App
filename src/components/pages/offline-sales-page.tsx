@@ -3,7 +3,7 @@ import {
   markRegisterSalePosted, saveRegisterSale,
 } from "@/lib/vigia/register-sales";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Download, Minus, Plus, ScanBarcode, Trash2 } from "lucide-react";
+import { Download, Minus, Plus, ScanBarcode, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { Scanner } from "@/components/scanner";
@@ -36,6 +36,7 @@ import {
   type OfflineSale,
   type SaleLine,
 } from "@/lib/vigia/offline-sales";
+import { isRmhBridgeAvailable, submitPendingSalesBatch } from "@/lib/vigia/rmh-holds";
 import { useVigiaStore } from "@/lib/vigia/store";
 import { saleLineTotal, salePromotion, withoutExpiredPromos, type SalePromotion } from "@/lib/vigia/sale-promotions";
 import { offlineSalesStatus, offlineSalesTitle } from "@/lib/vigia/offline-sales-status";
@@ -675,6 +676,25 @@ function SalesWorkspace({
         <section aria-label="Ventas guardadas" className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">Ventas guardadas</h2>
+<div className="flex flex-wrap gap-2">
+<Button
+type="button"
+variant="outline"
+disabled={!pending.length || working}
+onClick={() => {
+if (!isRmhBridgeAvailable()) {
+toast.info("Conecta Vigía al Wi-Fi de tienda (puente RMH en android-vigia) para enviar el lote a ventas en espera.");
+return;
+}
+void run(async () => {
+const result = await submitPendingSalesBatch(owner, pending.map((s) => s.id));
+toast.success(`Lote enviado a RMH: HOLD-${result.holdId} (${result.postedCount} ventas).`);
+setEntries(await listRegisterSales(owner));
+});
+}}
+>
+<Upload /> Enviar a RMH
+</Button>
             <Button
               type="button"
               variant="outline"
@@ -683,6 +703,7 @@ function SalesWorkspace({
             >
               <Download /> Descargar CSV
             </Button>
+</div>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Button
@@ -712,9 +733,16 @@ function SalesWorkspace({
               <summary className="cursor-pointer py-1 font-semibold">
                 {formatSaleDate(sale.createdAt)} · {formatSaleMoney(saleTotal(sale.lines))}
                 <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                  {sale.state === "posted" ? "Ingresada" : "Pendiente"} · {sale.payment} ·{" "}
+                 {sale.state === "posted" ? "Ingresada" : sale.state === "void" ? "Anulada" : "Pendiente"}
+{sale.rmhHoldId ? ` · HOLD-${sale.rmhHoldId}` : sale.batchId ? ` · Lote ${sale.batchId.slice(0, 6).toUpperCase()}` : ""}
+{" · "}{sale.payment} ·{" "}
                   {sale.id.slice(0, 8)} · Productos ({sale.lines.length})
                 </span>
+{sale.rmhError && (
+  <span className="mt-1 block text-xs font-normal text-bad">
+    Error RMH: {sale.rmhError}
+  </span>
+)}
               </summary>
               <ul className="my-2 divide-y">
                 {sale.lines.map((line) => (
