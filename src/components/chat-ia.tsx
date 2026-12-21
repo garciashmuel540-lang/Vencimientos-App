@@ -210,6 +210,7 @@ function SomConversation({ user }: { user: SupabaseUser }) {
   const soonWithin = Math.max(...settings.days, 30);
   const hasDraft = Boolean(input.trim());
   const consultingWorkspace = loading && Boolean(messages.at(-1)?.workspaceScope);
+  const [patronusActive, setPatronusActive] = useState(false);
   const workspaceRead = useRef<AbortController | null>(null);
   const activeTurn = useRef<AbortController | null>(null);
   const announcedFocus = useRef<Product | null>(null);
@@ -1261,14 +1262,31 @@ function SomConversation({ user }: { user: SupabaseUser }) {
             }} className="som-panel neu-panel no-print fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[80dvh] max-w-xl flex-col rounded-t-2xl border border-border bg-card shadow-2xl">
           <header className="som-panel-heading flex items-center gap-3 rounded-t-2xl border-b border-border px-4 py-2">
             <div className="som-chat-avatar relative" ref={animateSomArrival}>
-              <Mascot mood={mascotMood} size={48} />
-              {consultingWorkspace && <span className="som-workspace-cap" aria-hidden="true">AMPM</span>}
+              <button
+                type="button"
+                className="som-chat-avatar-btn"
+                onClick={() => {
+                  setPatronusActive(true);
+                  window.setTimeout(() => setPatronusActive(false), 4200);
+                }}
+                title="Toca a Sôm para un hechizo"
+                aria-label="Hacer hechizo Expecto Patronum con Sôm"
+              >
+                <Mascot
+                  mood={patronusActive ? "patronus" : mascotMood}
+                  size={48}
+                  wearingCap={consultingWorkspace}
+                />
+              </button>
             </div>
             <div className="min-w-0 flex-1">
               <Dialog.Title className="text-lg font-bold">Sôm</Dialog.Title>
               <p className="text-xs text-muted-foreground">Voz sintetizada por IA</p>
               {consultingWorkspace && (
                 <p className="text-xs text-muted-foreground" role="status">Consultando Workspace…</p>
+              )}
+              {patronusActive && (
+                <p className="text-xs text-muted-foreground" role="status">Expecto Patronum! ✨</p>
               )}
             </div>
             <Button type="button" variant="ghost" size="sm" onClick={toggleAuto}
