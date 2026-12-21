@@ -82,7 +82,7 @@ export type OfflineSale = {
   id: string;
   owner: string;
   createdAt: string;
-  state: "draft" | "pending" | "posted";
+  state: "draft" | "pending" | "posted" | "void";
   lines: SaleLine[];
   payment?: SalePayment;
   cash?: SaleCash;
@@ -90,6 +90,10 @@ export type OfflineSale = {
   reference?: string;
   revision?: string;
   checkout?: { id: string; createdAt: string; cash: SaleCash };
+  batchId?: string;
+  rmhHoldId?: string;
+  rmhError?: string;
+  storeCode?: string;
 };
 
 const ownerKey = "vigia-facturador-owner";
@@ -276,7 +280,7 @@ export function offlineSalesCsv(sales: readonly OfflineSale[]) {
         (line.unitCents / 100).toFixed(2),
         (saleLineTotal(line) / 100).toFixed(2),
         sale.payment ?? "",
-        sale.state === "posted" ? "Ingresada" : "Pendiente",
+        sale.state === "posted" ? "Ingresada" : sale.state === "void" ? "Anulada" : "Pendiente",
         sale.reference ?? "",
         sale.cash?.currency ?? "",
         sale.cash ? (sale.cash.receivedCents / 100).toFixed(2) : "",
