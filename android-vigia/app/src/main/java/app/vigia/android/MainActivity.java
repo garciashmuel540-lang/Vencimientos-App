@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
     private String browserPackage;
     private boolean originValidated, pageLoaded, channelRequested, cropReady;
     private WorkspaceCrop activeCrop;
+    private RmhAccess rmhAccess;
     private LinearLayout screen;
     private TextView title;
     private TextView detail;
@@ -56,6 +57,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         openOnResume = state == null;
+        rmhAccess = new RmhAccess(this);
 
         screen = new LinearLayout(this);
         screen.setGravity(Gravity.CENTER);
@@ -208,25 +210,55 @@ public final class MainActivity extends Activity {
         @Override public void onMessageChannelReady(Bundle extras) {
             cropReady = true;
             sendCrop(CROP_READY);
+            sendCrop("{\"type\":\"vigia-rmh-ready\",\"configured\":" + (rmhAccess != null && rmhAccess.hasConfig()) + "}");
         }
 
         @Override public void onPostMessage(String message, Bundle extras) {
-            if (!cropReady || message == null || message.length() > 1600) return;
+            if (!cropReady || message == null || message.length() > 65536) return;
             try {
                 JSONObject request = new JSONObject(message);
-                if (!"vigia-workspace-crop-request".equals(request.optString("type"))) return;
+                String type = request.optString("type");
                 String id = request.optString("id");
                 if (!id.matches("[a-f0-9-]{36}")) return;
-                if (activeCrop == null) {
-                    activeCrop = WorkspaceCrop.open(MainActivity.this, main, request, result -> {
-                        activeCrop = null;
-                        sendCrop(result);
-                    });
-                    if (activeCrop != null) return;
-                }
-                sendCrop("{\"type\":\"vigia-workspace-crop\",\"id\":" + JSONObject.quote(id) + ",\"image\":null}");
-            } catch (JSONException ignored) {
-                // Ignore messages outside the crop protocol.
+
+                if ("vigia-workspace-crop-request".equals(type)) {
+                    if (message.length() > 1600) return;
+                    if (activeCrop == null) {
+                        activeCrop = WorkspaceCrop.open(MainActivity.this, main, request, result -> {
+                            activeCrop = null;
+                            sendCrop(result);
+                        });
+                        if (activeCrop != null) return;
+                    }
+                    sendCrop("{\"type\":\"vigia-workspace-crop\",\"id\":" + JSONObject.quote(id) + ",\"image\":null}"
+                            );
+                               return;
+                    }
+
+if ("vigia-rmh-config-request".equals(type)) {
+main.post(() -> rmhAccess.showConfigDialog(MainActivity.this, configured ->
+sendCrop("{\"type\":\"vigia-rmh-config\",\"id\":" + JSONObject.quote(id)
++ ",\"configured\":" + configured + "}")));
+return;
+}
+
+if ("vigia-rmh-detect-store-request".equals(type)) {
+RmhClient.detectStore(rmhAccess, id, result -> main.post(() -> sendCrop(result)));
+return;
+}
+
+if ("vigia-rmh-hold-request".equals(type)) {
+JSONObject payload = request.optJSONObject("payload");
+if (payload == null) {
+sendCrop("{\"type\":\"vigia-rmh-hold\",\"id\":" + JSONObject.quote(id)
++ ",\"error\":\"Faltan los datos del lote para enviar a RMH.\"}");
+return;
+}
+RmhClient.createTransactionHold(rmhAccess, id, payload,
+result -> main.post(() -> sendCrop(result)));
+}
+                } catch (JSONException ignored) {
+                // Ignore messages outside the crop/RMH protocol.
             }
         }
     };
