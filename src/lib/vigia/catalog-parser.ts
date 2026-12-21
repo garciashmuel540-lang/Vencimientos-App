@@ -124,7 +124,8 @@ export async function parseCatalogFile(file: File): Promise<ParsedCatalogResult>
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: "array", cellDates: true });
   const warnings: string[] = [];
-  const entries: Omit<CatalogEntry, "fetchedAt">[] = [];
+  const entryMap = new Map<string, Omit<CatalogEntry, "fetchedAt">>();
+  let duplicateRows = 0;
   const sourceFile = file.name;
 
   for (const sheetName of wb.SheetNames) {
@@ -199,7 +200,7 @@ export async function parseCatalogFile(file: File): Promise<ParsedCatalogResult>
       const cost = hIdx.cost >= 0 ? resolveValue(row[hIdx.cost], sheet) : undefined;
       const qty = hIdx.qty >= 0 ? resolveValue(row[hIdx.qty], sheet) : undefined;
 
-      entries.push({
+      const next: Omit<CatalogEntry, "fetchedAt"> = {
         barcode,
         name,
         brand,
@@ -214,9 +215,35 @@ export async function parseCatalogFile(file: File): Promise<ParsedCatalogResult>
         cost,
         qtySnapshot: qty,
         inactive,
-      });
+      };
+      const existing = entryMap.get(barcode);
+      if (existing) {
+        duplicateRows++;
+        entryMap.set(barcode, {
+          ...existing,
+          name: next.name || existing.name,
+          brand: next.brand || existing.brand,
+          category: (next.category || existing.category) as ProductCategory,
+          department: next.department || existing.department,
+          supplier: next.supplier || existing.supplier,
+          price: typeof next.price === "number" ? next.price : existing.price,
+          priceC: typeof next.priceC === "number" ? next.priceC : existing.priceC,
+          cost: typeof next.cost === "number" ? next.cost : existing.cost,
+          qtySnapshot:
+            typeof next.qtySnapshot === "number" ? next.qtySnapshot : existing.qtySnapshot,
+          inactive: existing.inactive && next.inactive,
+        });
+      } else {
+        entryMap.set(barcode, next);
+      }
     }
   }
 
+  const entries = Array.from(entryMap.values());
+  if (duplicateRows > 0) {
+    warnings.push(
+      `Se consolidaron ${duplicateRows} filas repetidas por código de barras (${entries.length} productos únicos).`,
+    );
+  }
   return { entries, sourceFile, warnings };
 }

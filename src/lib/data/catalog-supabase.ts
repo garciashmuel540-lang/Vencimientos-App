@@ -81,7 +81,7 @@ export async function pushFullCatalog(
   entries: CatalogEntry[],
   onProgress?: (subidos: number, total: number) => void,
 ): Promise<{ subidos: number; errores: number }> {
-  const BATCH_SIZE = 100;
+  const BATCH_SIZE = 500;
   let subidos = 0;
   let errores = 0;
 

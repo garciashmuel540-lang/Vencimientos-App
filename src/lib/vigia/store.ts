@@ -603,6 +603,7 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     const nowIso = new Date().toISOString();
     const catalogToPut: typeof existingCatalog = [];
     const productsToUpdate: typeof existingProducts = [];
+    const toSyncToSupabase: typeof existingCatalog = [];
 
     for (const entry of entries) {
       const prev = catalogByBarcode.get(entry.barcode);
@@ -629,6 +630,16 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
         : entry;
       catalogByBarcode.set(entry.barcode, finalEntry);
       catalogToPut.push(finalEntry);
+      const needsSync =
+        !prev ||
+        prev.price !== finalEntry.price ||
+        prev.cost !== finalEntry.cost ||
+        prev.priceC !== finalEntry.priceC ||
+        prev.name !== finalEntry.name ||
+        prev.inactive !== finalEntry.inactive;
+      if (needsSync) {
+        toSyncToSupabase.push(finalEntry);
+      }
 
       const product = productByBarcode.get(entry.barcode);
       if (product && typeof entry.price === "number") {
@@ -655,7 +666,8 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
 
     void (async () => {
       try {
-        const result = await pushFullCatalog(catalogToPut);
+        if (toSyncToSupabase.length === 0) return;
+        const result = await pushFullCatalog(toSyncToSupabase);
         console.info(
           `[vigia] catálogo subido a Supabase: ${result.subidos} productos` +
             (result.errores > 0 ? ` (${result.errores} errores)` : ""),
