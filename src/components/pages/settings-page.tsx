@@ -77,6 +77,7 @@ export function SettingsPage() {
     lastUpdate: null,
   });
   const [importingCatalog, setImportingCatalog] = useState(false);
+  const [applyingCatalog, setApplyingCatalog] = useState(false);
   const [preview, setPreview] = useState<{
     totalInExcel: number;
     newProducts: number;
@@ -149,7 +150,8 @@ export function SettingsPage() {
   }
 
   async function confirmCatalogUpdate() {
-    if (!preview) return;
+    if (!preview || applyingCatalog) return;
+    setApplyingCatalog(true);
     try {
       const { added, updated } = await useVigiaStore
         .getState()
@@ -160,6 +162,8 @@ export function SettingsPage() {
       setPreview(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error al actualizar");
+    } finally {
+      setApplyingCatalog(false);
     }
   }
 
@@ -689,11 +693,11 @@ export function SettingsPage() {
           ) : null}
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setPreview(null)}>
+            <Button variant="ghost" disabled={applyingCatalog} onClick={() => setPreview(null)}>
               Cancelar
             </Button>
-            <Button onClick={() => void confirmCatalogUpdate()}>
-              Confirmar actualización
+            <Button disabled={applyingCatalog} onClick={() => void confirmCatalogUpdate()}>
+              {applyingCatalog ? "Actualizando…" : "Confirmar actualización"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -589,54 +589,73 @@ export const useVigiaStore = create<VigiaState>((set, get) => ({
     let added = 0;
     let updated = 0;
 
-    // Insertar/actualizar en bulk
-    await db.transaction("rw", db.catalog, db.products, async () => {
-      for (const entry of entries) {
-        const prev = await db.catalog.get(entry.barcode);
-        if (!prev) {
-          added++;
-        } else if (
-          prev.price !== entry.price ||
-          prev.cost !== entry.cost ||
-          prev.priceC !== entry.priceC
-        ) {
-          updated++;
-        }
-        // Mantener nombre/marca/categoría si ya existían (no pisar)
-        const finalEntry = prev
-          ? {
-              ...entry,
-              name: prev.name || entry.name,
-              brand: prev.brand || entry.brand,
-              category: prev.category || entry.category,
-              subcategory: prev.subcategory || entry.subcategory,
-              location: prev.location ?? entry.location,
-              department: prev.department || entry.department,
-              supplier: prev.supplier || entry.supplier,
-            }
-          : entry;
-        await db.catalog.put(finalEntry);
+    const existingCatalog = await db.catalog.toArray();
+    const catalogByBarcode = new Map(existingCatalog.map((c) => [c.barcode, c]));
 
-        // Actualizar el producto del inventario si existe
-        const product = await db.products.filter((p) => p.barcode === entry.barcode).first();
-        if (product && typeof entry.price === "number") {
-          await db.products.update(product.id, {
-            price: entry.price,
-            priceC: entry.priceC ?? product.priceC,
-            updatedAt: new Date().toISOString(),
-          });
-        }
+    const existingProducts = await db.products.toArray();
+    const productByBarcode = new Map<string, (typeof existingProducts)[number]>();
+    for (const p of existingProducts) {
+      if (p.barcode && !productByBarcode.has(p.barcode)) {
+        productByBarcode.set(p.barcode, p);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const catalogToPut: typeof existingCatalog = [];
+    const productsToUpdate: typeof existingProducts = [];
+
+    for (const entry of entries) {
+      const prev = catalogByBarcode.get(entry.barcode);
+      if (!prev) {
+        added++;
+      } else if (
+        prev.price !== entry.price ||
+        prev.cost !== entry.cost ||
+        prev.priceC !== entry.priceC
+      ) {
+        updated++;
+      }
+      const finalEntry = prev
+        ? {
+            ...entry,
+            name: prev.name || entry.name,
+            brand: prev.brand || entry.brand,
+            category: prev.category || entry.category,
+            subcategory: prev.subcategory || entry.subcategory,
+            location: prev.location ?? entry.location,
+            department: prev.department || entry.department,
+            supplier: prev.supplier || entry.supplier,
+          }
+        : entry;
+      catalogByBarcode.set(entry.barcode, finalEntry);
+      catalogToPut.push(finalEntry);
+
+      const product = productByBarcode.get(entry.barcode);
+      if (product && typeof entry.price === "number") {
+        productsToUpdate.push({
+          ...product,
+          price: entry.price,
+          priceC: entry.priceC ?? product.priceC,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    await db.transaction("rw", db.catalog, db.products, async () => {
+      const CHUNK = 1000;
+      for (let i = 0; i < catalogToPut.length; i += CHUNK) {
+        await db.catalog.bulkPut(catalogToPut.slice(i, i + CHUNK));
+      }
+      if (productsToUpdate.length > 0) {
+        await db.products.bulkPut(productsToUpdate);
       }
     });
 
-    // Invalidar caché de API y marcar fecha de actualización
-    await setKv("lastCatalogUpdate", new Date().toISOString());
+    await setKv("lastCatalogUpdate", nowIso);
 
-    // Subir a Supabase (en background, no bloquea)
     void (async () => {
       try {
-        const finalEntries = await db.catalog.toArray();
-        const result = await pushFullCatalog(finalEntries);
+        const result = await pushFullCatalog(catalogToPut);
         console.info(
           `[vigia] catálogo subido a Supabase: ${result.subidos} productos` +
             (result.errores > 0 ? ` (${result.errores} errores)` : ""),
