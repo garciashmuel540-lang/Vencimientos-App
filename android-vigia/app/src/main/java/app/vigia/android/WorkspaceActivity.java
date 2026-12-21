@@ -10,6 +10,7 @@ import android.os.CancellationSignal;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.graphics.Typeface;
 import android.view.View;
@@ -50,6 +51,9 @@ import java.util.List;
 public final class WorkspaceActivity extends Activity {
     private static final String HOST = "workspace-app-63o.pages.dev";
     private static final String MARCAJE_HOST = "marcajeampm.vercel.app";
+    private static final int BAR_BG = Color.parseColor("#EAE6DF");
+    private static final int BAR_TEXT = Color.parseColor("#2A2622");
+    private static final int BAR_DIVIDER = Color.parseColor("#D5CFC4");
     private static final int PICK_FILE = 501;
     private static final int MARCAJE_CAMERA = 502;
     private static final int MARCAJE_LOCATION = 503;
@@ -99,61 +103,89 @@ public final class WorkspaceActivity extends Activity {
 
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
-        screen.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
+        if (!marcaje) {
+            screen.setBackgroundColor(BAR_BG);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            screen.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            }
-            return insets;
-        });
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+                return insets;
+            });
+        } else {
+            screen.setFitsSystemWindows(true);
+        }
 
         LinearLayout controls = new LinearLayout(this);
+        int barHeight = marcaje ? dp(46) : dp(40);
+        if (!marcaje) {
+            controls.setBackgroundColor(BAR_BG);
+        }
         Button close = new Button(this, null, android.R.attr.borderlessButtonStyle);
         close.setText("Volver a Vigía");
         close.setAllCaps(false);
+        close.setPadding(dp(8), 0, dp(8), 0);
+        close.setMinimumHeight(0);
         close.setOnClickListener(view -> finish());
-        controls.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
-        close.setTextSize(14);
+        close.setTextSize(13);
         close.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        if (!marcaje) {
+            close.setTextColor(BAR_TEXT);
+        }
+        controls.addView(close, new LinearLayout.LayoutParams(0, barHeight, 1));
         if (marcaje) {
             TextView status = new TextView(this);
             status.setText(locationAllowed ? "Marcar entrada" : "Ubicación bloqueada");
             status.setGravity(Gravity.CENTER);
-            status.setTextSize(14);
-            controls.addView(status, new LinearLayout.LayoutParams(0, dp(48), 1));
+            status.setTextSize(13);
+            controls.addView(status, new LinearLayout.LayoutParams(0, barHeight, 1));
             if (entryShortcut) {
                 marcajeAccess = new MarcajeAccess(this);
                 Button access = new Button(this, null, android.R.attr.borderlessButtonStyle);
                 access.setText(marcajeAccess.hasAccess() ? "Acceso guardado" : "Guardar acceso");
-                access.setTextSize(13);
+                access.setTextSize(12.5f);
                 access.setAllCaps(false);
+                access.setMinimumHeight(0);
                 access.setOnClickListener(view -> editMarcajeAccess(destination, access));
-                controls.addView(access, new LinearLayout.LayoutParams(0, dp(52), 1));
+                controls.addView(access, new LinearLayout.LayoutParams(0, barHeight, 1));
             }
         } else {
             Button browser = new Button(this, null, android.R.attr.borderlessButtonStyle);
             browser.setText("Abrir en navegador");
             browser.setAllCaps(false);
-            browser.setTextSize(14);
+            browser.setPadding(dp(8), 0, dp(8), 0);
+            browser.setMinimumHeight(0);
+            browser.setTextSize(13);
+            browser.setTextColor(BAR_TEXT);
             browser.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             browser.setOnClickListener(view -> {
                 String url = workspace.getUrl();
                 Uri current = url == null ? destination : Uri.parse(url);
                 openBrowser(isWorkspace(current) ? current : destination);
             });
-            controls.addView(browser, new LinearLayout.LayoutParams(0, dp(48), 1));
+            controls.addView(browser, new LinearLayout.LayoutParams(0, barHeight, 1));
         }
         screen.addView(controls);
+        if (!marcaje) {
+            View divider = new View(this);
+            divider.setBackgroundColor(BAR_DIVIDER);
+            screen.addView(divider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        }
 
         final String mobileStyles = marcaje ? "" : readAsset("workspace-mobile.css");
         final String frameScript = marcaje ? "" : readAsset("workspace-frames.js");
         final String entryScript = marcaje && entryShortcut ? readAsset("marcaje-entry.js") : "";
         workspace = new WebView(this);
+        workspace.setHorizontalScrollBarEnabled(false);
+        workspace.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         WebSettings settings = workspace.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(false);
+        settings.setLoadWithOverviewMode(true);
+        settings.setTextZoom(100);
         settings.setAllowFileAccess(false);
         settings.setGeolocationEnabled(locationAllowed);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -398,12 +430,21 @@ public final class WorkspaceActivity extends Activity {
         if (url == null || css.isEmpty() || !isWorkspace(Uri.parse(url))) return;
         view.evaluateJavascript("(function(){"
                 + "if(!document.documentElement||location.origin!=='https://" + HOST + "')return;"
+                + "var vpContent='width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover';"
+                + "var meta=document.querySelector('meta[name=\"viewport\"]');"
+                + "if(document.head){"
+                + "if(!meta){meta=document.createElement('meta');meta.setAttribute('name','viewport');meta.setAttribute('content',vpContent);document.head.appendChild(meta);}"
+                + "else if((meta.getAttribute('content')||'').indexOf('width=device-width')===-1){meta.setAttribute('content',vpContent);}"
+                + "}"
                 + "document.documentElement.setAttribute('data-vigia-workspace-route',location.pathname);"
-                + "if(document.getElementById('vigia-mobile-css'))return;"
+                + "if(!document.getElementById('vigia-mobile-css')){"
                 + "var style=document.createElement('style');style.id='vigia-mobile-css';"
                 + "style.textContent=" + JSONObject.quote(css) + ";"
                 + "(document.head||document.documentElement).appendChild(style);"
-                + frameScript + "\n})();", null);
+                + "}"
+                + "if(typeof window.__vigiaSyncWorkspaceMobile==='function'){window.__vigiaSyncWorkspaceMobile();}"
+                + "else{" + frameScript + "}"
+                + "})();", null);
     }
 
     private int dp(int value) {
