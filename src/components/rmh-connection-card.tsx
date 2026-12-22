@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getRmhBridgeState, openRmhConfig, subscribeRmhBridge } from "@/lib/vigia/rmh-bridge";
+import { getTwaDebugState } from "@/lib/vigia/workspace-crop";
 
 export function RmhConnectionCard() {
   const [rmhState, setRmhState] = useState(getRmhBridgeState);
@@ -62,10 +63,19 @@ export function RmhConnectionCard() {
         </p>
       )}
       {!rmhState.available && (
+<>
         <p className="text-xs text-muted-foreground">
           Esta configuración se activa al abrir Vigía desde el APK Android actualizado (1.0.438 o
           superior).
         </p>
+<p className="font-mono text-[11px] text-muted-foreground">
+  {(() => {
+    const d = getTwaDebugState();
+    const v = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("vigiaAndroid") ?? "sin-param") : "ssr";
+    return `diag: apk=${v} · port=${d.portConnected ? "si" : "no"} · crop=${d.cropReady ? "si" : "no"} · rmh=${d.rmhReady ? "si" : "no"} · msg=${d.messages} (${d.lastType})`;
+  })()}
+</p>
+</>
       )}
 
       <div className="flex flex-wrap gap-2">
