@@ -4,6 +4,7 @@ type CropMessage = { type?: string; id?: string; image?: string };
 type TwaMessageListener = (message: Record<string, unknown>) => void;
 
 let ready = false;
+let lastRmhReady: Record<string, unknown> | null = null;
 let channel: MessagePort | undefined;
 const listeners = new Set<() => void>();
 const twaListeners = new Set<TwaMessageListener>();
@@ -18,6 +19,9 @@ function receiveCrop(data: unknown) {
     ready = true;
     for (const listener of listeners) listener();
   }
+if (message.type === "vigia-rmh-ready") {
+  lastRmhReady = message as Record<string, unknown>;
+}
 for (const listener of twaListeners) { listener(message as Record<string, unknown>); }
   if (message.type !== "vigia-workspace-crop" || typeof message.id !== "string") return;
   const receive = results.get(message.id);
@@ -32,6 +36,7 @@ if (typeof window !== "undefined") {
     if (event.origin !== window.location.origin || !event.ports[0]) return;
     channel?.close();
     ready = false;
+lastRmhReady = null;
     for (const listener of listeners) listener();
     channel = event.ports[0];
     channel.onmessage = ({ data }) => receiveCrop(data);
@@ -44,7 +49,7 @@ export function subscribeWorkspaceCrop(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-export function subscribeTwaMessage(listener: TwaMessageListener) { twaListeners.add(listener); return () => { twaListeners.delete(listener); }; }
+export function subscribeTwaMessage(listener: TwaMessageListener) { twaListeners.add(listener); if (lastRmhReady) listener(lastRmhReady); return () => { twaListeners.delete(listener); }; }
 
 export function postTwaMessage(payload: Record<string, unknown>): boolean { if (!channel) return false; try { channel.postMessage(JSON.stringify(payload)); return true; } catch { return false; } }
 export const workspaceCropReady = () => ready;
