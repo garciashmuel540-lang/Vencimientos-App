@@ -5,6 +5,9 @@ type TwaMessageListener = (message: Record<string, unknown>) => void;
 
 let ready = false;
 let lastRmhReady: Record<string, unknown> | null = null;
+let twaPortConnected = false;
+let lastTwaType = "ninguno";
+let twaMessageCount = 0;
 let channel: MessagePort | undefined;
 const listeners = new Set<() => void>();
 const twaListeners = new Set<TwaMessageListener>();
@@ -15,6 +18,8 @@ function receiveCrop(data: unknown) {
   let message: CropMessage;
   try { message = JSON.parse(data); } catch { return; }
   if (!message || !channel) return;
+twaMessageCount += 1;
+if (typeof message.type === "string") lastTwaType = message.type;
   if (message.type === "vigia-workspace-auto-crop-ready") {
     ready = true;
     for (const listener of listeners) listener();
@@ -39,6 +44,7 @@ if (typeof window !== "undefined") {
 lastRmhReady = null;
     for (const listener of listeners) listener();
     channel = event.ports[0];
+twaPortConnected = true;
     channel.onmessage = ({ data }) => receiveCrop(data);
     receiveCrop(event.data);
   });
@@ -78,3 +84,10 @@ export function requestWorkspaceCrop(path: string, capture: WorkspaceCapture, re
   }
   return cancel;
 }
+export const getTwaDebugState = () => ({
+  portConnected: twaPortConnected,
+  cropReady: ready,
+  rmhReady: lastRmhReady !== null,
+  messages: twaMessageCount,
+  lastType: lastTwaType,
+});
