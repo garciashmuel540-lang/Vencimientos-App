@@ -16,6 +16,17 @@ import { LA_COLONIA_PHOTOS } from "./la-colonia-photo";
 
 const CACHE_MS = 1000 * 60 * 60 * 24 * 30;
 const PHOTO_RETRY_MS = 1000 * 60 * 60 * 24;
+const REMOTE_LOOKUP_TIMEOUT_MS = 4500;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
 
 function emptyResult(barcode: string): LookupResult {
   return {
@@ -124,7 +135,7 @@ export async function lookupProduct(barcode: string): Promise<LookupResult> {
   }
 
   try {
-    const remote = await lookupBarcodeFn({ data: { barcode: code } });
+    const remote = await withTimeout(lookupBarcodeFn({ data: { barcode: code } }), REMOTE_LOOKUP_TIMEOUT_MS);
     await db.apiCache.put({
       barcode: code,
       payload: remote,
