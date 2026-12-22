@@ -1,4 +1,4 @@
-/** In-memory substring index. Built once per data snapshot, never persisted. */
+/** In-memory search index. Built once per data snapshot, never persisted. */
 export const normalizeSearch = (value: string) =>
   value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
@@ -24,53 +24,46 @@ export function matchesProductSearch(query: ProductSearchTerms, barcode: string,
     normalizeSearch(name).replace(/\s+/g, " "), normalizeSearch(brand).replace(/\s+/g, " "), partial);
 }
 
-function grams(value: string): string[] {
-  const result = new Set<string>();
-  for (let i = 0; i <= value.length - 3; i++) result.add(value.slice(i, i + 3));
-  return [...result];
-}
-
 export function createSearchIndex<T extends Searchable>(entries: readonly T[]) {
-  const rows = entries.map((entry) => ({
-    entry,
-    name: normalizeSearch(entry.name ?? "").replace(/\s+/g, " "),
-    brand: normalizeSearch(entry.brand ?? "").replace(/\s+/g, " "),
-    barcode: normalizeSearch(entry.barcode ?? "").replace(/\s/g, ""),
-    text: normalizeSearch((entry.name ?? "") + " " + (entry.brand ?? "")).replace(/\s+/g, " "),
-  }));
-  const postings = new Map<string, Set<number>>();
-  const codes = new Map<string, Set<number>>();
-  rows.forEach((row, index) => {
-    for (const gram of grams(row.text + " " + row.barcode)) {
-      const matches = postings.get(gram) ?? new Set<number>();
-      matches.add(index);
-      postings.set(gram, matches);
-    }
-    const matches = codes.get(row.barcode) ?? new Set<number>();
-    matches.add(index);
-    codes.set(row.barcode, matches);
-  });
+  const rows = new Array<{
+    entry: T;
+    name: string;
+    brand: string;
+    barcode: string;
+    text: string;
+  }>(entries.length);
+  const codes = new Map<string, number[]>();
 
-  function candidates(term: string): number[] {
-    if (term.length < 3) return rows.map((_, index) => index);
-    const lists = grams(term).map((gram) => postings.get(gram));
-    if (lists.some((list) => !list)) return [];
-    const sorted = (lists as Set<number>[]).sort((a, b) => a.size - b.size);
-    return [...sorted[0]].filter((index) => sorted.every((list) => list.has(index)));
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const name = normalizeSearch(entry.name ?? "").replace(/\s+/g, " ");
+    const brand = normalizeSearch(entry.brand ?? "").replace(/\s+/g, " ");
+    const barcode = normalizeSearch(entry.barcode ?? "").replace(/\s+/g, "");
+    rows[i] = { entry, name, brand, barcode, text: name + " " + brand };
+    const list = codes.get(barcode);
+    if (list) list.push(i);
+    else codes.set(barcode, [i]);
   }
 
   return {
     search(keywords: string[], limit = 15): T[] {
       const words = [...new Set(keywords.map((word) => normalizeSearch(word).trim()))]
         .filter((word) => word.length >= 3);
+      if (!words.length) return [];
       const scores = new Map<number, number>();
       for (const word of words) {
-        const ids = new Set([...candidates(word), ...(codes.get(word) ?? [])]);
-        for (const id of ids) {
-          const row = rows[id];
-          const score = row.barcode === word ? 100 + word.length
-            : row.text.includes(word) ? word.length : 0;
-          if (score) scores.set(id, (scores.get(id) ?? 0) + score);
+        const exact = codes.get(word);
+        if (exact) {
+          for (let j = 0; j < exact.length; j++) {
+            const id = exact[j];
+            scores.set(id, (scores.get(id) ?? 0) + 100 + word.length);
+          }
+        }
+        for (let i = 0; i < rows.length; i++) {
+          if (rows[i].barcode === word) continue;
+          if (rows[i].text.includes(word)) {
+            scores.set(i, (scores.get(i) ?? 0) + word.length);
+          }
         }
       }
       return [...scores].sort((a, b) => b[1] - a[1] || a[0] - b[0])
@@ -80,31 +73,34 @@ export function createSearchIndex<T extends Searchable>(entries: readonly T[]) {
       const terms = productSearchTerms(query);
       if (!terms.term) return [];
       const exact = codes.get(terms.code);
-      if (exact?.size && !terms.suffix && !partial) {
-        return [...exact].slice(0, limit).map((id) => rows[id].entry);
+      if (exact && exact.length && !terms.suffix && !partial) {
+        const out: T[] = [];
+        for (let j = 0; j < exact.length && out.length < limit; j++) {
+          out.push(rows[exact[j]].entry);
+        }
+        return out;
       }
-      const ids = new Set(terms.suffix ? candidates(terms.code) : candidates(terms.term));
-      if (!terms.suffix && terms.code !== terms.term && partial) {
-        for (const id of candidates(terms.code)) ids.add(id);
+      const out: T[] = [];
+      for (let i = 0; i < rows.length && out.length < limit; i++) {
+        const row = rows[i];
+        if (matchesTerms(terms, row.barcode, row.name, row.brand, partial)) {
+          out.push(row.entry);
+        }
       }
-      for (const id of exact ?? []) ids.add(id);
-      return [...ids].sort((a, b) => a - b)
-        .filter((id) => {
-          const row = rows[id];
-          return matchesTerms(terms, row.barcode, row.name, row.brand, partial);
-        })
-        .slice(0, limit).map((id) => rows[id].entry);
+      return out;
     },
     find(query: string, limit = Infinity, partialBarcode = false): T[] {
       const q = normalizeSearch(query).trim();
       if (!q) return [];
-      return candidates(q).sort((a, b) => a - b)
-        .filter((id) => {
-          const row = rows[id];
-          return row.name.includes(q) || row.brand.includes(q) ||
-            (partialBarcode ? row.barcode.includes(q) : row.barcode === q);
-        })
-        .slice(0, limit).map((id) => rows[id].entry);
+      const out: T[] = [];
+      for (let i = 0; i < rows.length && out.length < limit; i++) {
+        const row = rows[i];
+        if (row.name.includes(q) || row.brand.includes(q) ||
+          (partialBarcode ? row.barcode.includes(q) : row.barcode === q)) {
+          out.push(row.entry);
+        }
+      }
+      return out;
     },
   };
 }
