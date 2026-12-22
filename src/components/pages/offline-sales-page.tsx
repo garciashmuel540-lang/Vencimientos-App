@@ -3,7 +3,8 @@ import {
   markRegisterSalePosted, saveRegisterSale,
 } from "@/lib/vigia/register-sales";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Download, Minus, Plus, ScanBarcode, Trash2, Upload } from "lucide-react";
+import { Settings, Download, Minus, Plus, ScanBarcode, Trash2, Upload } from "lucide-react";
+import { getRmhBridgeState, openRmhConfig, subscribeRmhBridge } from "@/lib/vigia/rmh-bridge";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { Scanner } from "@/components/scanner";
@@ -127,6 +128,9 @@ function SalesWorkspace({
   const [now, setNow] = useState(Date.now);
   const pendingSave = draft?.checkout;
   const [deleting, setDeleting] = useState<OfflineSale>();
+  const [rmhState, setRmhState] = useState(getRmhBridgeState);
+useEffect(() => subscribeRmhBridge(() => setRmhState(getRmhBridgeState())), []);
+useEffect(() => { if (!rmhState.available || !rmhState.configured || rmhState.store || rmhState.error) return; const bridge = window.VigiaRmhBridge; if (bridge) void bridge.detectStore().catch(() => {}); }, [rmhState.available, rmhState.configured, rmhState.store, rmhState.error]);
 
   const [working, setWorking] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -677,6 +681,7 @@ function SalesWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">Ventas guardadas</h2>
 <div className="flex flex-wrap gap-2">
+{rmhState.available && (<Button type="button" variant="outline" disabled={working} onClick={() => { void openRmhConfig().then(async (configured) => { if (!configured) return; const store = await window.VigiaRmhBridge?.detectStore(); if (store) { toast.success(`Conectado a RMH: ${store.name || store.storeCode} (${store.storeCode}).`); } }).catch((err) => { toast.error(err instanceof Error ? err.message : "No se pudo conectar con RMH."); }); }}><Settings /> {rmhState.store ? `RMH · ${rmhState.store.storeCode}` : "Configurar RMH"}</Button>)}
 <Button
 type="button"
 variant="outline"
@@ -705,6 +710,8 @@ setEntries(await listRegisterSales(owner));
             </Button>
 </div>
           </div>
+{rmhState.available && rmhState.store && (<p role="status" className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Conectado a RMH · {rmhState.store.name} ({rmhState.store.storeCode})</p>)}
+{rmhState.available && rmhState.error && (<p role="alert" className="text-xs text-bad">RMH: {rmhState.error}</p>)}
           <div className="grid grid-cols-2 gap-2">
             <Button
               type="button"

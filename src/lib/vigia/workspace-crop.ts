@@ -1,10 +1,12 @@
 import type { WorkspaceCapture } from "./ai/workspace-evidence";
 
 type CropMessage = { type?: string; id?: string; image?: string };
+type TwaMessageListener = (message: Record<string, unknown>) => void;
 
 let ready = false;
 let channel: MessagePort | undefined;
 const listeners = new Set<() => void>();
+const twaListeners = new Set<TwaMessageListener>();
 const results = new Map<string, (image: string | null) => void>();
 
 function receiveCrop(data: unknown) {
@@ -16,6 +18,7 @@ function receiveCrop(data: unknown) {
     ready = true;
     for (const listener of listeners) listener();
   }
+for (const listener of twaListeners) { listener(message as Record<string, unknown>); }
   if (message.type !== "vigia-workspace-crop" || typeof message.id !== "string") return;
   const receive = results.get(message.id);
   if (!receive) return;
@@ -41,6 +44,9 @@ export function subscribeWorkspaceCrop(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+export function subscribeTwaMessage(listener: TwaMessageListener) { twaListeners.add(listener); return () => { twaListeners.delete(listener); }; }
+
+export function postTwaMessage(payload: Record<string, unknown>): boolean { if (!channel) return false; try { channel.postMessage(JSON.stringify(payload)); return true; } catch { return false; } }
 export const workspaceCropReady = () => ready;
 export const workspaceCropNotReady = () => false;
 
