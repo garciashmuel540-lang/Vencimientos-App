@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { getCatalogSearchIndex } from "@/lib/vigia/catalog-search";
+import { getCatalogSearchIndex, warmCatalogSearchIndex } from "@/lib/vigia/catalog-search";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { useVigiaStore } from "@/lib/vigia/store";
 import { matchesProductSearch, productSearchTerms } from "@/lib/vigia/search-index";
@@ -86,6 +86,9 @@ export function Scanner({
   onContinuousChange,
 }: ScannerProps) {
   const { user, isAdmin } = useSupabaseAuth();
+  useEffect(() => {
+    if (!findManualProducts) warmCatalogSearchIndex();
+  }, [findManualProducts]);
   const hostId = "vigia-reader";
   const cameraTask = useRef(Promise.resolve());
   const lastCode = useRef("");
