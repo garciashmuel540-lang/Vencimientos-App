@@ -37,5 +37,13 @@
                 <data android:scheme="vigia-marcaje" android:host="marcajeampm.vercel.app" />
             </intent-filter>
         </activity>
+        <activity android:name=".RmhActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="vigia-rmh" android:host="config" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>
