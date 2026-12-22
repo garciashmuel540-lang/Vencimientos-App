@@ -65,8 +65,7 @@ export function RmhConnectionCard() {
       {!rmhState.available && (
 <>
         <p className="text-xs text-muted-foreground">
-          Esta configuración se activa al abrir Vigía desde el APK Android actualizado (1.0.438 o
-          superior).
+        Tocá Configurar RMH para abrir la ventana segura de Vigía Android y probar la conexión al servidor SQL.
         </p>
 <p className="font-mono text-[11px] text-muted-foreground">
   {(() => {
@@ -82,8 +81,12 @@ export function RmhConnectionCard() {
         <Button
           type="button"
           variant="outline"
-          disabled={!rmhState.available || testing}
+          disabled={testing}
           onClick={() => {
+            if (!rmhState.available) {
+              window.location.href = "vigia-rmh://config";
+              return;
+            }
             void openRmhConfig()
               .then(async (configured) => {
                 if (configured) await testConnection();
