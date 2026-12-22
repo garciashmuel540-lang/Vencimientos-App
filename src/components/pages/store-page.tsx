@@ -6,6 +6,7 @@ import { Scanner } from "@/components/scanner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PrintPriceLabels } from "@/components/price-label";
+import { RmhConnectionCard } from "@/components/rmh-connection-card";
 import type { PriceLabelItem } from "@/lib/vigia/shelf-price";
 import { useSupabaseAuth } from "@/lib/auth/supabase-auth";
 import { supabase } from "@/lib/supabase";
@@ -28,6 +29,7 @@ export function StorePage() {
         onMenuClick={() => setOpen(true)}
       />
       <div className="grid gap-4 px-4">
+        <RmhConnectionCard />
         <Button asChild variant="outline" className="w-fit">
           <Link to="/horarios">
             <CalendarClock className="size-4" aria-hidden="true" /> Cargar horario semanal

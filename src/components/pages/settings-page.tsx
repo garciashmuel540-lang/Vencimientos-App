@@ -31,6 +31,7 @@ import {
 import { useVigiaStore } from "@/lib/vigia/store";
 import { useSupabaseAuth, signOutSupabase } from "@/lib/auth/supabase-auth";
 import { AdminUsersCard } from "@/components/admin-users-card";
+import { RmhConnectionCard } from "@/components/rmh-connection-card";
 import {
   countCatalogSupabase,
   pushFullCatalog,
@@ -579,6 +580,7 @@ export function SettingsPage() {
         )}
 
         {authUser?.isAdmin && <AdminUsersCard />}
+        <RmhConnectionCard />
 
         <Card className="p-4">
           <div className="flex items-center gap-2">
