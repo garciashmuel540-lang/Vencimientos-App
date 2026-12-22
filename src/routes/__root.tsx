@@ -4,6 +4,7 @@ import { SupabaseGuard } from "@/components/auth/supabase-guard";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppShell } from "@/components/app-shell";
 import { AndroidUpdate, ANDROID_UPDATE_BOOT } from "@/components/android-update";
+import "@/lib/vigia/rmh-bridge";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "Vigía";
